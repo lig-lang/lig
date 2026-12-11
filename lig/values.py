@@ -42,6 +42,17 @@ class Builtin:
     impl: object
 
 
+@dataclass(frozen=True, slots=True)
+class FuncRef:
+    """利用者の関数の値。frame で見つけた name という名前の定義の集まりを指す。
+
+    呼ぶときに、その時点の定義の集まりから選ぶ（Issue #21 の B7、仮）。
+    """
+
+    frame: object
+    name: str
+
+
 class _Nothing:
     """何も返さない関数の結果。値として使うと Error にする。"""
 
@@ -63,7 +74,7 @@ def type_name(v):
         return "sym"
     if isinstance(v, Vec):
         return "vec"
-    if isinstance(v, Builtin):
+    if isinstance(v, (Builtin, FuncRef)):
         return "func"
     raise TypeError(f"not a lig value: {v!r}")
 
@@ -86,5 +97,5 @@ def equal(a, b):
             and all(equal(x, y) for x, y in zip(a.items, b.items))
         )
     if ta == "func":
-        return a is b
+        return a is b or (isinstance(a, FuncRef) and a == b)
     return a == b
