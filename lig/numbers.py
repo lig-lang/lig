@@ -56,10 +56,24 @@ def parse_number(text):
         for key, base in (("hex", 16), ("bin", 2), ("oct", 8)):
             digits = m.group(key)
             if digits is not None:
-                value = CONTEXT.create_decimal(int(digits.replace("_", ""), base))
+                value = CONTEXT.create_decimal(_exact_from_digits(digits.replace("_", ""), base))
                 break
     if negative:
         value = value.copy_negate()
+    return value
+
+
+def _exact_from_digits(digits, base):
+    """16・2・8進の数字の並びを、丸めずに Decimal にする。
+
+    Python の int から Decimal を作ると、桁の多い数で int の桁数の上限に当たる
+    ことがあるため、数字を少しずつ Decimal のまま足し上げる。
+    """
+    chunk = 12
+    value = Decimal(0)
+    for i in range(0, len(digits), chunk):
+        part = digits[i:i + chunk]
+        value = _EXACT.add(_EXACT.multiply(value, Decimal(base) ** len(part)), Decimal(int(part, base)))
     return value
 
 
@@ -128,24 +142,27 @@ def mod(a, b):
 
 
 def _exact_mod(a, b):
-    sa, da, ea = a.as_tuple()
-    sb, db, eb = b.as_tuple()
-    e = min(ea, eb)
-    ia = _coefficient(da) * 10 ** (ea - e) * (-1 if sa else 1)
-    ib = _coefficient(db) * 10 ** (eb - e) * (-1 if sb else 1)
-    r = ia % ib  # Python の int の余り：符号は割る数と同じ
-    exact = Decimal(r).scaleb(e, _EXACT)  # 丸めずに r × 10^e を作る
-    result = CONTEXT.create_decimal(exact)  # ここで1度だけ decimal128 に丸める
-    if r == 0 and ib < 0:
-        result = result.copy_negate()
-    return result
+    # 丸めない Context で正しい余りを求め（符号は割られる数）、符号を割る数に
+    # 合わせてから、最後に1度だけ decimal128 に丸める。Python の int を経由
+    # しないので、桁の多い数でも int の桁数の上限に当たらない。
+    r = _EXACT.remainder(a, b)
+    if r.is_zero():
+        r = r.copy_sign(b)
+    elif r.is_signed() != b.is_signed():
+        r = _EXACT.add(r, b)
+    return CONTEXT.create_decimal(r)
 
 
-def _coefficient(digits):
-    n = 0
-    for d in digits:
-        n = n * 10 + d
-    return n
+# int() に変換してよい数の大きさ（10進の桁数）。Python の int の桁数の上限
+# （4300桁）より十分小さくする。添字・範囲・繰り返しの回数などに使う。
+MAX_INT_DIGITS = 1000
+
+
+def to_int(d):
+    """整数の dec を Python の int にする。大きすぎるときは None を返す。"""
+    if d.adjusted() >= MAX_INT_DIGITS:
+        return None
+    return int(d)
 
 
 def power(a, b):

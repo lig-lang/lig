@@ -156,7 +156,9 @@ class Interpreter:
         for v in (start, end):
             if type_name(v) != "dec" or not numbers.is_integer(v):
                 raise LigError("both ends of .. must be integers", el.line)
-        a, b = int(start), int(end)
+        a, b = numbers.to_int(start), numbers.to_int(end)
+        if a is None or b is None:
+            raise LigError("the range is too large", el.line)
         step = 1 if a <= b else -1
         return [numbers.CONTEXT.create_decimal(i) for i in range(a, b + step, step)]
 
@@ -241,7 +243,10 @@ class Interpreter:
         if op == "*" and ta == "str" and tb == "dec":
             if not numbers.is_integer(b) or b < 0:
                 raise LigError("a str can be repeated only by a non-negative integer")
-            return a * int(b)
+            n = numbers.to_int(b)
+            if n is None:
+                raise LigError("the value is too large")
+            return a * n
         if op == "*" and ta == "func":
             if tb != "vec":
                 raise LigError(f"a func can be multiplied only by vec, got {tb}")
