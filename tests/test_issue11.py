@@ -144,6 +144,16 @@ class NoHostExceptionTest(unittest.TestCase):
 
     def test_too_large_values(self):
         self.assertEqual(outcome('x = "a" * 1e30'), "error")
+        self.assertEqual(outcome('x = "a" * 1e6000'), "error")
+        self.assertEqual(outcome("x = [1, 2][1e6000]"), "error")
+        self.assertEqual(outcome("x = [1, 2][-1e6000]"), "error")
+        self.assertEqual(outcome("x = [1 .. 1e6000]"), "error")
+        self.assertEqual(outcome('x = set("ab", 1e6000, "c")'), "error")
+
+    def test_long_hex_literal(self):
+        # Python の int の桁数の上限（4300桁）を超える長さでも、丸めて読める。
+        self.assertEqual(outcome("x = 0x" + "F" * 6000), "ok")
+        self.assertEqual(outcome("x = 0b" + "1" * 20000), "ok")
 
     def test_random_inputs_only_raise_lig_errors(self):
         # どんな入力でも、Python の例外を出さず lig の Error として報告する。
