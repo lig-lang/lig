@@ -29,7 +29,8 @@ class NameResolutionTest(LigTestCase):
         self.assertShows("foo == foo", "true")
         self.assertShows("foo == bar", "false")
 
-    def test_symbol_cannot_become_variable(self):
+    def test_variable_used_before_assignment(self):
+        # foo は左辺に来るので変数。最初の代入より前に使うと Error。
         self.assertLigError("x = foo\nfoo = 1")
 
     def test_builtin_name_cannot_be_variable(self):

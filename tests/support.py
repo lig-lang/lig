@@ -11,6 +11,16 @@ def run(source):
     return out.getvalue()
 
 
+def run_until_error(source):
+    """Error で止まるプログラムを実行し、(止まるまでの出力, LigError) を返す。"""
+    out = io.StringIO()
+    try:
+        run_source(source, stdout=out)
+    except LigError as e:
+        return out.getvalue(), e
+    raise AssertionError("expected a lig Error, but the program finished")
+
+
 class LigTestCase(unittest.TestCase):
     def assertOutput(self, source, expected):
         self.assertEqual(run(source), expected)

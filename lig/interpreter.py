@@ -12,6 +12,7 @@ from .builtins import (
 )
 from .errors import LigError
 from .parser import KEYWORDS, parse
+from .resolver import resolve
 from .values import NOTHING, Builtin, Sym, Vec, equal, type_name
 
 RESERVED = (
@@ -23,14 +24,15 @@ RESERVED = (
 def run_source(source, stdout=None):
     """ソースを実行する。Error のときは LigError を投げる。"""
     program = parse(source)
-    Interpreter(stdout).run(program)
+    resolution = resolve(program)
+    Interpreter(stdout, resolution.variables).run(program)
 
 
 class Interpreter:
-    def __init__(self, stdout=None):
+    def __init__(self, stdout=None, variable_names=frozenset()):
         self.stdout = stdout if stdout is not None else sys.stdout
+        self.variable_names = variable_names  # 実行前に決めた変数の名前
         self.variables = {}
-        self.used_as_symbol = set()
 
     def run(self, program):
         for stmt in program.body:
@@ -54,8 +56,6 @@ class Interpreter:
     def assign(self, name, value):
         if name in RESERVED:
             raise LigError(f"{name!r} is a built-in name and cannot be a variable")
-        if name in self.used_as_symbol:
-            raise LigError(f"{name!r} was used as a symbol and cannot be a variable")
         self.variables[name] = value
 
     # 式
@@ -96,9 +96,10 @@ class Interpreter:
             raise LigError(f"the set name {name!r} cannot be used as a value")
         if name in FUTURE_BUILTINS:
             raise LigError(f"{name!r} is not implemented yet")
-        if name in self.variables:
+        if name in self.variable_names:
+            if name not in self.variables:
+                raise LigError(f"the variable {name!r} has no value yet")
             return self.variables[name]
-        self.used_as_symbol.add(name)
         return Sym(name)
 
     def eval_Vector(self, node):
@@ -115,7 +116,15 @@ class Interpreter:
 
         for el in node.elements:
             if isinstance(el, ast.Item):
-                add(self.value(el.value), el.label)
+                name = None
+                if el.label is not None:
+                    label = self.value(el.label)
+                    if not isinstance(label, Sym):
+                        raise LigError(
+                            f"an element name must be sym, got {type_name(label)}", el.line
+                        )
+                    name = label.name
+                add(self.value(el.value), name)
             elif isinstance(el, ast.Spread):
                 v = self.value(el.value)
                 if isinstance(v, Vec):
@@ -208,7 +217,10 @@ class Interpreter:
             if op == "*":
                 return numbers.mul(a, b)
             if op == "^":
-                return numbers.power(a, b)
+                result = numbers.power(a, b)
+                if result is None:
+                    raise LigError("0 raised to a negative power (division by zero)")
+                return result
             result = numbers.div(a, b) if op == "/" else numbers.mod(a, b)
             if result is None:
                 raise LigError("division by zero")

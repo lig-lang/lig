@@ -222,14 +222,11 @@ class Parser:
         return elements
 
     def parse_element(self):
-        t = self.tok
-        nxt = self.tokens[self.pos + 1]
-        if t.kind == "NAME" and nxt.kind == "DELIM" and nxt.value == ":":
-            self.advance()
-            self.advance()
-            value = self.parse_expression()
-            return ast.Item(t.value, value, line=t.line)
         value = self.parse_expression()
+        if self.at("DELIM", ":"):
+            # 名前付きの要素。`:` の左も式として計算する（仕様 4）。
+            line = self.advance().line
+            return ast.Item(value, self.parse_expression(), line=line)
         if self.at_op("..."):
             line = self.advance().line
             return ast.Spread(value, line=line)

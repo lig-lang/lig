@@ -30,7 +30,7 @@ def to_str(v, nested=False):
     if t == "dec":
         return numbers.dec_to_str(v)
     if t == "str":
-        # ベクトルの中の str の書き方は仕様にない。仮に "..." で囲む（Issue #5）。
+        # ベクトルの中の str は "..." で囲む（仕様 3）。
         return _quote(v) if nested else v
     if t == "bool":
         return "true" if v else "false"
@@ -151,10 +151,10 @@ BUILTIN_FUNCTIONS = {
     )
 }
 
-# 集合の名前（仕様 3）。値としての扱いは仕様にないため、式に書くと Error にする。
+# 集合の名前は値ではなく、式に書くと Error（仕様 2）。
 SET_NAMES = {"dec", "str", "bool", "func", "vec", "sym"}
 
-# 真偽値の書き方は仕様にないため、仮に true / false とする（Issue #5）。
+# 真偽値は true / false と書く（仕様 2）。
 BUILTIN_CONSTANTS = {"true": True, "false": False}
 
 # 後の段階で入れる組み込みの名前。第1段階でも変数や記号にはできない。

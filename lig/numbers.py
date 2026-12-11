@@ -109,6 +109,9 @@ def mod(a, b):
 
 
 def power(a, b):
+    """0 を負の数で累乗するのは 0 で割るのと同じなので None を返す（仕様 6）。"""
+    if _is_zero(a) and b.is_signed() and not b.is_nan() and not b.is_zero():
+        return None
     return CONTEXT.power(a, b)
 
 

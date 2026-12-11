@@ -47,9 +47,9 @@ class Name(Node):
 
 @dataclass(slots=True)
 class Item(Node):
-    """ベクトルの要素。label は名前付きの要素の名前（なければ None）。"""
+    """ベクトルの要素。label は名前付きの要素の名前を表す式（なければ None）。"""
 
-    label: str | None
+    label: Node | None
     value: Node
 
 
