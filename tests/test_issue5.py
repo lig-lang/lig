@@ -57,15 +57,19 @@ class Item3ElementNameTest(LigTestCase):
         # 組み込みの関数は名前付きで受け取らないが、名前の計算が先に Error になる。
         self.assertLigError('print(1: "a")')
 
-    def test_element_name_counts_as_symbol(self):
+    def test_element_name_that_is_a_variable(self):
+        # #11 の A：x は左辺に来るので変数。代入前に [x: 3] を計算すると、
+        # 値のない変数として実行時に Error（#11 の B）。
         out, err = run_until_error('print("start")\np = [x: 3]\nx = 1')
-        self.assertEqual(out, "")  # 実行前に Error
+        self.assertEqual(out, "start\n")
+        self.assertIn("no value", str(err))
 
 
 class Item4VariableOrSymbolTest(LigTestCase):
-    def test_symbol_on_left_side_is_error_before_running(self):
-        out, err = run_until_error('print("start")\np = [k: 1]\nprint(tostr(p[k]))\nk = 2')
-        self.assertEqual(out, "")
+    def test_variable_name_on_left_side_of_colon_before_assignment(self):
+        # #11 の A・B：k は変数なので、代入前に [k: 1] を計算すると実行時に Error。
+        out, err = run_until_error('print("start")\np = [k: 1]\nk = 2')
+        self.assertEqual(out, "start\n")
 
     def test_variable_before_first_assignment_is_error(self):
         self.assertLigError("print(tostr(x))\nx = 1")
