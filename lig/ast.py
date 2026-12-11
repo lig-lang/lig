@@ -14,6 +14,7 @@ class Node:
 @dataclass(slots=True)
 class Program(Node):
     body: list
+    scope: object = None
 
 
 @dataclass(slots=True)
@@ -116,3 +117,69 @@ class Logical(Node):
 @dataclass(slots=True)
 class Not(Node):
     operand: Node
+
+
+# 制御構文（仕様 7）
+
+
+@dataclass(slots=True)
+class If(Node):
+    """`if` と `elif` の組（branches：[(条件, 本体), …]）と、`else` の本体。"""
+
+    branches: list
+    orelse: list | None
+
+
+@dataclass(slots=True)
+class While(Node):
+    condition: Node
+    body: list
+
+
+@dataclass(slots=True)
+class For(Node):
+    """`for x in v`（key は None）と `for k:v in point`。"""
+
+    key: str | None
+    key_line: int
+    name: str
+    iterable: Node
+    body: list
+
+
+@dataclass(slots=True)
+class Break(Node):
+    pass
+
+
+@dataclass(slots=True)
+class Next(Node):
+    pass
+
+
+# 関数（仕様 5）
+
+
+@dataclass(slots=True)
+class FunctionDef(Node):
+    """`function f(dec, str) as (x, y)` と本体。scope は実行前の検査で入れる。"""
+
+    name: str
+    sets: list
+    params: list
+    body: list
+    scope: object = None
+
+
+@dataclass(slots=True)
+class ValueDef(Node):
+    """1つの値だけの定義 `fact(0) = 1`。"""
+
+    name: str
+    args: Vector
+    value: Node
+
+
+@dataclass(slots=True)
+class Return(Node):
+    value: Node | None

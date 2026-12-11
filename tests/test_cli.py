@@ -57,9 +57,9 @@ class CliTest(unittest.TestCase):
 
     def test_deep_nesting_has_line_number(self):
         # #6 の再レビュー：(line N) が付いていなかった。
-        deep = "(" * 500 + "1" + ")" * 500
+        deep = "(" * 100000 + "1" + ")" * 100000
         self.assertLigErrorAt(run_file(f'print("x")\nprint({deep})\n'), 2)
-        self.assertLigErrorAt(run_file("x = " + "[" * 2000 + "]" * 2000), 1)
+        self.assertLigErrorAt(run_file("x = " + "[" * 100000 + "]" * 100000), 1)
 
 
 if __name__ == "__main__":

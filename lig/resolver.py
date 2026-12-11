@@ -1,24 +1,144 @@
-"""実行前の検査：名前が変数か記号かを、プログラム全体を見て決める（仕様 2）。
+"""実行前の検査：名前が変数か記号か関数かを、見える範囲ごとに決める（仕様 2・5）。
 
-- 一度でも `=` の左辺に来る名前は変数、それ以外の名前は記号である。
-- 実行前に決めるのはこの分類だけである。値のない変数を使った Error は、
+見える範囲は、ファイルの最上位と、それぞれの関数の中である（Issue #19 の 1）。
+
+- ある範囲で一度でも `=` の左辺に来る名前は、その範囲で変数、それ以外の名前は
+  記号である。実行前に決めるのはこの分類だけで、値のない変数を使った Error は、
   その文を実行したときに出す。
-- `:` の左に書いた名前も同じく分類する。変数なら、その値が要素の名前になる。
-
-関数の中と外、import をまたぐときの範囲は未決（仕様 13）。第1段階では
-プログラム全体を1つの範囲として扱う。
+- 外の範囲で変数になっている名前は、関数の中でも外の変数を指す。中で `=` を
+  書くと外の変数の書き換えになる。そのため、外と同じ名前の変数を中だけで
+  作ることはできない。
+- `as` の名前と for の変数も、その範囲の変数として数える。外の変数と同じ名前は
+  実行前に Error（仕様 5・7）。
+- for の変数に同じ範囲で `=` も書くこと、入れ子の for で同じ名前を使うことは
+  実行前に Error（仕様 7）。
+- 組み込みの名前と関数の名前は、変数より上の段なので、`=` の左辺・`as` の名前・
+  for の変数のどれにもできない（仕様 2）。
 """
 
 from dataclasses import dataclass
 
 from . import ast
+from .builtins import BUILTIN_CONSTANTS, BUILTIN_FUNCTIONS, FUTURE_BUILTINS, SET_NAMES
+from .errors import LigError
+from .parser import KEYWORDS
+
+# 組み込みの名前・集合の名前・構文の語。名前の順番の1段目なので、変数にできない（仕様 2）。
+RESERVED = (
+    set(BUILTIN_FUNCTIONS) | SET_NAMES | set(BUILTIN_CONSTANTS)
+    | FUTURE_BUILTINS | KEYWORDS | {"and", "or", "not"}
+)
 
 
-@dataclass(slots=True)
-class Resolution:
+@dataclass(slots=True, eq=False)
+class Scope:
+    """見える範囲。variables と functions は、この範囲で新しく作る名前。"""
+
     variables: frozenset
+    functions: frozenset
+    parent: "Scope | None"
+
+    def outer_variables(self):
+        names, s = set(), self.parent
+        while s is not None:
+            names |= s.variables
+            s = s.parent
+        return names
+
+    def visible_functions(self):
+        names, s = set(), self
+        while s is not None:
+            names |= s.functions
+            s = s.parent
+        return names
 
 
 def resolve(program):
-    names = {stmt.name for stmt in program.body if isinstance(stmt, ast.Assign)}
-    return Resolution(frozenset(names))
+    program.scope = _build_scope(program.body, parent=None, params=(), line=1)
+    return program.scope
+
+
+def _build_scope(body, parent, params, line):
+    found = _Found()
+    _collect(body, found, active=())
+
+    outer_vars = set()
+    outer_funcs = set()
+    s = parent
+    while s is not None:
+        outer_vars |= s.variables
+        outer_funcs |= s.functions
+        s = s.parent
+
+    for name in params:
+        if name in RESERVED:
+            raise LigError(f"{name!r} is a built-in name and cannot be an argument name", line)
+        if name in outer_vars:
+            raise LigError(
+                f"the argument name {name!r} is already a variable outside the function", line
+            )
+    for name, at in found.loop_names.items():
+        if name in RESERVED:
+            raise LigError(f"{name!r} is a built-in name and cannot be a for variable", at)
+        if name in outer_funcs or name in found.functions:
+            raise LigError(f"{name!r} is a function and cannot be a for variable", at)
+        if name in found.assigned:
+            raise LigError(
+                f"{name!r} is a for variable and cannot also be assigned with = "
+                f"(assigned on line {found.assigned[name]})",
+                at,
+            )
+        if name in outer_vars or name in params:
+            raise LigError(f"the for variable {name!r} is already a variable outside the loop", at)
+    for name, at in found.functions.items():
+        if name in RESERVED:
+            raise LigError(f"{name!r} is a built-in name and cannot be a function", at)
+        if name in outer_vars or name in params or name in found.assigned or name in found.loop_names:
+            raise LigError(f"{name!r} is a variable and cannot also be a function", at)
+    all_funcs = outer_funcs | set(found.functions)
+    for name, at in found.assigned.items():
+        if name in all_funcs:
+            raise LigError(f"{name!r} is a function and cannot be assigned with =", at)
+    for name in params:
+        if name in all_funcs:
+            raise LigError(f"the argument name {name!r} is a function", line)
+
+    own = (set(found.assigned) | set(found.loop_names) | set(params)) - outer_vars
+    scope = Scope(frozenset(own), frozenset(found.functions), parent)
+    for fn in found.definitions:
+        fn.scope = _build_scope(fn.body, parent=scope, params=fn.params, line=fn.line)
+    return scope
+
+
+class _Found:
+    def __init__(self):
+        self.assigned = {}
+        self.loop_names = {}
+        self.functions = {}
+        self.definitions = []
+
+
+def _collect(body, found, active):
+    """文の並びから、この範囲で作る名前を集める（中の関数の本体には入らない）。"""
+    for stmt in body:
+        if isinstance(stmt, ast.Assign):
+            found.assigned.setdefault(stmt.name, stmt.line)
+        elif isinstance(stmt, ast.FunctionDef):
+            found.functions.setdefault(stmt.name, stmt.line)
+            found.definitions.append(stmt)
+        elif isinstance(stmt, ast.ValueDef):
+            found.functions.setdefault(stmt.name, stmt.line)
+        elif isinstance(stmt, ast.If):
+            for _, branch in stmt.branches:
+                _collect(branch, found, active)
+            if stmt.orelse:
+                _collect(stmt.orelse, found, active)
+        elif isinstance(stmt, ast.While):
+            _collect(stmt.body, found, active)
+        elif isinstance(stmt, ast.For):
+            names = [n for n in (stmt.key, stmt.name) if n is not None]
+            for n in names:
+                if n in active:
+                    raise LigError(f"the nested for reuses the variable {n!r}", stmt.line)
+                found.loop_names.setdefault(n, stmt.line)
+            _collect(stmt.body, found, active + tuple(names))
