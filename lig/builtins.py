@@ -137,6 +137,196 @@ def _append(interp, args):
     return Vec(target.items + (value,), target.names + (None,))
 
 
+# 仕様 10：文字列
+
+
+def _str_args(name, args, n):
+    _arity(name, args, n)
+    for a in args:
+        _expect(name, a, "str")
+    return args
+
+
+def _contains(interp, args):
+    s, t = _str_args("contains", args, 2)
+    return t in s
+
+
+def _find(interp, args):
+    s, t = _str_args("find", args, 2)
+    i = s.find(t)
+    if i < 0:
+        raise LigError(f"find: {_quote(t)} is not in the str; check with contains first")
+    return Decimal(i)
+
+
+def _replace(interp, args):
+    s, old, new = _str_args("replace", args, 3)
+    if old == "":
+        raise LigError("replace: the str to replace must not be empty")
+    return s.replace(old, new)
+
+
+def _split(interp, args):
+    s, sep = _str_args("split", args, 2)
+    if sep == "":
+        raise LigError("split: the separator must not be empty")
+    return Vec.of(s.split(sep))
+
+
+def _join(interp, args):
+    _arity("join", args, 2)
+    v, sep = args
+    _expect("join", v, "vec")
+    _expect("join", sep, "str")
+    for item in v.items:
+        if type_name(item) != "str":
+            raise LigError(f"join: every element must be str, got {type_name(item)}")
+    return sep.join(v.items)
+
+
+def _upper(interp, args):
+    (s,) = _str_args("upper", args, 1)
+    return s.upper()
+
+
+def _lower(interp, args):
+    (s,) = _str_args("lower", args, 1)
+    return s.lower()
+
+
+def _trim(interp, args):
+    (s,) = _str_args("trim", args, 1)
+    return s.strip()
+
+
+def _startswith(interp, args):
+    s, t = _str_args("startswith", args, 2)
+    return s.startswith(t)
+
+
+def _endswith(interp, args):
+    s, t = _str_args("endswith", args, 2)
+    return s.endswith(t)
+
+
+# 仕様 10：数
+
+
+def _dec_arg(name, args):
+    _arity(name, args, 1)
+    _expect(name, args[0], "dec")
+    return args[0]
+
+
+def _abs(interp, args):
+    return numbers.CONTEXT.abs(_dec_arg("abs", args))
+
+
+def _floor(interp, args):
+    return numbers.to_integer(_dec_arg("floor", args), numbers.ROUND_FLOOR)
+
+
+def _ceil(interp, args):
+    return numbers.to_integer(_dec_arg("ceil", args), numbers.ROUND_CEILING)
+
+
+def _round(interp, args):
+    return numbers.to_integer(_dec_arg("round", args), numbers.ROUND_HALF_EVEN)
+
+
+def _sqrt(interp, args):
+    return numbers.CONTEXT.sqrt(_dec_arg("sqrt", args))
+
+
+def _random(interp, args):
+    _arity("random", args, 0)
+    return numbers.random_unit(interp.random)
+
+
+def _randint(interp, args):
+    _arity("randint", args, 2)
+    for a in args:
+        _expect("randint", a, "dec")
+        if not numbers.is_integer(a):
+            raise LigError(f"randint: arguments must be integers, got {numbers.dec_to_str(a)}")
+    lo, hi = int(args[0]), int(args[1])
+    if lo > hi:
+        raise LigError("randint: a must not be greater than b")
+    return numbers.CONTEXT.create_decimal(interp.random.randint(lo, hi))
+
+
+# 仕様 10：ベクトル
+
+
+def _elements(name, v):
+    """vec の要素、または str の1文字ずつを返す。"""
+    _expect(name, v, "vec", "str")
+    return list(v.items) if isinstance(v, Vec) else list(v)
+
+
+def _orderable(name, items):  # 仮の決まり（Issue #7 の 4）
+    """min・max・sort に渡す要素は、すべて dec か、すべて str とする。"""
+    kinds = {type_name(x) for x in items}
+    if len(kinds) > 1 or not kinds <= {"dec", "str"}:
+        raise LigError(f"{name}: elements must be all dec or all str")
+    if any(type_name(x) == "dec" and x.is_nan() for x in items):
+        raise LigError(f"{name}: NaN cannot be ordered")
+
+
+def _min_max(name, args, pick):
+    _arity(name, args, 1)
+    items = _elements(name, args[0])
+    if not items:
+        raise LigError(f"{name}: the vec is empty")
+    _orderable(name, items)
+    best = items[0]
+    for x in items[1:]:
+        if pick(x, best):
+            best = x
+    return best
+
+
+def _min(interp, args):
+    return _min_max("min", args, lambda x, best: x < best)
+
+
+def _max(interp, args):
+    return _min_max("max", args, lambda x, best: x > best)
+
+
+def _sum(interp, args):
+    _arity("sum", args, 1)
+    _expect("sum", args[0], "vec")
+    total = Decimal(0)
+    for x in args[0].items:
+        if type_name(x) != "dec":
+            raise LigError(f"sum: every element must be dec, got {type_name(x)}")
+        total = numbers.add(total, x)
+    return total
+
+
+def _sort(interp, args):
+    _arity("sort", args, 1)
+    v = args[0]
+    items = _elements("sort", v)
+    _orderable("sort", items)
+    if isinstance(v, str):
+        return "".join(sorted(v))
+    # 名前付きの要素は、名前と値の組のまま並べ替える。並べ替えは安定。
+    pairs = sorted(zip(v.items, v.names), key=lambda p: p[0])
+    return Vec(tuple(p[0] for p in pairs), tuple(p[1] for p in pairs))
+
+
+def _reverse(interp, args):
+    _arity("reverse", args, 1)
+    v = args[0]
+    _expect("reverse", v, "vec", "str")
+    if isinstance(v, str):
+        return v[::-1]
+    return Vec(v.items[::-1], v.names[::-1])
+
+
 BUILTIN_FUNCTIONS = {
     f.name: f
     for f in (
@@ -148,6 +338,28 @@ BUILTIN_FUNCTIONS = {
         Builtin("count", _count),
         Builtin("set", _set),
         Builtin("append", _append),
+        Builtin("contains", _contains),
+        Builtin("find", _find),
+        Builtin("replace", _replace),
+        Builtin("split", _split),
+        Builtin("join", _join),
+        Builtin("upper", _upper),
+        Builtin("lower", _lower),
+        Builtin("trim", _trim),
+        Builtin("startswith", _startswith),
+        Builtin("endswith", _endswith),
+        Builtin("abs", _abs),
+        Builtin("floor", _floor),
+        Builtin("ceil", _ceil),
+        Builtin("round", _round),
+        Builtin("sqrt", _sqrt),
+        Builtin("min", _min),
+        Builtin("max", _max),
+        Builtin("sum", _sum),
+        Builtin("sort", _sort),
+        Builtin("reverse", _reverse),
+        Builtin("random", _random),
+        Builtin("randint", _randint),
     )
 }
 
@@ -161,8 +373,4 @@ BUILTIN_CONSTANTS = {"true": True, "false": False}
 FUTURE_BUILTINS = {
     "put", "warn", "input", "readfile", "readlines", "writefile", "appendfile",
     "exists", "args", "exit",
-    "contains", "find", "replace", "split", "join", "upper", "lower", "trim",
-    "startswith", "endswith",
-    "abs", "floor", "ceil", "round", "sqrt", "min", "max", "sum",
-    "sort", "reverse", "random", "randint",
 }

@@ -1,7 +1,7 @@
 """dec（decimal128）の計算と、数の読み書き。"""
 
 import re
-from decimal import Context, Decimal, ROUND_HALF_EVEN
+from decimal import Context, Decimal, ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_EVEN
 
 # decimal128：有効数字34桁、偶数への丸め（AGENTS.md・仕様 3）。
 # 0 で割ることは計算の前に調べて Error にする。そのほかの特別な数は
@@ -115,6 +115,16 @@ def power(a, b):
 def negate(a):
     # copy_negate は 0 の符号も反転する（- 0 は -0）。
     return a.copy_negate()
+
+
+def to_integer(d, rounding):
+    """整数に丸める。NaN と Infinity はそのまま返す（decimal128 の標準）。"""
+    return d.to_integral_value(rounding=rounding, context=CONTEXT)
+
+
+def random_unit(rng):
+    """0以上1未満の数を、34桁の一様な乱数で作る。"""
+    return CONTEXT.create_decimal(rng.randrange(10**34)).scaleb(-34, CONTEXT)
 
 
 def compare(a, b):
