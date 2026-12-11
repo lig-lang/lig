@@ -255,7 +255,7 @@ export function area(dec, dec) as (w, h)
     return w * h
 export operator (vec) dot (vec) as (a, b)
     ...
-count = 0            // only usable inside this file
+localcount = 0       // only usable inside this file
 ```
 
 - 直接読み込んだファイルが export した名前（関数・演算子・変数）だけを使える。その先で間接的に読み込まれたものは使えない。ただし、直接読み込んだファイルの関数などを通してなら使える。
