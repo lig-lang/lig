@@ -61,6 +61,8 @@ class Interpreter:
             raise
         except (OverflowError, MemoryError):
             raise LigError("the value is too large", stmt.line) from None
+        except RecursionError:
+            raise LigError("the program is nested too deeply", stmt.line) from None
 
     def assign(self, name, value):
         if name in RESERVED:
