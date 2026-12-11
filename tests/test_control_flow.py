@@ -1,4 +1,4 @@
-"""仕様 7：制御構文。Issue #21 で仮に決めた動きは、判断が出るまで固定しない。"""
+"""仕様 7：制御構文。Issue #21 の A の判断は tests/test_issue21_a.py で固定する。"""
 
 import unittest
 

@@ -32,8 +32,9 @@ class _ReturnSignal(Exception):
 
 
 # Python の再帰の上限。lig の関数の再帰は Python の再帰になるので、深くしておく。
-# 超えたときは「入れ子が深すぎる」の Error になる（Issue #21 の B9、仮）。
-RECURSION_LIMIT = 200_000
+# 仕様 5 は「少なくとも1万段」。50万にすると手元で約3万段まで動き、終わらない
+# 再帰でも使うメモリは 250MB ほどで止まる。超えたら「入れ子が深すぎる」の Error。
+RECURSION_LIMIT = 500_000
 
 
 class Frame:
@@ -145,7 +146,7 @@ class Interpreter:
         try:
             for index, (name, item) in enumerate(pairs):
                 if stmt.key is not None:
-                    # 名前があれば記号、なければ番号（Issue #21 の A2、仮）
+                    # 名前があれば記号、なければ番号（仕様 7）
                     key = Sym(name) if name is not None else numbers.CONTEXT.create_decimal(index)
                     self.frame.values[stmt.key] = key
                 self.frame.values[stmt.name] = item
@@ -171,7 +172,7 @@ class Interpreter:
         f.values[name] = value
 
     def define(self, name, definition):
-        """関数の定義を、今の範囲に足す。定義の文を実行した時点で有効になる（#21 の B1、仮）。"""
+        """関数の定義を、今の範囲に足す。定義の文を実行した時点で有効になる（仕様 5）。"""
         self.frame.definitions.setdefault(name, []).append(definition)
 
     def definitions_of(self, ref):

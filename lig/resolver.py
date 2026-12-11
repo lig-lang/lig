@@ -9,10 +9,11 @@
   書くと外の変数の書き換えになる。そのため、外と同じ名前の変数を中だけで
   作ることはできない。
 - `as` の名前と for の変数も、その範囲の変数として数える。外の変数と同じ名前は
-  実行前に Error（Issue #21 の A1・B3、仮）。
+  実行前に Error（仕様 5・7）。
 - for の変数に同じ範囲で `=` も書くこと、入れ子の for で同じ名前を使うことは
-  実行前に Error（Issue #21 の A1、仮）。
-- 関数の名前は、変数より上の段なので、変数にできない（仕様 2）。
+  実行前に Error（仕様 7）。
+- 組み込みの名前と関数の名前は、変数より上の段なので、`=` の左辺・`as` の名前・
+  for の変数のどれにもできない（仕様 2）。
 """
 
 from dataclasses import dataclass
@@ -22,6 +23,7 @@ from .builtins import BUILTIN_CONSTANTS, BUILTIN_FUNCTIONS, FUTURE_BUILTINS, SET
 from .errors import LigError
 from .parser import KEYWORDS
 
+# 組み込みの名前・集合の名前・構文の語。名前の順番の1段目なので、変数にできない（仕様 2）。
 RESERVED = (
     set(BUILTIN_FUNCTIONS) | SET_NAMES | set(BUILTIN_CONSTANTS)
     | FUTURE_BUILTINS | KEYWORDS | {"and", "or", "not"}
@@ -69,11 +71,17 @@ def _build_scope(body, parent, params, line):
         s = s.parent
 
     for name in params:
+        if name in RESERVED:
+            raise LigError(f"{name!r} is a built-in name and cannot be an argument name", line)
         if name in outer_vars:
             raise LigError(
                 f"the argument name {name!r} is already a variable outside the function", line
             )
     for name, at in found.loop_names.items():
+        if name in RESERVED:
+            raise LigError(f"{name!r} is a built-in name and cannot be a for variable", at)
+        if name in outer_funcs or name in found.functions:
+            raise LigError(f"{name!r} is a function and cannot be a for variable", at)
         if name in found.assigned:
             raise LigError(
                 f"{name!r} is a for variable and cannot also be assigned with = "

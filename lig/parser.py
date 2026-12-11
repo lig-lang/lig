@@ -140,7 +140,7 @@ class Parser:
         self.error(f"unexpected {word!r}")
 
     def check_definition_place(self, line):
-        # 関数は、ファイルの最上位と関数の本体の最上位にだけ書ける（Issue #21 の B2、仮）。
+        # 関数は、ファイルの最上位と関数の本体の最上位にだけ書ける（仕様 5）。
         if self.control_depth > 0:
             self.error("a function cannot be defined inside if, while or for", line)
 

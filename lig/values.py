@@ -46,7 +46,7 @@ class Builtin:
 class FuncRef:
     """利用者の関数の値。frame で見つけた name という名前の定義の集まりを指す。
 
-    呼ぶときに、その時点の定義の集まりから選ぶ（Issue #21 の B7、仮）。
+    呼ぶときに、その時点の定義の集まりから選ぶ（仕様 5）。
     """
 
     frame: object
