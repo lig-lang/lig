@@ -100,12 +100,12 @@ class DExactModuloTest(LigTestCase):
 
 class EWhitespaceTest(LigTestCase):
     BAD_SPACES = [
-        " ",  # NBSP
+        "\u00a0",  # NBSP
         "\u000b",  # 垂直タブ
         "\u000c",  # 改ページ
-        "　",  # 全角スペース
-        " ",  # 行区切り
-        " ",  # 細いスペース
+        "\u3000",  # 全角スペース
+        "\u2028",  # 行区切り
+        "\u2009",  # 細いスペース
         "\u0085",  # NEL
         "\r",  # 単独の復帰
         "\u001c",
@@ -132,8 +132,8 @@ class EWhitespaceTest(LigTestCase):
         self.assertOutput('print("a")\r\nprint("b")\r\n', "a\nb\n")
 
     def test_unicode_allowed_in_strings_and_comments(self):
-        self.assertOutput('// コメント 　\nprint(" 　\u000b")', " 　\u000b\n")
-        self.assertOutput('/*   */ print("a")', "a\n")
+        self.assertOutput('// コメント\u00a0\u3000\nprint("\u00a0\u3000\u000b")', "\u00a0\u3000\u000b\n")
+        self.assertOutput('/* \u2028 */ print("a")', "a\n")
 
 
 class NoHostExceptionTest(unittest.TestCase):
@@ -162,7 +162,7 @@ class NoHostExceptionTest(unittest.TestCase):
             "==", "<", "..", "...", "and", "not", "(", ")", "[", "]", "{", ",", ":",
             '"', "\\", "\\u{", "}", "1", "0", "-5", "1e5", "0x1F", "1_0", ".5", "5.",
             "print", "tostr", "todec", "set", "append", "count", "true", "dec",
-            "//", "/*", "*/", " ", "\u000b", "\r", "\x00", "あ", '"a"', "1e6144",
+            "//", "/*", "*/", "\u00a0", "\u000b", "\r", "\x00", "あ", '"a"', "1e6144",
             # Python の int の桁数の上限（4300桁）に関わる大きな数
             "1e5000", "-1e5000", "1e-6000", "0x" + "F" * 5000, "0b" + "1" * 20000,
         ]
@@ -178,7 +178,7 @@ class CliNoTracebackTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "main.lig")
             with open(path, "w", encoding="utf-8") as f:
-                f.write('print ("ok")\n')
+                f.write('print\u00a0("ok")\n')
             r = subprocess.run(
                 [sys.executable, "-m", "lig", path],
                 cwd=ROOT, capture_output=True, encoding="utf-8",
