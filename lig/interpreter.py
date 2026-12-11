@@ -14,7 +14,7 @@ from .builtins import (
 from .errors import LigError
 from .parser import parse
 from .resolver import RESERVED, resolve
-from .values import NOTHING, Builtin, Sym, Vec, equal, type_name
+from .values import NOTHING, Builtin, FuncRef, Sym, Vec, equal, type_name
 
 class _BreakSignal(Exception):
     """break：いちばん内側の繰り返しを抜ける。"""
@@ -24,28 +24,57 @@ class _NextSignal(Exception):
     """next：いちばん内側の繰り返しの次の回へ進む。"""
 
 
+class _ReturnSignal(Exception):
+    """return：関数から値を返す（値がなければ NOTHING）。"""
+
+    def __init__(self, value):
+        self.value = value
+
+
+# Python の再帰の上限。lig の関数の再帰は Python の再帰になるので、深くしておく。
+# 仕様 5 は「少なくとも1万段」。50万にすると手元で約3万段まで動き、終わらない
+# 再帰でも使うメモリは 250MB ほどで止まる。超えたら「入れ子が深すぎる」の Error。
+RECURSION_LIMIT = 500_000
+
+
+class Frame:
+    """見える範囲（ファイルの最上位、または関数の1回の呼び出し）の実行時の状態。"""
+
+    __slots__ = ("scope", "parent", "values", "definitions")
+
+    def __init__(self, scope, parent):
+        self.scope = scope
+        self.parent = parent  # 関数を書いた場所の外側（仕様 5）
+        self.values = {}
+        self.definitions = {}  # 関数の名前 → 定義の並び（定義した順）
+
+
 def run_source(source, stdout=None):
     """ソースを実行する。Error のときは LigError を投げる。
 
     入れ子が深すぎるときや値が大きすぎるときに Python が出す例外も、
     lig の Error として報告する（仕様 8）。
     """
+    old_limit = sys.getrecursionlimit()
+    sys.setrecursionlimit(max(old_limit, RECURSION_LIMIT))
     try:
         program = parse(source)
-        resolution = resolve(program)
-        Interpreter(stdout, resolution.variables).run(program)
+        resolve(program)
+        Interpreter(stdout).run(program)
     except RecursionError:
         raise LigError("the program is nested too deeply") from None
+    finally:
+        sys.setrecursionlimit(old_limit)
 
 
 class Interpreter:
-    def __init__(self, stdout=None, variable_names=frozenset()):
+    def __init__(self, stdout=None):
         self.stdout = stdout if stdout is not None else sys.stdout
-        self.variable_names = variable_names  # 実行前に決めた変数の名前
-        self.variables = {}
+        self.frame = None
         self.random = random.Random()
 
     def run(self, program):
+        self.frame = Frame(program.scope, None)
         self.execute_block(program.body)
 
     # 文
@@ -70,6 +99,14 @@ class Interpreter:
                 raise _BreakSignal
             elif isinstance(stmt, ast.Next):
                 raise _NextSignal
+            elif isinstance(stmt, ast.FunctionDef):
+                self.define(stmt.name, ("function", stmt, self.frame))
+            elif isinstance(stmt, ast.ValueDef):
+                # 左辺の引数も右辺も、その場で計算する（仕様 5）。
+                args = self.eval_Vector(stmt.args)
+                self.define(stmt.name, ("value", args.items, self.value(stmt.value)))
+            elif isinstance(stmt, ast.Return):
+                raise _ReturnSignal(NOTHING if stmt.value is None else self.value(stmt.value))
             else:
                 raise LigError(f"unknown statement {type(stmt).__name__}")
         except LigError as e:
@@ -111,8 +148,8 @@ class Interpreter:
                 if stmt.key is not None:
                     # 名前があれば記号、なければ番号（仕様 7）
                     key = Sym(name) if name is not None else numbers.CONTEXT.create_decimal(index)
-                    self.variables[stmt.key] = key
-                self.variables[stmt.name] = item
+                    self.frame.values[stmt.key] = key
+                self.frame.values[stmt.name] = item
                 try:
                     self.execute_block(stmt.body)
                 except _BreakSignal:
@@ -123,12 +160,30 @@ class Interpreter:
             # 繰り返しが終わった後は使えない（仕様 7）：値をなくす。
             for n in (stmt.key, stmt.name):
                 if n is not None:
-                    self.variables.pop(n, None)
+                    self.frame.values.pop(n, None)
 
     def assign(self, name, value):
         if name in RESERVED:
             raise LigError(f"{name!r} is a built-in name and cannot be a variable")
-        self.variables[name] = value
+        # 外の範囲の変数なら、外の変数を書き換える（仕様 5）。
+        f = self.frame
+        while name not in f.scope.variables:
+            f = f.parent
+        f.values[name] = value
+
+    def define(self, name, definition):
+        """関数の定義を、今の範囲に足す。定義の文を実行した時点で有効になる（仕様 5）。"""
+        self.frame.definitions.setdefault(name, []).append(definition)
+
+    def definitions_of(self, ref):
+        """ref.frame から外へ、その名前の定義を内側の範囲から順に集める。"""
+        found = []
+        f = ref.frame
+        while f is not None:
+            if ref.name in f.scope.functions:
+                found.extend(f.definitions.get(ref.name, ()))
+            f = f.parent
+        return found
 
     # 式
 
@@ -168,10 +223,18 @@ class Interpreter:
             raise LigError(f"the set name {name!r} cannot be used as a value")
         if name in FUTURE_BUILTINS:
             raise LigError(f"{name!r} is not implemented yet")
-        if name in self.variable_names:
-            if name not in self.variables:
-                raise LigError(f"the variable {name!r} has no value yet")
-            return self.variables[name]
+        f = self.frame
+        while f is not None:
+            if name in f.scope.functions:
+                ref = FuncRef(f, name)
+                if not self.definitions_of(ref):
+                    raise LigError(f"the function {name!r} is not defined yet")
+                return ref
+            if name in f.scope.variables:
+                if name not in f.values:
+                    raise LigError(f"the variable {name!r} has no value yet")
+                return f.values[name]
+            f = f.parent
         return Sym(name)
 
     def eval_Vector(self, node):
@@ -264,11 +327,65 @@ class Interpreter:
         return self.call(func, args)
 
     def call(self, func, args):
+        if isinstance(func, FuncRef):
+            return self.call_user(func, args)
         if not isinstance(func, Builtin):
             raise LigError(f"cannot call {type_name(func)}")
         if any(name is not None for name in args.names):
             raise LigError(f"{func.name} does not take named arguments")
         return func.impl(self, list(args.items))
+
+    def call_user(self, ref, args):
+        """先に定義したものから、集合が合う定義を選んで呼ぶ（仕様 5）。"""
+        positional, named = [], {}
+        for name, item in zip(args.names, args.items):
+            if name is None:
+                if named:
+                    raise LigError("arguments without names must come before named ones")
+                positional.append(item)
+            else:
+                named[name] = item
+        for definition in self.definitions_of(ref):
+            if definition[0] == "value":
+                _, values, result = definition
+                if not named and len(values) == len(positional) and all(
+                    equal(a, b) for a, b in zip(positional, values)
+                ):
+                    return result
+                continue
+            _, node, frame = definition
+            bound = self.bind(node, positional, named)
+            if bound is not None:
+                return self.invoke(node, frame, bound)
+        shown = [type_name(v) for v in positional] + [f"{k}: {type_name(v)}" for k, v in named.items()]
+        raise LigError(f"no definition of {ref.name} matches ({', '.join(shown)})")
+
+    @staticmethod
+    def bind(node, positional, named):
+        """引数を as の名前に当てはめる。数・名前・集合が合わなければ None。"""
+        if len(positional) + len(named) != len(node.params):
+            return None
+        bound = dict(zip(node.params, positional))
+        for name, item in named.items():
+            if name not in node.params or name in bound:
+                return None
+            bound[name] = item
+        for param, set_name in zip(node.params, node.sets):
+            if type_name(bound[param]) != set_name:
+                return None
+        return bound
+
+    def invoke(self, node, frame, bound):
+        saved = self.frame
+        self.frame = Frame(node.scope, frame)
+        self.frame.values.update(bound)
+        try:
+            self.execute_block(node.body)
+        except _ReturnSignal as r:
+            return r.value
+        finally:
+            self.frame = saved
+        return NOTHING
 
     def eval_Unary(self, node):
         v = self.value(node.operand)

@@ -14,6 +14,7 @@ class Node:
 @dataclass(slots=True)
 class Program(Node):
     body: list
+    scope: object = None
 
 
 @dataclass(slots=True)
@@ -154,3 +155,31 @@ class Break(Node):
 @dataclass(slots=True)
 class Next(Node):
     pass
+
+
+# 関数（仕様 5）
+
+
+@dataclass(slots=True)
+class FunctionDef(Node):
+    """`function f(dec, str) as (x, y)` と本体。scope は実行前の検査で入れる。"""
+
+    name: str
+    sets: list
+    params: list
+    body: list
+    scope: object = None
+
+
+@dataclass(slots=True)
+class ValueDef(Node):
+    """1つの値だけの定義 `fact(0) = 1`。"""
+
+    name: str
+    args: Vector
+    value: Node
+
+
+@dataclass(slots=True)
+class Return(Node):
+    value: Node | None
