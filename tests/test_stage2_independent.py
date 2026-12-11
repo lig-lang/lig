@@ -302,6 +302,18 @@ SUCCESS = [
         elif true or (1 / 0 == 0)
             print("ok")
     ''', "ok\n"),
+    ("for_unnamed_key", "for k:v in [1, x: 2]\n    print(tostr(k) + \":\" + tostr(v))", "0:1\nx:2\n"),
+    ("for_str_key", "for k:c in \"ab\"\n    print(tostr(k) + c)", "0a\n1b\n"),
+    ("for_reuse", "for i in [1]\n    print(tostr(i))\nfor i in [2]\n    print(tostr(i))", "1\n2\n"),
+    ("for_snapshot", "v = [1, 2]\nfor i in v\n    v = [9]\n    print(tostr(i))", "1\n2\n"),
+    ("no_args", "function f()\n    return 4\nfunction g() as ()\n    return 5\nprint(tostr([f(), g()]))", "[4, 5]\n"),
+    ("bare_return", "function f()\n    return\n    print(\"wrong\")\nf()\nprint(\"ok\")", "ok\n"),
+    ("unused_return", "function f()\n    return 7\nf()\nprint(\"ok\")", "ok\n"),
+    ("exact_args_immediate", "x = 1\nf(x) = 9\nx = 2\nprint(tostr(f(1)))", "9\n"),
+    ("exact_no_args", "f() = 3\nprint(tostr(f()))", "3\n"),
+    ("alias_updates", "function f(dec) as (n)\n    return n\ng = f\nfunction f(str) as (s)\n    return s\nprint(g(\"ok\"))\nprint(tostr(f == g))", "ok\ntrue\n"),
+    ("nested_function", "function outer(dec) as (n)\n    function inner(dec) as (m)\n        return n + m\n    return inner(2)\nprint(tostr(outer(3)))\nprint(tostr(inner))", "5\ninner\n"),
+    ("deep_recursion", "function f(dec) as (n)\n    if n == 0\n        return 0\n    return f(n - 1)\nprint(tostr(f(10000)))", "0\n"),
 ]
 
 # (case, source, preceding stdout where the specification determines it, else None)
@@ -333,6 +345,27 @@ ERRORS = [
     ("outer_unassigned", 'function f(dec) as (n)\n    return x\nprint("before")\nf(7)\nx = 1', "before\n"),
     ("no_matching_exact", 'f(0) = 1\nf(1)', ""),
     ("bad_indentation", 'if true\nprint("wrong")', ""),
+    ("for_assign", "for i in [1]\n    i = 2", None),
+    ("for_nested_same", "for i in [1]\n    for i in [2]\n        print(\"x\")", None),
+    ("for_reserved", "for true in [1]\n    print(\"x\")", None),
+    ("for_outer_var", "x = 1\nfunction f()\n    for x in [2]\n        print(\"x\")\nf()", None),
+    ("for_outer_func", "function g()\n    return 1\nfunction f()\n    for g in [1]\n        print(\"x\")\nf()", None),
+    ("break_outside", "break", None),
+    ("next_outside", "next", None),
+    ("inline_block", "if true print(\"x\")", None),
+    ("empty_block", "if true\n    // comment", None),
+    ("before_definition", "f()\nfunction f()\n    return 1", None),
+    ("conditional_definition", "if true\n    function f()\n        return 1", None),
+    ("outer_param", "x = 1\nfunction f(dec) as (x)\n    return x", None),
+    ("reserved_param", "function f(dec) as (true)\n    return true", None),
+    ("missing_as", "function f(dec)\n    return 1", None),
+    ("param_count", "function f(dec) as (x, y)\n    return x", None),
+    ("duplicate_param", "function f(dec, dec) as (x, x)\n    return x", None),
+    ("return_outside", "return 1", None),
+    ("return_comma", "function f()\n    return 1, 2", None),
+    ("destructure", "function f()\n    return [1, 2]\na, b = f()", None),
+    ("named_exact_definition", "f(x: 1) = 2", None),
+    ("bare_return_as_value", "function f()\n    return\nx = f()", None),
 ]
 
 
