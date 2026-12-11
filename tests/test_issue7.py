@@ -106,7 +106,6 @@ class Item7SqrtAndSpecialNumbersTest(LigTestCase):
         self.assertShows(f"ceil({self.INF})", "Infinity")
         self.assertShows(f"sqrt({self.INF})", "Infinity")
         self.assertShows(f"sqrt({self.NAN})", "NaN")
-        self.assertShows(f"sqrt(- {self.INF})", "NaN")
 
     def test_round_negative_to_negative_zero(self):
         self.assertShows("round(-0.4)", "-0")

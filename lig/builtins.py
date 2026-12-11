@@ -239,8 +239,8 @@ def _round(interp, args):
 
 def _sqrt(interp, args):
     x = _dec_arg("sqrt", args)
-    # 負の数は Error（仕様 10）。NaN・Infinity は decimal128 の標準どおり。
-    if x.is_finite() and x.is_signed() and not x.is_zero():
+    # 負の数（-Infinity を含む）は Error（仕様 10）。NaN・Infinity・-0 は標準どおり。
+    if x.is_signed() and not x.is_nan() and not x.is_zero():
         raise LigError(f"sqrt: cannot take the square root of a negative number {numbers.dec_to_str(x)}")
     return numbers.CONTEXT.sqrt(x)
 
@@ -250,15 +250,21 @@ def _random(interp, args):
     return numbers.random_unit(interp.random)
 
 
+# randint の引数の範囲：絶対値が 10^34 未満の整数（decimal128 で正確に表せる。仕様 10）。
+_RANDINT_LIMIT = Decimal("1E+34")
+
+
 def _randint(interp, args):
     _arity("randint", args, 2)
     for a in args:
         _expect("randint", a, "dec")
         if not numbers.is_integer(a):
             raise LigError(f"randint: arguments must be integers, got {numbers.dec_to_str(a)}")
-    lo, hi = numbers.to_int(args[0]), numbers.to_int(args[1])
-    if lo is None or hi is None:
-        raise LigError("randint: the arguments are too large")
+        if not a.copy_abs() < _RANDINT_LIMIT:  # abs() は既定の Context で丸めるので使わない
+            raise LigError(
+                f"randint: arguments must be less than 10^34 in absolute value, got {numbers.dec_to_str(a)}"
+            )
+    lo, hi = int(args[0]), int(args[1])  # 34桁以下なので int にしてよい
     if lo > hi:
         raise LigError("randint: a must not be greater than b")
     return numbers.CONTEXT.create_decimal(interp.random.randint(lo, hi))
