@@ -1,7 +1,7 @@
 """dec（decimal128）の計算と、数の読み書き。"""
 
 import re
-from decimal import MAX_EMAX, MAX_PREC, MIN_EMIN, Context, Decimal, ROUND_HALF_EVEN
+from decimal import Context, Decimal, ROUND_HALF_EVEN
 
 # decimal128：有効数字34桁、偶数への丸め（AGENTS.md・仕様 3）。
 # 0 で割ることは計算の前に調べて Error にする。そのほかの特別な数は
@@ -16,9 +16,6 @@ CONTEXT = Context(
     flags=[],
     traps=[],
 )
-
-# 途中の計算を丸めずに行うための Context。
-_EXACT = Context(prec=MAX_PREC, Emax=MAX_EMAX, Emin=MIN_EMIN, traps=[])
 
 _DIGITS = r"[0-9](?:_?[0-9])*"
 _NUMBER = re.compile(
@@ -42,30 +39,75 @@ def parse_number(text):
         return None
     negative = m.group("sign") == "-"
     if m.group("dec") is not None:
-        value = CONTEXT.create_decimal(m.group("dec").replace("_", ""))
+        value = _decimal_literal(m.group("dec").replace("_", ""))
     else:
         for key, base in (("hex", 16), ("bin", 2), ("oct", 8)):
             digits = m.group(key)
             if digits is not None:
-                value = CONTEXT.create_decimal(_exact_from_digits(digits.replace("_", ""), base))
+                # 2 の累乗の基数なら、int の桁数の上限に当たらない。
+                value = round_int(int(digits.replace("_", ""), base), 0)
                 break
     if negative:
         value = value.copy_negate()
     return value
 
 
-def _exact_from_digits(digits, base):
-    """16・2・8進の数字の並びを、丸めずに Decimal にする。
+# 丸める前に残す桁数。decimal128 の34桁より多く残し、残りは「0 でない
+# 数字があったか」だけを1桁で表す（正しく偶数への丸めができる）。
+_KEEP = 36
 
-    Python の int から Decimal を作ると、桁の多い数で int の桁数の上限に当たる
-    ことがあるため、数字を少しずつ Decimal のまま足し上げる。
+
+def _from_digits(sign, digits, exp):
+    """数字の文字列 digits × 10^exp を decimal128 に1度だけ丸める。
+
+    桁の多い係数をそのまま Decimal にすると、decimal の実装によっては
+    （C 実装がなく _pydecimal が使われる環境など）int の桁数の上限に当たる。
+    そのため、先に _KEEP 桁と「残りがあるか」の1桁に縮めてから丸める。
     """
-    chunk = 12
-    value = Decimal(0)
-    for i in range(0, len(digits), chunk):
-        part = digits[i:i + chunk]
-        value = _EXACT.add(_EXACT.multiply(value, Decimal(base) ** len(part)), Decimal(int(part, base)))
-    return value
+    digits = digits.lstrip("0")
+    if not digits:
+        exp = max(-100000, min(100000, exp))
+        return CONTEXT.create_decimal(Decimal((sign, (0,), exp)))
+    if len(digits) > _KEEP:
+        rest = digits[_KEEP:]
+        sticky = "1" if rest.strip("0") else "0"
+        exp += len(rest) - 1
+        digits = digits[:_KEEP] + sticky
+    # 37桁以下の係数なら、これを超える指数はすべて Infinity か 0 になる。
+    exp = max(-100000, min(100000, exp))
+    return CONTEXT.create_decimal(Decimal((sign, tuple(map(int, digits)), exp)))
+
+
+def _decimal_literal(text):
+    mantissa, _, exponent = text.replace("E", "e").partition("e")
+    int_part, _, frac_part = mantissa.partition(".")
+    exp = -len(frac_part)
+    if exponent:
+        body = exponent.lstrip("+-").lstrip("0")
+        if len(body) > 18:  # 指数が非常に大きい：Infinity か 0 になる
+            exp += -(10**18) if exponent.startswith("-") else 10**18
+        else:
+            exp += int(exponent)
+    return _from_digits(0, int_part + frac_part, exp)
+
+
+def round_int(n, exp):
+    """Python の int n × 10^exp を decimal128 に丸める。
+
+    n の桁が多くても str() を使わないよう、割り算で上の桁だけを取り出す。
+    """
+    sign = 1 if n < 0 else 0
+    n = abs(n)
+    k = max(0, n.bit_length() * 30103 // 100000 - _KEEP)  # 30103/100000 ≈ log10(2)
+    q, rem = divmod(n, 10**k)
+    while q >= 10 ** (_KEEP + 2):
+        q, r = divmod(q, 10)
+        rem = rem or r
+        k += 1
+    if rem:
+        q = q * 10 + 1  # 残りがあったことを1桁で表す
+        k -= 1
+    return _from_digits(sign, str(q), exp + k)
 
 
 def is_integer(d):
@@ -133,15 +175,24 @@ def mod(a, b):
 
 
 def _exact_mod(a, b):
-    # 丸めない Context で正しい余りを求め（符号は割られる数）、符号を割る数に
-    # 合わせてから、最後に1度だけ decimal128 に丸める。Python の int を経由
-    # しないので、桁の多い数でも int の桁数の上限に当たらない。
-    r = _EXACT.remainder(a, b)
-    if r.is_zero():
-        r = r.copy_sign(b)
-    elif r.is_signed() != b.is_signed():
-        r = _EXACT.add(r, b)
-    return CONTEXT.create_decimal(r)
+    # 係数（34桁以下）と指数から Python の int で正確に余りを求め（符号は
+    # 割る数と同じ）、最後に1度だけ decimal128 に丸める。
+    sa, da, ea = a.as_tuple()
+    sb, db, eb = b.as_tuple()
+    e = min(ea, eb)
+    ia = _coefficient(da) * 10 ** (ea - e) * (-1 if sa else 1)
+    ib = _coefficient(db) * 10 ** (eb - e) * (-1 if sb else 1)
+    r = ia % ib
+    if r == 0:
+        return CONTEXT.create_decimal(Decimal((1 if ib < 0 else 0, (0,), e)))
+    return round_int(r, e)
+
+
+def _coefficient(digits):
+    n = 0
+    for d in digits:
+        n = n * 10 + d
+    return n
 
 
 # int() に変換してよい数の大きさ（10進の桁数）。Python の int の桁数の上限
