@@ -210,6 +210,7 @@ print("total: " + tostr(total))
 
 - 引数はすべて str とする（`join` の v は str だけを要素とする vec）。それ以外を渡すと Error とする。`contains` をベクトルに使うことは、今はできない（Error）。
 - 空の str：`split(s, "")` と `replace(s, "", new)` は Error とする。`find(s, "")` は 0、`contains(s, "")` は true とする。
+- `split` は空の要素も残す（Python の区切りを指定した `split` と同じ）。`split("a,,b,", ",")` は `["a", "", "b", ""]`、`split("", ",")` は `[""]` である。
 - `upper`、`lower`、`trim` は Python の `str.upper`、`str.lower`、`str.strip` と同じく Unicode 全体を扱う。`upper("ß")` は `"SS"` のように、長さが変わることがある。`trim` は全角スペースなど Unicode の空白も除く。
 
 数とベクトル
@@ -218,14 +219,14 @@ print("total: " + tostr(total))
 - `count(v)`、`min(v)`、`max(v)`、`sum(v)`
 - `sort(v)`、`reverse(v)`
 - `random()`：0以上1未満の数。34桁の一様な乱数で作る。
-- `randint(a, b)`：a 以上 b 以下の整数。a が b より大きいと Error とする。
+- `randint(a, b)`：a 以上 b 以下の整数を、均等に選んで返す。a と b は、絶対値が 10^34 未満の整数とし（decimal128 で正確に表せる範囲）、それ以外は Error とする。a が b より大きいと Error とする。
 - `seed(n)`：乱数の種を n にする。それ以降の `random()` と `randint()` の結果は n で決まり、同じ n なら毎回同じ並びになる。n は整数の dec とし、それ以外は Error とする。何も返さない。`seed` を呼ばなければ、実行ごとに違う並びになる。
 
 数とベクトルの関数の細部は次のとおりとする。
 
-- `sqrt` に負の数を渡すと Error とする。`floor(NaN)` や `sqrt(Infinity)` のように、すでに特別な数になっている値を渡したときは、decimal128 の標準に従って返す。`round(-0.4)` は標準どおり `-0` になる。
+- `sqrt` に負の数を渡すと Error とする。`-Infinity` も負の数として Error とする。`floor(NaN)`、`sqrt(NaN)`、`sqrt(Infinity)` のように、すでに特別な数になっている値を渡したときは、decimal128 の標準に従って返す。`round(-0.4)` は標準どおり `-0` になる。
 - `min`、`max`、`sort` に渡す要素は、すべて dec か、すべて str とする（比べ方は `<` と同じ）。混ざっているときと、NaN を含むときは Error とする。
-- 空のベクトルの `min` と `max` は Error とする。`sum([])` は 0、`sort([])` は `[]` である。
+- 空のベクトルと空の str の `min` と `max` は Error とする。`sum([])` は 0、`sort([])` は `[]` である。
 - `sort`、`reverse`、`min`、`max` は str にも使え、1文字ずつを要素として扱う（`reverse("abc")` は `"cba"`、`sort("cba")` は `"abc"`、`min("bca")` は `"a"`）。`sum` は dec だけを要素とする vec に使う。
 - 名前付きの要素を持つベクトルを `sort` や `reverse` すると、名前と値の組のまま並べ替える。`sort` は安定で、同じ値は元の順を保つ。
 
