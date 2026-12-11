@@ -93,6 +93,9 @@ class RandomTest(LigTestCase):
         out = run("print(tostr(randint(1, 3)))\n" * 200)
         self.assertEqual(set(out.split()), {"1", "2", "3"})
 
+    def test_randint_too_large_is_error(self):
+        self.assertLigError("x = randint(0, 1e6000)")
+
     def test_randint_needs_integers(self):
         self.assertLigError("x = randint(1, 2.5)")
         self.assertLigError("x = randint(0.5, 2)")

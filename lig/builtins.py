@@ -252,7 +252,9 @@ def _randint(interp, args):
         _expect("randint", a, "dec")
         if not numbers.is_integer(a):
             raise LigError(f"randint: arguments must be integers, got {numbers.dec_to_str(a)}")
-    lo, hi = int(args[0]), int(args[1])
+    lo, hi = numbers.to_int(args[0]), numbers.to_int(args[1])
+    if lo is None or hi is None:
+        raise LigError("randint: the arguments are too large")
     if lo > hi:
         raise LigError("randint: a must not be greater than b")
     return numbers.CONTEXT.create_decimal(interp.random.randint(lo, hi))
