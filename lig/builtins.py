@@ -238,7 +238,11 @@ def _round(interp, args):
 
 
 def _sqrt(interp, args):
-    return numbers.CONTEXT.sqrt(_dec_arg("sqrt", args))
+    x = _dec_arg("sqrt", args)
+    # 負の数は Error（仕様 10）。NaN・Infinity は decimal128 の標準どおり。
+    if x.is_finite() and x.is_signed() and not x.is_zero():
+        raise LigError(f"sqrt: cannot take the square root of a negative number {numbers.dec_to_str(x)}")
+    return numbers.CONTEXT.sqrt(x)
 
 
 def _random(interp, args):
@@ -260,6 +264,19 @@ def _randint(interp, args):
     return numbers.CONTEXT.create_decimal(interp.random.randint(lo, hi))
 
 
+def _seed(interp, args):
+    """乱数の種を決める。同じ n なら random と randint の並びは毎回同じ（仕様 10）。"""
+    _arity("seed", args, 1)
+    n = args[0]
+    _expect("seed", n, "dec")
+    if not numbers.is_integer(n):
+        raise LigError(f"seed: the argument must be an integer, got {numbers.dec_to_str(n)}")
+    # 値で決める（0 と -0、1 と 1.0 は同じ種）。桁の多い数も扱えるよう文字列にする。
+    key = "0" if n.is_zero() else numbers.dec_to_str(n)
+    interp.random.seed("lig-seed:" + key)
+    return NOTHING
+
+
 # 仕様 10：ベクトル
 
 
@@ -269,7 +286,7 @@ def _elements(name, v):
     return list(v.items) if isinstance(v, Vec) else list(v)
 
 
-def _orderable(name, items):  # 仮の決まり（Issue #7 の 4）
+def _orderable(name, items):
     """min・max・sort に渡す要素は、すべて dec か、すべて str とする。"""
     kinds = {type_name(x) for x in items}
     if len(kinds) > 1 or not kinds <= {"dec", "str"}:
@@ -364,6 +381,7 @@ BUILTIN_FUNCTIONS = {
         Builtin("reverse", _reverse),
         Builtin("random", _random),
         Builtin("randint", _randint),
+        Builtin("seed", _seed),
     )
 }
 
