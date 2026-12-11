@@ -72,6 +72,9 @@ class Parser:
         self.pos = 0
         # 利用者が定義した演算子のうち、語や記号の名前のもの（組み込みの記号は含まない）
         self.user_ops = scan_operators(tokens)
+        # 後置きにも中置きにもなれる記号の読み方（字句の位置 → "postfix" か "infix"）
+        self.choices = {}
+        self.new_points = []
         self.loop_depth = 0  # break・next を書ける場所か（仕様 7）
         self.function_depth = 0  # return を書ける場所か
         self.control_depth = 0  # if・while・for のブロックの中か（関数を定義できない）
@@ -265,8 +268,6 @@ class Parser:
             fixity = "prefix"
             sets.append(self.parse_single_set())
         symbol = symbol_token.value
-        if fixity == "postfix":
-            self.error("postfix operators are not implemented yet", line)
         if symbol_token.kind == "OP" and symbol not in DEFINABLE_BUILTIN[fixity]:
             self.error(f"the built-in operator {symbol!r} cannot be defined as {fixity}", line)
         if not self.at("NAME", "as"):
@@ -396,7 +397,74 @@ class Parser:
     # 式（弱いものから強いものへ。仕様 6 の順番）
 
     def parse_expression(self):
-        return self.parse_or()
+        return self.parse_with_choices(self.parse_or)
+
+    # 式の終わりとして読めるもの（すべての読み方を試すときに、終わりまで読めたかを見る）
+    END_DELIMS = {",", "]", ")", ":"}
+    END_OPS = {"=", "..", "..."}
+
+    def at_expression_end(self):
+        t = self.tok
+        return (
+            t.kind in ("NEWLINE", "EOF", "DEDENT")
+            or (t.kind == "DELIM" and t.value in self.END_DELIMS)
+            or (t.kind == "OP" and t.value in self.END_OPS)
+        )
+
+    def parse_with_choices(self, parse):
+        """後置きにも中置きにもなれる記号があれば、すべての読み方を試す（仕様 6）。
+
+        構文として式の終わりまで読めた読み方が1通りならそれを使い、2通り以上なら
+        括弧を求める Error にする（#26 の O8、仮）。そのような記号がなければ、
+        今までどおり1回だけ読む。
+        """
+        start = self.pos
+        saved = self.choices, self.new_points
+        try:
+            stack = [{}]
+            successes = []
+            first_error = None
+            ambiguous = False
+            while stack:
+                choices = stack.pop()
+                self.choices, self.new_points, self.pos = choices, [], start
+                try:
+                    result = parse()
+                    error = None
+                except LigError as e:
+                    result, error = None, e
+                points = self.new_points
+                if points or choices:
+                    ambiguous = True
+                if not ambiguous:
+                    if error is not None:
+                        raise error
+                    return result
+                if error is None and not self.at_expression_end():
+                    error = LigError(f"unexpected {self.describe(self.tok)}", self.tok.line)
+                if error is None:
+                    successes.append((result, self.pos))
+                    if len(successes) > 1:
+                        break
+                elif first_error is None:
+                    first_error = error
+                fixed = dict(choices)
+                for p in points:
+                    alt = dict(fixed)
+                    alt[p] = "infix"
+                    stack.append(alt)
+                    fixed[p] = "postfix"
+            if len(successes) == 1:
+                result, self.pos = successes[0]
+                return result
+            if len(successes) > 1:
+                raise LigError(
+                    "this expression can be read in more than one way; add parentheses",
+                    self.tokens[start].line,
+                )
+            raise first_error
+        finally:
+            self.choices, self.new_points = saved
 
     def parse_or(self):
         left = self.parse_and()
@@ -475,7 +543,11 @@ class Parser:
 
     def parse_postfix(self):
         expr = self.parse_primary()
+        after_postfix_op = False
         while True:
+            if after_postfix_op and (self.at("DELIM", "[") or self.at("DELIM", "(")):
+                # 後置きの演算子の直後に、括弧なしで取り出しや呼び出しは続けない（#26 の O12、仮）
+                return expr
             if self.at("DELIM", "["):
                 line = self.advance().line
                 index = self.parse_index()
@@ -485,8 +557,23 @@ class Parser:
                 line = self.advance().line
                 elements = self.parse_elements(")")
                 expr = ast.Call(expr, ast.Vector(elements, line=line), line=line)
+            elif self.at_user_op("postfix") and self.read_as_postfix():
+                # 強さ1：利用者が定義した後置きの演算子（左から結合する）
+                t = self.advance()
+                expr = ast.OpCall(t.value, "postfix", [expr], line=t.line)
+                after_postfix_op = True
             else:
                 return expr
+
+    def read_as_postfix(self):
+        """後置きにも中置きにもなれる記号なら、今の読み方の選び方に従う。"""
+        if "infix" not in self.user_ops.get(self.tok.value, ()):
+            return True
+        choice = self.choices.get(self.pos)
+        if choice is None:
+            self.new_points.append(self.pos)
+            return True
+        return choice == "postfix"
 
     def parse_index(self):
         start = self.parse_expression()
