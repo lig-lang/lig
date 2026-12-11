@@ -138,6 +138,8 @@ class EWhitespaceTest(LigTestCase):
 
 class NoHostExceptionTest(unittest.TestCase):
     def test_deep_nesting(self):
+        out, err = run_until_error('print("a")\nx = ' + "(" * 2000 + "1" + ")" * 2000)
+        self.assertEqual(err.line, 2)
         self.assertEqual(outcome("x = " + "(" * 2000 + "1" + ")" * 2000), "error")
         self.assertEqual(outcome("x = " + "[" * 2000 + "]" * 2000), "error")
         self.assertEqual(outcome("x = " + "- " * 2000 + "1"), "error")

@@ -36,6 +36,18 @@ def _describe_char(c):
     return f"{kind} U+{ord(c):04X}"
 
 
+def decode_source(data):
+    """ファイルのバイト列を UTF-8 として読む。改行は変えない（単独の CR も残す）。
+
+    UTF-8 として読めないときは、その位置の行番号を付けて Error にする。
+    """
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError as e:
+        line = data.count(b"\n", 0, e.start) + 1
+        raise LigError(f"the file is not valid UTF-8 (byte 0x{data[e.start]:02X})", line) from None
+
+
 def tokenize(source):
     return _Lexer(source).run()
 

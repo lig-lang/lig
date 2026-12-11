@@ -69,7 +69,11 @@ class Parser:
                 continue
             if self.at("INDENT"):
                 self.error("unexpected indentation (blocks are not implemented yet)")
-            body.append(self.parse_statement())
+            line = self.tok.line
+            try:
+                body.append(self.parse_statement())
+            except RecursionError:
+                raise LigError("the program is nested too deeply", line) from None
         return ast.Program(body, line=1)
 
     def parse_statement(self):
