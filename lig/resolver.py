@@ -4,7 +4,8 @@
   記号である。実行前に決めるのはこの分類だけで、値のない変数を使った Error は、
   その文を実行したときに出す。
 - `:` の左に書いた名前も同じく分類する。変数なら、その値が要素の名前になる。
-- for の変数も、その範囲の変数として数える（Issue #21 の A1、仮）。
+- for の変数も、その範囲の変数として数える（仕様 7、Issue #21 の A1）。組み込みの
+  名前は for の変数にできない（仕様 2）。
   同じ範囲でその名前に `=` も書くこと、入れ子の for で同じ名前を使うことは
   実行前に Error にする。
 
@@ -14,7 +15,15 @@
 from dataclasses import dataclass
 
 from . import ast
+from .builtins import BUILTIN_CONSTANTS, BUILTIN_FUNCTIONS, FUTURE_BUILTINS, SET_NAMES
 from .errors import LigError
+from .parser import KEYWORDS
+
+# 組み込みの名前・集合の名前・構文の語。名前の順番の1段目なので、変数にできない（仕様 2）。
+RESERVED = (
+    set(BUILTIN_FUNCTIONS) | SET_NAMES | set(BUILTIN_CONSTANTS)
+    | FUTURE_BUILTINS | KEYWORDS | {"and", "or", "not"}
+)
 
 
 @dataclass(slots=True)
@@ -27,6 +36,8 @@ def resolve(program):
     loop_names = {}
     _collect(program.body, assigned, loop_names, active=())
     for name, line in loop_names.items():
+        if name in RESERVED:
+            raise LigError(f"{name!r} is a built-in name and cannot be a for variable", line)
         if name in assigned:
             raise LigError(
                 f"{name!r} is a for variable and cannot also be assigned with = "

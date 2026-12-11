@@ -12,8 +12,8 @@ from .builtins import (
     resolve_position,
 )
 from .errors import LigError
-from .parser import KEYWORDS, parse
-from .resolver import resolve
+from .parser import parse
+from .resolver import RESERVED, resolve
 from .values import NOTHING, Builtin, Sym, Vec, equal, type_name
 
 class _BreakSignal(Exception):
@@ -22,12 +22,6 @@ class _BreakSignal(Exception):
 
 class _NextSignal(Exception):
     """next：いちばん内側の繰り返しの次の回へ進む。"""
-
-
-RESERVED = (
-    set(BUILTIN_FUNCTIONS) | SET_NAMES | set(BUILTIN_CONSTANTS)
-    | FUTURE_BUILTINS | KEYWORDS | {"and", "or", "not"}
-)
 
 
 def run_source(source, stdout=None):
@@ -115,7 +109,7 @@ class Interpreter:
         try:
             for index, (name, item) in enumerate(pairs):
                 if stmt.key is not None:
-                    # 名前があれば記号、なければ番号（Issue #21 の A2、仮）
+                    # 名前があれば記号、なければ番号（仕様 7）
                     key = Sym(name) if name is not None else numbers.CONTEXT.create_decimal(index)
                     self.variables[stmt.key] = key
                 self.variables[stmt.name] = item
