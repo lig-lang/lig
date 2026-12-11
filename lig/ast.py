@@ -116,3 +116,41 @@ class Logical(Node):
 @dataclass(slots=True)
 class Not(Node):
     operand: Node
+
+
+# 制御構文（仕様 7）
+
+
+@dataclass(slots=True)
+class If(Node):
+    """`if` と `elif` の組（branches：[(条件, 本体), …]）と、`else` の本体。"""
+
+    branches: list
+    orelse: list | None
+
+
+@dataclass(slots=True)
+class While(Node):
+    condition: Node
+    body: list
+
+
+@dataclass(slots=True)
+class For(Node):
+    """`for x in v`（key は None）と `for k:v in point`。"""
+
+    key: str | None
+    key_line: int
+    name: str
+    iterable: Node
+    body: list
+
+
+@dataclass(slots=True)
+class Break(Node):
+    pass
+
+
+@dataclass(slots=True)
+class Next(Node):
+    pass

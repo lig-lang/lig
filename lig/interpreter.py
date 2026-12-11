@@ -16,6 +16,14 @@ from .parser import KEYWORDS, parse
 from .resolver import resolve
 from .values import NOTHING, Builtin, Sym, Vec, equal, type_name
 
+class _BreakSignal(Exception):
+    """break：いちばん内側の繰り返しを抜ける。"""
+
+
+class _NextSignal(Exception):
+    """next：いちばん内側の繰り返しの次の回へ進む。"""
+
+
 RESERVED = (
     set(BUILTIN_FUNCTIONS) | SET_NAMES | set(BUILTIN_CONSTANTS)
     | FUTURE_BUILTINS | KEYWORDS | {"and", "or", "not"}
@@ -44,10 +52,13 @@ class Interpreter:
         self.random = random.Random()
 
     def run(self, program):
-        for stmt in program.body:
-            self.execute(stmt)
+        self.execute_block(program.body)
 
     # 文
+
+    def execute_block(self, body):
+        for stmt in body:
+            self.execute(stmt)
 
     def execute(self, stmt):
         try:
@@ -55,6 +66,16 @@ class Interpreter:
                 self.assign(stmt.name, self.value(stmt.value))
             elif isinstance(stmt, ast.ExprStmt):
                 self.evaluate(stmt.expr)
+            elif isinstance(stmt, ast.If):
+                self.execute_if(stmt)
+            elif isinstance(stmt, ast.While):
+                self.execute_while(stmt)
+            elif isinstance(stmt, ast.For):
+                self.execute_for(stmt)
+            elif isinstance(stmt, ast.Break):
+                raise _BreakSignal
+            elif isinstance(stmt, ast.Next):
+                raise _NextSignal
             else:
                 raise LigError(f"unknown statement {type(stmt).__name__}")
         except LigError as e:
@@ -65,6 +86,50 @@ class Interpreter:
             raise LigError("the value is too large", stmt.line) from None
         except RecursionError:
             raise LigError("the program is nested too deeply", stmt.line) from None
+
+    def execute_if(self, stmt):
+        for condition, body in stmt.branches:
+            if self.truth(self.value(condition), condition.line):
+                self.execute_block(body)
+                return
+        if stmt.orelse is not None:
+            self.execute_block(stmt.orelse)
+
+    def execute_while(self, stmt):
+        while self.truth(self.value(stmt.condition), stmt.condition.line):
+            try:
+                self.execute_block(stmt.body)
+            except _BreakSignal:
+                break
+            except _NextSignal:
+                continue
+
+    def execute_for(self, stmt):
+        target = self.value(stmt.iterable)
+        if isinstance(target, Vec):
+            pairs = zip(target.names, target.items)
+        elif isinstance(target, str):
+            pairs = ((None, ch) for ch in target)
+        else:
+            raise LigError(f"for can go through vec or str, got {type_name(target)}", stmt.iterable.line)
+        try:
+            for index, (name, item) in enumerate(pairs):
+                if stmt.key is not None:
+                    # 名前があれば記号、なければ番号（Issue #21 の A2、仮）
+                    key = Sym(name) if name is not None else numbers.CONTEXT.create_decimal(index)
+                    self.variables[stmt.key] = key
+                self.variables[stmt.name] = item
+                try:
+                    self.execute_block(stmt.body)
+                except _BreakSignal:
+                    break
+                except _NextSignal:
+                    continue
+        finally:
+            # 繰り返しが終わった後は使えない（仕様 7）：値をなくす。
+            for n in (stmt.key, stmt.name):
+                if n is not None:
+                    self.variables.pop(n, None)
 
     def assign(self, name, value):
         if name in RESERVED:
@@ -280,7 +345,7 @@ class Interpreter:
             raise LigError(f"cannot compare {ta} and {tb} with {op}")
         return {"<": c < 0, ">": c > 0, "<=": c <= 0, ">=": c >= 0}[op]
 
-    def truth(self, v):
+    def truth(self, v, line=None):
         """条件に使える値は bool と、0・1 だけ（仕様 7）。"""
         if isinstance(v, bool):
             return v
@@ -289,7 +354,7 @@ class Interpreter:
                 return False
             if v == 1:
                 return True
-        raise LigError(f"a condition must be bool, 0 or 1, got {type_name(v)}")
+        raise LigError(f"a condition must be bool, 0 or 1, got {type_name(v)}", line)
 
     def eval_Logical(self, node):
         left = self.truth(self.value(node.left))

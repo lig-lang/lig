@@ -4,11 +4,14 @@ from . import ast
 from .errors import LigError
 from .lexer import tokenize
 
-# 後の段階で使う語。第1段階では文として受け付けない。
+# 構文の語。名前（変数や記号）には使えない。
 KEYWORDS = {
     "if", "elif", "else", "while", "for", "in", "break", "next",
     "return", "function", "operator", "import", "as",
 }
+
+# まだ実装していない段階の語（関数は第2段階の後半、演算子は第3段階、import は第4段階）。
+NOT_YET = {"return", "function", "operator", "import", "as"}
 
 COMPARE_OPS = {"==", "!=", "<", ">", "<=", ">="}
 
@@ -21,6 +24,7 @@ class Parser:
     def __init__(self, tokens):
         self.tokens = tokens
         self.pos = 0
+        self.loop_depth = 0  # break・next を書ける場所か（仕様 7）
 
     # 字句の読み進め
 
@@ -68,7 +72,7 @@ class Parser:
                 self.advance()
                 continue
             if self.at("INDENT"):
-                self.error("unexpected indentation (blocks are not implemented yet)")
+                self.error("unexpected indentation")
             line = self.tok.line
             try:
                 body.append(self.parse_statement())
@@ -79,7 +83,7 @@ class Parser:
     def parse_statement(self):
         t = self.tok
         if t.kind == "NAME" and t.value in KEYWORDS:
-            self.error(f"{t.value!r} is not implemented yet")
+            return self.parse_keyword_statement(t)
         expr = self.parse_expression()
         if self.at_op("="):
             line = self.tok.line
@@ -95,6 +99,90 @@ class Parser:
             self.error("invalid left side of =", line)
         self.end_statement()
         return ast.ExprStmt(expr, line=t.line)
+
+    def parse_keyword_statement(self, t):
+        word = t.value
+        if word == "if":
+            return self.parse_if()
+        if word == "while":
+            self.advance()
+            condition = self.parse_expression()
+            body = self.parse_loop_body()
+            return ast.While(condition, body, line=t.line)
+        if word == "for":
+            return self.parse_for()
+        if word in ("break", "next"):
+            self.advance()
+            if self.loop_depth == 0:
+                self.error(f"{word!r} can be used only inside a loop", t.line)
+            self.end_statement()
+            return (ast.Break if word == "break" else ast.Next)(line=t.line)
+        if word in ("elif", "else"):
+            self.error(f"{word!r} without a matching 'if'")
+        if word in NOT_YET:
+            self.error(f"{word!r} is not implemented yet")
+        self.error(f"unexpected {word!r}")
+
+    def parse_if(self):
+        line = self.advance().line  # if
+        branches = [(self.parse_expression(), self.parse_block())]
+        orelse = None
+        while self.at("NAME", "elif"):
+            self.advance()
+            branches.append((self.parse_expression(), self.parse_block()))
+        if self.at("NAME", "else"):
+            self.advance()
+            orelse = self.parse_block()
+        return ast.If(branches, orelse, line=line)
+
+    def parse_for(self):
+        line = self.advance().line  # for
+        first = self.expect_loop_name()
+        key = None
+        key_line = first.line
+        if self.at("DELIM", ":"):
+            self.advance()
+            key, name = first.value, self.expect_loop_name().value
+            if key == name:
+                self.error(f"the two names of for must differ, got {key!r} twice", line)
+        else:
+            name = first.value
+        self.expect("NAME", "in")
+        iterable = self.parse_expression()
+        body = self.parse_loop_body()
+        return ast.For(key, key_line, name, iterable, body, line=line)
+
+    def expect_loop_name(self):
+        t = self.tok
+        if t.kind != "NAME" or t.value in KEYWORDS:
+            self.error(f"expected a name after 'for', found {self.describe(t)}")
+        return self.advance()
+
+    def parse_loop_body(self):
+        self.loop_depth += 1
+        try:
+            return self.parse_block()
+        finally:
+            self.loop_depth -= 1
+
+    def parse_block(self):
+        """行末の後に、字下げした1文以上のブロックを読む（仕様 2・7）。"""
+        if not self.at("NEWLINE"):
+            self.error(f"expected end of line before the block, found {self.describe(self.tok)}")
+        self.advance()
+        if not self.at("INDENT"):
+            self.error("expected an indented block")
+        self.advance()
+        body = []
+        while not self.at("DEDENT"):
+            if self.at("NEWLINE"):
+                self.advance()
+                continue
+            if self.at("INDENT"):
+                self.error("unexpected indentation")
+            body.append(self.parse_statement())
+        self.advance()  # DEDENT
+        return body
 
     def end_statement(self):
         if self.at("NEWLINE"):
@@ -197,8 +285,10 @@ class Parser:
             self.advance()
             return ast.String(t.value, line=t.line)
         if t.kind == "NAME":
-            if t.value in KEYWORDS:
+            if t.value in NOT_YET:
                 self.error(f"{t.value!r} is not implemented yet")
+            if t.value in KEYWORDS:
+                self.error(f"unexpected {t.value!r}")
             self.advance()
             return ast.Name(t.value, line=t.line)
         if t.kind == "DELIM" and t.value == "[":
