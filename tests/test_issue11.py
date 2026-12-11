@@ -142,7 +142,7 @@ class NoHostExceptionTest(unittest.TestCase):
         self.assertEqual(err.line, 2)
         self.assertEqual(outcome("x = " + "(" * 100000 + "1" + ")" * 100000), "error")
         self.assertEqual(outcome("x = " + "[" * 100000 + "]" * 100000), "error")
-        self.assertEqual(outcome("x = " + "- " * 100000 + "1"), "error")
+        self.assertEqual(outcome("x = " + "- " * 1000000 + "1"), "error")
 
     def test_too_large_values(self):
         self.assertEqual(outcome('x = "a" * 1e30'), "error")
