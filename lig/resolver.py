@@ -128,6 +128,11 @@ def _collect(body, found, active):
             found.definitions.append(stmt)
         elif isinstance(stmt, ast.ValueDef):
             found.functions.setdefault(stmt.name, stmt.line)
+        elif isinstance(stmt, ast.OperatorDef):
+            # 演算子の本体も、関数の本体と同じく1つの範囲になる（#26 の O9、仮）。
+            if stmt.symbol in RESERVED:
+                raise LigError(f"{stmt.symbol!r} is a built-in name and cannot be an operator", stmt.line)
+            found.definitions.append(stmt)
         elif isinstance(stmt, ast.If):
             for _, branch in stmt.branches:
                 _collect(branch, found, active)

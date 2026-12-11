@@ -10,23 +10,68 @@ KEYWORDS = {
     "return", "function", "operator", "import", "as",
 }
 
-# まだ実装していない段階の語（演算子は第3段階、import は第4段階）。
-NOT_YET = {"operator", "import"}
+# まだ実装していない段階の語（import は第4段階）。
+NOT_YET = {"import"}
 
 # 引数で範囲を示す集合（仕様 3）。
 SETS = {"dec", "str", "bool", "func", "vec", "sym"}
 
 COMPARE_OPS = {"==", "!=", "<", ">", "<=", ">="}
 
+# 利用者が定義できる組み込みの記号と置き方（Issue #26 の O2、仮）。強さは組み込みのまま。
+DEFINABLE_BUILTIN = {
+    "infix": {"+", "-", "*", "/", "%", "^"},
+    "prefix": {"+", "-"},
+    "postfix": set(),
+}
+
 
 def parse(source):
     return Parser(tokenize(source)).parse_program()
+
+
+def scan_operators(tokens):
+    """実行前の登録のため、最上位の `operator` の定義から、記号と置き方を集める。
+
+    式を読む前に、どの語が演算子かを知る必要がある（`a dot b`）。書き方の誤りは
+    ここでは見ず、本来の構文解析で Error にする。
+    """
+    found = {}
+    level = 0
+    for i, t in enumerate(tokens):
+        if t.kind == "INDENT":
+            level += 1
+        elif t.kind == "DEDENT":
+            level -= 1
+        if level != 0 or not (t.kind == "NAME" and t.value == "operator"):
+            continue
+        if i > 0 and tokens[i - 1].kind not in ("NEWLINE", "DEDENT"):
+            continue
+        def at(k, kind, value=None):
+            if k >= len(tokens):
+                return False
+            tk = tokens[k]
+            return tk.kind == kind and (value is None or tk.value == value)
+        if at(i + 1, "DELIM", "(") and at(i + 3, "DELIM", ")"):
+            sym = tokens[i + 4] if i + 4 < len(tokens) else None
+            if sym is None or sym.kind not in ("NAME", "OP"):
+                continue
+            fixity = "infix" if at(i + 5, "DELIM", "(") else "postfix"
+        elif i + 1 < len(tokens) and tokens[i + 1].kind in ("NAME", "OP") and at(i + 2, "DELIM", "("):
+            sym, fixity = tokens[i + 1], "prefix"
+        else:
+            continue
+        if sym.kind == "NAME" and sym.value not in KEYWORDS:
+            found.setdefault(sym.value, set()).add(fixity)
+    return found
 
 
 class Parser:
     def __init__(self, tokens):
         self.tokens = tokens
         self.pos = 0
+        # 利用者が定義した演算子のうち、語や記号の名前のもの（組み込みの記号は含まない）
+        self.user_ops = scan_operators(tokens)
         self.loop_depth = 0  # break・next を書ける場所か（仕様 7）
         self.function_depth = 0  # return を書ける場所か
         self.control_depth = 0  # if・while・for のブロックの中か（関数を定義できない）
@@ -101,6 +146,11 @@ class Parser:
                 self.error("cannot assign to an element; use set(a, n, v)", line)
             if isinstance(expr, ast.Call) and isinstance(expr.func, ast.Name):
                 return self.value_definition(expr, value, line)
+            op = self.operator_form(expr)
+            if op is not None:
+                self.check_operator_place(line)
+                symbol, fixity, operands = op
+                return ast.OpValueDef(symbol, fixity, operands, value, line=line)
             self.error("invalid left side of =", line)
         self.end_statement()
         return ast.ExprStmt(expr, line=t.line)
@@ -124,6 +174,8 @@ class Parser:
             return (ast.Break if word == "break" else ast.Next)(line=t.line)
         if word == "function":
             return self.parse_function()
+        if word == "operator":
+            return self.parse_operator()
         if word == "return":
             self.advance()
             if self.function_depth == 0:
@@ -154,9 +206,7 @@ class Parser:
     def parse_function(self):
         line = self.advance().line  # function
         self.check_definition_place(line)
-        t = self.tok
-        if t.kind != "NAME" or t.value in KEYWORDS:
-            self.error(f"expected a function name, found {self.describe(t)}")
+        self.check_plain_name(self.tok, "a function name")
         name = self.advance().value
         sets = self.parse_name_list("a set name (dec, str, bool, func, vec, sym)")
         for s in sets:
@@ -182,14 +232,87 @@ class Parser:
             self.function_depth -= 1
         return ast.FunctionDef(name, sets, params, body, line=line)
 
+    @staticmethod
+    def operator_form(expr):
+        """1つの値だけの演算子の定義の左辺なら (記号, 置き方, 引数の式) を返す。"""
+        if isinstance(expr, ast.OpCall):
+            return expr.symbol, expr.fixity, expr.operands
+        if isinstance(expr, ast.Binary) and expr.op in DEFINABLE_BUILTIN["infix"]:
+            return expr.op, "infix", [expr.left, expr.right]
+        if isinstance(expr, ast.Unary) and expr.op in DEFINABLE_BUILTIN["prefix"]:
+            return expr.op, "prefix", [expr.operand]
+        return None
+
+    def check_operator_place(self, line):
+        # 演算子の定義は実行前にまとめて登録する。条件分岐や関数の中では作れない（仕様 6）。
+        if self.control_depth > 0 or self.function_depth > 0:
+            self.error("an operator can be defined only at the top level of the file", line)
+
+    def parse_operator(self):
+        line = self.advance().line  # operator
+        self.check_operator_place(line)
+        sets = []
+        if self.at("DELIM", "("):
+            sets.append(self.parse_single_set())
+            symbol_token = self.expect_operator_symbol()
+            if self.at("DELIM", "("):
+                fixity = "infix"
+                sets.append(self.parse_single_set())
+            else:
+                fixity = "postfix"
+        else:
+            symbol_token = self.expect_operator_symbol()
+            fixity = "prefix"
+            sets.append(self.parse_single_set())
+        symbol = symbol_token.value
+        if fixity == "postfix":
+            self.error("postfix operators are not implemented yet", line)
+        if symbol_token.kind == "OP" and symbol not in DEFINABLE_BUILTIN[fixity]:
+            self.error(f"the built-in operator {symbol!r} cannot be defined as {fixity}", line)
+        if not self.at("NAME", "as"):
+            self.error("the operands need names: write 'as (…)' after the sets", line)
+        self.advance()
+        params = self.parse_name_list("a name")
+        if len(params) != len(sets):
+            self.error(f"{len(sets)} set(s) but {len(params)} name(s) after 'as'", line)
+        if len(set(params)) != len(params):
+            self.error("the names after 'as' must differ", line)
+        self.function_depth += 1
+        try:
+            body = self.parse_block()
+        finally:
+            self.function_depth -= 1
+        return ast.OperatorDef(symbol, fixity, sets, params, body, line=line)
+
+    def parse_single_set(self):
+        """演算子の定義の `(vec)`：丸括弧の中の集合は1つ。"""
+        self.expect("DELIM", "(")
+        t = self.tok
+        if t.kind != "NAME" or t.value not in SETS:
+            self.error(f"expected a set (dec, str, bool, func, vec, sym), found {self.describe(t)}")
+        self.advance()
+        self.expect("DELIM", ")")
+        return t.value
+
+    def expect_operator_symbol(self):
+        t = self.tok
+        if t.kind == "OP" or (t.kind == "NAME" and t.value not in KEYWORDS):
+            return self.advance()
+        self.error(f"expected an operator symbol, found {self.describe(t)}")
+
+    def check_plain_name(self, t, what):
+        """変数・関数・for の変数・as の名前に、構文の語や演算子の名前は使えない（仕様 2）。"""
+        if t.kind != "NAME" or t.value in KEYWORDS:
+            self.error(f"expected {what}, found {self.describe(t)}")
+        if t.value in self.user_ops:
+            self.error(f"{t.value!r} is an operator and cannot be used as {what}")
+
     def parse_name_list(self, what):
         """`(a, b)` の形の名前の並びを読む。"""
         self.expect("DELIM", "(")
         names = []
         while not self.at("DELIM", ")"):
-            t = self.tok
-            if t.kind != "NAME" or t.value in KEYWORDS:
-                self.error(f"expected {what}, found {self.describe(t)}")
+            self.check_plain_name(self.tok, what)
             names.append(self.advance().value)
             if self.at("DELIM", ","):
                 self.advance()
@@ -235,9 +358,7 @@ class Parser:
         return ast.For(key, key_line, name, iterable, body, line=line)
 
     def expect_loop_name(self):
-        t = self.tok
-        if t.kind != "NAME" or t.value in KEYWORDS:
-            self.error(f"expected a name after 'for', found {self.describe(t)}")
+        self.check_plain_name(self.tok, "a for variable")
         return self.advance()
 
     def parse_loop_body(self):
@@ -298,14 +419,26 @@ class Parser:
         return self.parse_compare()
 
     def parse_compare(self):
-        first = self.parse_additive()
+        first = self.parse_user_infix()
         ops, operands = [], [first]
         while self.tok.kind == "OP" and self.tok.value in COMPARE_OPS:
             ops.append(self.advance().value)
-            operands.append(self.parse_additive())
+            operands.append(self.parse_user_infix())
         if not ops:
             return first
         return ast.Compare(ops, operands, line=first.line)
+
+    def at_user_op(self, fixity):
+        t = self.tok
+        return t.kind == "NAME" and fixity in self.user_ops.get(t.value, ())
+
+    def parse_user_infix(self):
+        """強さ6：利用者が定義した中置きの演算子。すべて同じ強さで左から結合する（#26 の O7、仮）。"""
+        left = self.parse_additive()
+        while self.at_user_op("infix"):
+            t = self.advance()
+            left = ast.OpCall(t.value, "infix", [left, self.parse_additive()], line=t.line)
+        return left
 
     def parse_additive(self):
         left = self.parse_multiplicative()
@@ -325,6 +458,10 @@ class Parser:
         if self.at_op("+", "-"):
             t = self.advance()
             return ast.Unary(t.value, self.parse_unary(), line=t.line)
+        if self.at_user_op("prefix"):
+            # 強さ3：利用者が定義した前置きの演算子（組み込みの前置きと同じ強さ）
+            t = self.advance()
+            return ast.OpCall(t.value, "prefix", [self.parse_unary()], line=t.line)
         return self.parse_power()
 
     def parse_power(self):
@@ -371,6 +508,9 @@ class Parser:
                 self.error(f"{t.value!r} is not implemented yet")
             if t.value in KEYWORDS:
                 self.error(f"unexpected {t.value!r}")
+            if t.value in self.user_ops:
+                # 演算子は値ではない（#26 の O6、仮）
+                self.error(f"the operator {t.value!r} cannot be used as a value")
             self.advance()
             return ast.Name(t.value, line=t.line)
         if t.kind == "DELIM" and t.value == "[":
