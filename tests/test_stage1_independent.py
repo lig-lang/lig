@@ -1,4 +1,4 @@
-"""Black-box stage 1 tests derived only from docs/spec.md and issue #5.
+"""Black-box stage 1 tests derived only from docs/spec.md and issues #5 and #11.
 
 The command defaults to python -m lig; LIG_TEST_COMMAND can select another
 public CLI without changing the specification cases.
@@ -33,6 +33,10 @@ SUCCESS = [
     ("vector", 'print(tostr([x: 3, y: ["a", 2]]))', '[x: 3, y: ["a", 2]]'),
     ("vector_escaping", r'print(tostr(["a\n\t\r\\\""]))', r'["a\n\t\r\\\""]'),
     ("label_value", "k = x\np = [k: 3, y: 4]\nprint(tostr([p[x], p[0], p[k]]))", "[3, 3, 3]"),
+    ("label_reassigned", "k = x\np = [k: 3]\nk = y\nq = [k: 4]\nprint(tostr([p[x], q[y]]))", "[3, 4]"),
+    ("cantostr_nested", "print(tostr([cantostr(print), cantostr([1, [print]]), cantostr([1, [true]])]))", "[false, false, true]"),
+    ("large_modulo", "print(tostr([1e35 % 3, -1e35 % 3, 1e35 % -3, -1e35 % -3, 1e35 % 0.3]))", "[1, 2, -2, -1, 0.1]"),
+    ("ascii_tab_and_unicode_text", 'print\t("日本\u00a0語") // 全角　コメント', "日本\u00a0語"),
     ("vector_slice", "p = [x: 3, y: 4]\nprint(tostr(p[0 .. -1]))\nprint(tostr(p[1 .. 0]))", "[x: 3, y: 4]\n[y: 4, x: 3]"),
     ("range_spread", "v = [3 .. 1]\nprint(tostr([0, v ..., 4]))", "[0, 3, 2, 1, 4]"),
     ("vector_copy", "a = [x: 3, 4]\nb = a\na = set(a, x, 8)\na = set(a, -1, 9)\na = append(a, 7)\nprint(tostr(a))\nprint(tostr(b))", "[x: 8, 9, 7]\n[x: 3, 4]"),
@@ -82,6 +86,11 @@ ERRORS = [
     ("conversion_bad", 'print(tostr(todec("bad")))'),
     ("conversion_non_str", "print(tostr(todec(1)))"),
     ("canconvert_non_str", "print(tostr(cantodec(1)))"),
+    ("nested_func_tostr", "print(tostr([1, [print]]))"),
+    ("nbsp_separator", 'print\u00a0("ok")'),
+    ("vertical_tab_separator", 'print\x0b("ok")'),
+    ("fullwidth_separator", 'print\u3000("ok")'),
+    ("formfeed_separator", 'print\x0c("ok")'),
     ("pre_resolution", 'print("not run")\nprint(tostr(a))\na = 1'),
     ("pre_resolution_label", 'print("not run")\np = [x: 1]\nx = 2'),
 ]
@@ -112,8 +121,11 @@ class Stage1IndependentTest(unittest.TestCase):
                 self.assertEqual(code, 1)
                 self.assertIn("Error:", err)
                 self.assertRegex(err, r"\(line \d+\)")
-                if name.startswith("pre_resolution"):
-                    self.assertEqual(out, "")
+                self.assertNotIn("Traceback", err)
+                # #11 A/B: a name assigned anywhere is a variable; a missing
+                # value is an execution-time Error, including in a label.
+                if name in ("pre_resolution", "pre_resolution_label"):
+                    self.assertEqual(out, "not run\n")
 
 if __name__ == "__main__":
     unittest.main()
