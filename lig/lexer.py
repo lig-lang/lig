@@ -27,7 +27,13 @@ class Token:
 
 
 def _is_word_char(c):
-    return not c.isspace() and c not in DELIMITERS
+    """名前・数・演算子に使える文字：ASCII の表示できる文字のうち、区切りの記号以外。"""
+    return "!" <= c <= "~" and c not in DELIMITERS
+
+
+def _describe_char(c):
+    kind = "whitespace character" if c.isspace() else "character"
+    return f"{kind} U+{ord(c):04X}"
 
 
 def tokenize(source):
@@ -36,7 +42,7 @@ def tokenize(source):
 
 class _Lexer:
     def __init__(self, source):
-        self.src = source.replace("\r\n", "\n").replace("\r", "\n")
+        self.src = source.replace("\r\n", "\n")
         self.pos = 0
         self.line = 1
         self.tokens = []
@@ -76,8 +82,11 @@ class _Lexer:
                 self.read_string()
             elif c in DELIMITERS:
                 self.read_delimiter(c)
-            else:
+            elif _is_word_char(c):
                 self.read_word()
+            else:
+                # コードの区切りに使える空白は ASCII のスペースとタブだけ（仕様 2）。
+                self.error(f"{_describe_char(c)} cannot be used in code")
         if self.tokens and self.tokens[-1].kind not in ("NEWLINE", "DEDENT"):
             self.add("NEWLINE")
         while len(self.indents) > 1:
@@ -189,9 +198,6 @@ class _Lexer:
                     break
             self.pos += 1
         word = self.src[start:self.pos]
-        for ch in word:
-            if not ch.isascii():
-                self.error(f"non-ASCII character {ch!r} outside a string")
         first = word[0]
         starts_like_number = first.isdigit() or (
             first in "+-" and len(word) > 1 and word[1].isdigit()

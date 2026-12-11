@@ -1,7 +1,7 @@
 """dec（decimal128）の計算と、数の読み書き。"""
 
 import re
-from decimal import Context, Decimal, ROUND_HALF_EVEN
+from decimal import MAX_EMAX, MAX_PREC, MIN_EMIN, Context, Decimal, ROUND_HALF_EVEN
 
 # decimal128：有効数字34桁、偶数への丸め（AGENTS.md・仕様 3）。
 # 0 で割ることは計算の前に調べて Error にする。そのほかの特別な数は
@@ -16,6 +16,9 @@ CONTEXT = Context(
     flags=[],
     traps=[],
 )
+
+# 途中の計算を丸めずに行うための Context。
+_EXACT = Context(prec=MAX_PREC, Emax=MAX_EMAX, Emin=MIN_EMIN, traps=[])
 
 _DIGITS = r"[0-9](?:_?[0-9])*"
 _NUMBER = re.compile(
@@ -99,13 +102,41 @@ def div(a, b):
 
 
 def mod(a, b):
-    """余り。符号は Python と同じく割る数に合わせる（-7 % 3 は 2）。"""
+    """余り。結果の符号は Python と同じく割る数に合わせる（-7 % 3 は 2）。
+
+    有限の数どうしでは、数学的に正しい余りを計算してから decimal128 に丸める
+    （1e35 % 3 は 1。仕様 6）。結果が 0 のときも、符号は割る数に合わせる。
+    """
     if _is_zero(b):
         return None
+    if a.is_finite() and b.is_finite():
+        return _exact_mod(a, b)
+    # NaN・Infinity は decimal128 の標準の remainder に、符号の調整だけを加える。
     r = CONTEXT.remainder(a, b)
     if r.is_finite() and not r.is_zero() and r.is_signed() != b.is_signed():
         r = CONTEXT.add(r, b)
     return r
+
+
+def _exact_mod(a, b):
+    sa, da, ea = a.as_tuple()
+    sb, db, eb = b.as_tuple()
+    e = min(ea, eb)
+    ia = _coefficient(da) * 10 ** (ea - e) * (-1 if sa else 1)
+    ib = _coefficient(db) * 10 ** (eb - e) * (-1 if sb else 1)
+    r = ia % ib  # Python の int の余り：符号は割る数と同じ
+    exact = Decimal(r).scaleb(e, _EXACT)  # 丸めずに r × 10^e を作る
+    result = CONTEXT.create_decimal(exact)  # ここで1度だけ decimal128 に丸める
+    if r == 0 and ib < 0:
+        result = result.copy_negate()
+    return result
+
+
+def _coefficient(digits):
+    n = 0
+    for d in digits:
+        n = n * 10 + d
+    return n
 
 
 def power(a, b):

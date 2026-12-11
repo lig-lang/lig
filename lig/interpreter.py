@@ -22,10 +22,17 @@ RESERVED = (
 
 
 def run_source(source, stdout=None):
-    """ソースを実行する。Error のときは LigError を投げる。"""
-    program = parse(source)
-    resolution = resolve(program)
-    Interpreter(stdout, resolution.variables).run(program)
+    """ソースを実行する。Error のときは LigError を投げる。
+
+    入れ子が深すぎるときや値が大きすぎるときに Python が出す例外も、
+    lig の Error として報告する（仕様 8）。
+    """
+    try:
+        program = parse(source)
+        resolution = resolve(program)
+        Interpreter(stdout, resolution.variables).run(program)
+    except RecursionError:
+        raise LigError("the program is nested too deeply") from None
 
 
 class Interpreter:
@@ -52,6 +59,8 @@ class Interpreter:
             if e.line is None:
                 e.line = stmt.line
             raise
+        except (OverflowError, MemoryError):
+            raise LigError("the value is too large", stmt.line) from None
 
     def assign(self, name, value):
         if name in RESERVED:
