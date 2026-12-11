@@ -49,6 +49,9 @@ def decode_source(data):
 
 
 def tokenize(source):
+    if source.startswith("\ufeff"):
+        # 見えない文字として Error にする。BOM だと分かる文にする（仕様 2）。
+        raise LigError("the file starts with a BOM; save it as UTF-8 without BOM", 1)
     return _Lexer(source).run()
 
 
@@ -173,6 +176,9 @@ class _Lexer:
                 self.error("unterminated string")
             if c == "\n":
                 self.error("newline in string")
+            if c == "\r":
+                # 文字列の中の生の CR も行を変えるものとして Error（仕様 3）。
+                self.error("a CR (U+000D) cannot be written as is in a string; write \\r")
             if c == '"':
                 self.pos += 1
                 break
