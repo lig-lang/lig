@@ -1,0 +1,404 @@
+"""組み込みの関数（第1段階の分）。"""
+
+from decimal import Decimal
+
+from . import numbers
+from .errors import LigError
+from .values import NOTHING, Builtin, Sym, Vec, type_name
+
+
+def _arity(name, args, n):
+    if len(args) != n:
+        raise LigError(f"{name} takes {n} argument(s), got {len(args)}")
+
+
+def _expect(name, value, *types):
+    if type_name(value) not in types:
+        raise LigError(f"{name}: expected {' or '.join(types)}, got {type_name(value)}")
+
+
+def _quote(s):
+    out = []
+    for ch in s:
+        out.append({"\n": "\\n", "\t": "\\t", "\r": "\\r", "\\": "\\\\", '"': '\\"'}.get(ch, ch))
+    return '"' + "".join(out) + '"'
+
+
+def to_str(v, nested=False):
+    """tostr(x)。func は Error（仕様 3）。"""
+    t = type_name(v)
+    if t == "dec":
+        return numbers.dec_to_str(v)
+    if t == "str":
+        # ベクトルの中の str は "..." で囲む（仕様 3）。
+        return _quote(v) if nested else v
+    if t == "bool":
+        return "true" if v else "false"
+    if t == "sym":
+        return v.name
+    if t == "vec":
+        parts = []
+        for name, item in zip(v.names, v.items):
+            text = to_str(item, nested=True)
+            parts.append(f"{name}: {text}" if name is not None else text)
+        return "[" + ", ".join(parts) + "]"
+    raise LigError("tostr: a func cannot be converted to str")
+
+
+def resolve_position(target, n, what="index"):
+    """dec の番号を 0 から数えた位置にする。負の番号は後ろから数える。"""
+    if not numbers.is_integer(n):
+        raise LigError(f"{what} must be an integer, got {numbers.dec_to_str(n)}")
+    i = numbers.to_int(n)
+    if i is None:
+        raise LigError(f"{what} {numbers.dec_to_str(n)} is out of range")
+    length = len(target.items) if isinstance(target, Vec) else len(target)
+    if i < 0:
+        i += length
+    if not 0 <= i < length:
+        raise LigError(f"{what} {numbers.dec_to_str(n)} is out of range (length {length})")
+    return i
+
+
+def _print(interp, args):
+    _arity("print", args, 1)
+    _expect("print", args[0], "str")
+    interp.stdout.write(args[0] + "\n")
+    return NOTHING
+
+
+def _tostr(interp, args):
+    _arity("tostr", args, 1)
+    return to_str(args[0])
+
+
+def _cantostr(interp, args):
+    _arity("cantostr", args, 1)
+    try:
+        to_str(args[0])
+    except LigError:
+        return False
+    return True
+
+
+def _todec(interp, args):
+    _arity("todec", args, 1)
+    _expect("todec", args[0], "str")
+    value = numbers.parse_number(args[0])
+    if value is None:
+        raise LigError(f"todec: cannot read {_quote(args[0])} as a number")
+    return value
+
+
+def _cantodec(interp, args):
+    _arity("cantodec", args, 1)
+    _expect("cantodec", args[0], "str")
+    return numbers.parse_number(args[0]) is not None
+
+
+def _count(interp, args):
+    _arity("count", args, 1)
+    _expect("count", args[0], "vec", "str")
+    v = args[0]
+    return Decimal(len(v.items) if isinstance(v, Vec) else len(v))
+
+
+def _one_char(name, value):
+    if type_name(value) != "str" or len(value) != 1:
+        raise LigError(f"{name}: a str accepts only a 1-character str, got {type_name(value)}")
+
+
+def _set(interp, args):
+    _arity("set", args, 3)
+    target, n, value = args
+    _expect("set", target, "vec", "str")
+    if isinstance(target, str):
+        _expect("set", n, "dec")
+        _one_char("set", value)
+        i = resolve_position(target, n)
+        return target[:i] + value + target[i + 1:]
+    if isinstance(n, Sym):
+        i = target.index_of_name(n.name)
+        if i is None:
+            raise LigError(f"set: no element named {n.name}")
+    else:
+        _expect("set", n, "dec", "sym")
+        i = resolve_position(target, n)
+    items = list(target.items)
+    items[i] = value
+    return Vec(tuple(items), target.names)
+
+
+def _append(interp, args):
+    _arity("append", args, 2)
+    target, value = args
+    _expect("append", target, "vec", "str")
+    if isinstance(target, str):
+        _one_char("append", value)
+        return target + value
+    return Vec(target.items + (value,), target.names + (None,))
+
+
+# 仕様 10：文字列
+
+
+def _str_args(name, args, n):
+    _arity(name, args, n)
+    for a in args:
+        _expect(name, a, "str")
+    return args
+
+
+def _contains(interp, args):
+    s, t = _str_args("contains", args, 2)
+    return t in s
+
+
+def _find(interp, args):
+    s, t = _str_args("find", args, 2)
+    i = s.find(t)
+    if i < 0:
+        raise LigError(f"find: {_quote(t)} is not in the str; check with contains first")
+    return Decimal(i)
+
+
+def _replace(interp, args):
+    s, old, new = _str_args("replace", args, 3)
+    if old == "":
+        raise LigError("replace: the str to replace must not be empty")
+    return s.replace(old, new)
+
+
+def _split(interp, args):
+    s, sep = _str_args("split", args, 2)
+    if sep == "":
+        raise LigError("split: the separator must not be empty")
+    return Vec.of(s.split(sep))
+
+
+def _join(interp, args):
+    _arity("join", args, 2)
+    v, sep = args
+    _expect("join", v, "vec")
+    _expect("join", sep, "str")
+    for item in v.items:
+        if type_name(item) != "str":
+            raise LigError(f"join: every element must be str, got {type_name(item)}")
+    return sep.join(v.items)
+
+
+def _upper(interp, args):
+    (s,) = _str_args("upper", args, 1)
+    return s.upper()
+
+
+def _lower(interp, args):
+    (s,) = _str_args("lower", args, 1)
+    return s.lower()
+
+
+def _trim(interp, args):
+    (s,) = _str_args("trim", args, 1)
+    return s.strip()
+
+
+def _startswith(interp, args):
+    s, t = _str_args("startswith", args, 2)
+    return s.startswith(t)
+
+
+def _endswith(interp, args):
+    s, t = _str_args("endswith", args, 2)
+    return s.endswith(t)
+
+
+# 仕様 10：数
+
+
+def _dec_arg(name, args):
+    _arity(name, args, 1)
+    _expect(name, args[0], "dec")
+    return args[0]
+
+
+def _abs(interp, args):
+    return numbers.CONTEXT.abs(_dec_arg("abs", args))
+
+
+def _floor(interp, args):
+    return numbers.to_integer(_dec_arg("floor", args), numbers.ROUND_FLOOR)
+
+
+def _ceil(interp, args):
+    return numbers.to_integer(_dec_arg("ceil", args), numbers.ROUND_CEILING)
+
+
+def _round(interp, args):
+    return numbers.to_integer(_dec_arg("round", args), numbers.ROUND_HALF_EVEN)
+
+
+def _sqrt(interp, args):
+    x = _dec_arg("sqrt", args)
+    # 負の数（-Infinity を含む）は Error（仕様 10）。NaN・Infinity・-0 は標準どおり。
+    if x.is_signed() and not x.is_nan() and not x.is_zero():
+        raise LigError(f"sqrt: cannot take the square root of a negative number {numbers.dec_to_str(x)}")
+    return numbers.CONTEXT.sqrt(x)
+
+
+def _random(interp, args):
+    _arity("random", args, 0)
+    return numbers.random_unit(interp.random)
+
+
+# randint の引数の範囲：絶対値が 10^34 未満の整数（decimal128 で正確に表せる。仕様 10）。
+_RANDINT_LIMIT = Decimal("1E+34")
+
+
+def _randint(interp, args):
+    _arity("randint", args, 2)
+    for a in args:
+        _expect("randint", a, "dec")
+        if not numbers.is_integer(a):
+            raise LigError(f"randint: arguments must be integers, got {numbers.dec_to_str(a)}")
+        if not a.copy_abs() < _RANDINT_LIMIT:  # abs() は既定の Context で丸めるので使わない
+            raise LigError(
+                f"randint: arguments must be less than 10^34 in absolute value, got {numbers.dec_to_str(a)}"
+            )
+    lo, hi = int(args[0]), int(args[1])  # 34桁以下なので int にしてよい
+    if lo > hi:
+        raise LigError("randint: a must not be greater than b")
+    return numbers.CONTEXT.create_decimal(interp.random.randint(lo, hi))
+
+
+def _seed(interp, args):
+    """乱数の種を決める。同じ n なら random と randint の並びは毎回同じ（仕様 10）。"""
+    _arity("seed", args, 1)
+    n = args[0]
+    _expect("seed", n, "dec")
+    if not numbers.is_integer(n):
+        raise LigError(f"seed: the argument must be an integer, got {numbers.dec_to_str(n)}")
+    # 値で決める（0 と -0、1 と 1.0 は同じ種）。桁の多い数も扱えるよう文字列にする。
+    key = "0" if n.is_zero() else numbers.dec_to_str(n)
+    interp.random.seed("lig-seed:" + key)
+    return NOTHING
+
+
+# 仕様 10：ベクトル
+
+
+def _elements(name, v):
+    """vec の要素、または str の1文字ずつを返す。"""
+    _expect(name, v, "vec", "str")
+    return list(v.items) if isinstance(v, Vec) else list(v)
+
+
+def _orderable(name, items):
+    """min・max・sort に渡す要素は、すべて dec か、すべて str とする。"""
+    kinds = {type_name(x) for x in items}
+    if len(kinds) > 1 or not kinds <= {"dec", "str"}:
+        raise LigError(f"{name}: elements must be all dec or all str")
+    if any(type_name(x) == "dec" and x.is_nan() for x in items):
+        raise LigError(f"{name}: NaN cannot be ordered")
+
+
+def _min_max(name, args, pick):
+    _arity(name, args, 1)
+    items = _elements(name, args[0])
+    if not items:
+        raise LigError(f"{name}: the vec is empty")
+    _orderable(name, items)
+    best = items[0]
+    for x in items[1:]:
+        if pick(x, best):
+            best = x
+    return best
+
+
+def _min(interp, args):
+    return _min_max("min", args, lambda x, best: x < best)
+
+
+def _max(interp, args):
+    return _min_max("max", args, lambda x, best: x > best)
+
+
+def _sum(interp, args):
+    _arity("sum", args, 1)
+    _expect("sum", args[0], "vec")
+    total = Decimal(0)
+    for x in args[0].items:
+        if type_name(x) != "dec":
+            raise LigError(f"sum: every element must be dec, got {type_name(x)}")
+        total = numbers.add(total, x)
+    return total
+
+
+def _sort(interp, args):
+    _arity("sort", args, 1)
+    v = args[0]
+    items = _elements("sort", v)
+    _orderable("sort", items)
+    if isinstance(v, str):
+        return "".join(sorted(v))
+    # 名前付きの要素は、名前と値の組のまま並べ替える。並べ替えは安定。
+    pairs = sorted(zip(v.items, v.names), key=lambda p: p[0])
+    return Vec(tuple(p[0] for p in pairs), tuple(p[1] for p in pairs))
+
+
+def _reverse(interp, args):
+    _arity("reverse", args, 1)
+    v = args[0]
+    _expect("reverse", v, "vec", "str")
+    if isinstance(v, str):
+        return v[::-1]
+    return Vec(v.items[::-1], v.names[::-1])
+
+
+BUILTIN_FUNCTIONS = {
+    f.name: f
+    for f in (
+        Builtin("print", _print),
+        Builtin("tostr", _tostr),
+        Builtin("cantostr", _cantostr),
+        Builtin("todec", _todec),
+        Builtin("cantodec", _cantodec),
+        Builtin("count", _count),
+        Builtin("set", _set),
+        Builtin("append", _append),
+        Builtin("contains", _contains),
+        Builtin("find", _find),
+        Builtin("replace", _replace),
+        Builtin("split", _split),
+        Builtin("join", _join),
+        Builtin("upper", _upper),
+        Builtin("lower", _lower),
+        Builtin("trim", _trim),
+        Builtin("startswith", _startswith),
+        Builtin("endswith", _endswith),
+        Builtin("abs", _abs),
+        Builtin("floor", _floor),
+        Builtin("ceil", _ceil),
+        Builtin("round", _round),
+        Builtin("sqrt", _sqrt),
+        Builtin("min", _min),
+        Builtin("max", _max),
+        Builtin("sum", _sum),
+        Builtin("sort", _sort),
+        Builtin("reverse", _reverse),
+        Builtin("random", _random),
+        Builtin("randint", _randint),
+        Builtin("seed", _seed),
+    )
+}
+
+# 集合の名前は値ではなく、式に書くと Error（仕様 2）。
+SET_NAMES = {"dec", "str", "bool", "func", "vec", "sym"}
+
+# 真偽値は true / false と書く（仕様 2）。
+BUILTIN_CONSTANTS = {"true": True, "false": False}
+
+# 後の段階で入れる組み込みの名前。第1段階でも変数や記号にはできない。
+FUTURE_BUILTINS = {
+    "put", "warn", "input", "readfile", "readlines", "writefile", "appendfile",
+    "exists", "args", "exit",
+}
