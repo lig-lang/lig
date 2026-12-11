@@ -1,0 +1,109 @@
+"""仕様 6：組み込みの演算子（第1段階で使う分）。"""
+
+import unittest
+
+from support import LigTestCase
+
+
+class ArithmeticTest(LigTestCase):
+    def test_basic(self):
+        self.assertShows("1 + 2", "3")
+        self.assertShows("5 - 7", "-2")
+        self.assertShows("3 * 4", "12")
+        self.assertShows("7 / 2", "3.5")
+        self.assertShows("2 ^ 10", "1024")
+
+    def test_prefix(self):
+        self.assertOutput("x = 5\nprint(tostr(- x))\nprint(tostr(+ x))", "-5\n5\n")
+
+    def test_modulo_follows_python(self):
+        self.assertShows("-7 % 3", "2")
+        self.assertShows("7 % 3", "1")
+        self.assertShows("7 % -3", "-2")
+
+    def test_decimal_is_exact(self):
+        self.assertShows("0.1 + 0.2", "0.3")
+        self.assertShows("0.1 + 0.2 == 0.3", "true")
+
+    def test_arithmetic_needs_dec(self):
+        self.assertLigError('x = 1 - "a"')
+        self.assertLigError("x = [1] + [2]")
+
+
+class StringOperatorTest(LigTestCase):
+    def test_concat(self):
+        self.assertPrints('"ab" + "cd"', "abcd")
+
+    def test_repeat(self):
+        self.assertPrints('"ab" * 3', "ababab")
+
+    def test_str_plus_other_is_error(self):
+        self.assertLigError('x = "a" + 1')
+        self.assertLigError('x = 1 + "a"')
+
+
+class FuncOperatorTest(LigTestCase):
+    def test_func_times_vec_is_call(self):
+        self.assertOutput('print * ["hi"]', "hi\n")
+        self.assertShows("count * [[1, 2, 3]]", "3")
+
+
+class CompareTest(LigTestCase):
+    def test_dec(self):
+        self.assertShows("1 < 2", "true")
+        self.assertShows("2 <= 2", "true")
+        self.assertShows("3 > 4", "false")
+        self.assertShows("3 >= 4", "false")
+        self.assertShows("1 != 2", "true")
+
+    def test_chain(self):
+        self.assertOutput("x = 5\nprint(tostr(1 < x < 10))", "true\n")
+        self.assertOutput("x = 50\nprint(tostr(1 < x < 10))", "false\n")
+
+    def test_equality_between_any_values(self):
+        self.assertShows('1 == "1"', "false")
+        self.assertShows("[1, [2, 3]] == [1, [2, 3]]", "true")
+        self.assertShows("[1, 2] == [1, 3]", "false")
+        self.assertShows('"abc" == "abc"', "true")
+        self.assertShows("foo == 1", "false")
+
+    def test_str_order_by_code_point(self):
+        self.assertShows('"a" < "b"', "true")
+        self.assertShows('"Z" < "a"', "true")
+        self.assertShows('"あ" > "z"', "true")
+
+    def test_order_needs_same_dec_or_str(self):
+        self.assertLigError('x = 1 < "a"')
+        self.assertLigError("x = [1] < [2]")
+
+
+class LogicTest(LigTestCase):
+    def test_and_or_not(self):
+        self.assertShows("1 == 1 and 2 == 2", "true")
+        self.assertShows("1 == 2 or 2 == 2", "true")
+        self.assertShows("not 1 == 2", "true")
+
+
+class PrecedenceTest(LigTestCase):
+    def test_order(self):
+        self.assertShows("1 + 2 * 3", "7")
+        self.assertShows("(1 + 2) * 3", "9")
+        self.assertShows("2 * 3 ^ 2", "18")
+        self.assertShows("10 - 4 - 3", "3")
+
+    def test_power_is_right_associative(self):
+        self.assertShows("2 ^ 3 ^ 2", "512")
+
+    def test_power_binds_tighter_than_prefix(self):
+        self.assertOutput("x = 2\nprint(tostr(- x ^ 2))", "-4\n")
+
+    def test_comparison_below_arithmetic(self):
+        self.assertShows("1 + 1 == 2", "true")
+
+    def test_not_and_or(self):
+        self.assertShows("not 1 == 1 or 1 == 1", "true")
+        self.assertShows("1 == 2 and 1 == 1 or 1 == 1", "true")
+
+
+if __name__ == "__main__":
+    unittest.main()

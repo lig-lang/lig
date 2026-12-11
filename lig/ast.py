@@ -1,0 +1,118 @@
+"""構文木の節。"""
+
+from dataclasses import dataclass, field
+
+
+@dataclass(slots=True)
+class Node:
+    line: int = field(kw_only=True, default=0)
+
+
+# 文
+
+
+@dataclass(slots=True)
+class Program(Node):
+    body: list
+
+
+@dataclass(slots=True)
+class Assign(Node):
+    name: str
+    value: Node
+
+
+@dataclass(slots=True)
+class ExprStmt(Node):
+    expr: Node
+
+
+# 式
+
+
+@dataclass(slots=True)
+class Number(Node):
+    value: object
+
+
+@dataclass(slots=True)
+class String(Node):
+    value: str
+
+
+@dataclass(slots=True)
+class Name(Node):
+    name: str
+
+
+@dataclass(slots=True)
+class Item(Node):
+    """ベクトルの要素。label は名前付きの要素の名前を表す式（なければ None）。"""
+
+    label: Node | None
+    value: Node
+
+
+@dataclass(slots=True)
+class Spread(Node):
+    """`v ...`：中身を広げる。"""
+
+    value: Node
+
+
+@dataclass(slots=True)
+class Range(Node):
+    """`a .. b`：両端を含む範囲。"""
+
+    start: Node
+    end: Node
+
+
+@dataclass(slots=True)
+class Vector(Node):
+    elements: list  # Item / Spread / Range
+
+
+@dataclass(slots=True)
+class Index(Node):
+    target: Node
+    index: Node  # 式、または Range
+
+
+@dataclass(slots=True)
+class Call(Node):
+    func: Node
+    args: Vector
+
+
+@dataclass(slots=True)
+class Unary(Node):
+    op: str
+    operand: Node
+
+
+@dataclass(slots=True)
+class Binary(Node):
+    op: str
+    left: Node
+    right: Node
+
+
+@dataclass(slots=True)
+class Compare(Node):
+    """`1 < x < 10` のようにつながった比較。"""
+
+    ops: list
+    operands: list
+
+
+@dataclass(slots=True)
+class Logical(Node):
+    op: str  # "and" / "or"
+    left: Node
+    right: Node
+
+
+@dataclass(slots=True)
+class Not(Node):
+    operand: Node
