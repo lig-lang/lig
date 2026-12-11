@@ -163,6 +163,8 @@ class NoHostExceptionTest(unittest.TestCase):
             '"', "\\", "\\u{", "}", "1", "0", "-5", "1e5", "0x1F", "1_0", ".5", "5.",
             "print", "tostr", "todec", "set", "append", "count", "true", "dec",
             "//", "/*", "*/", " ", "\u000b", "\r", "\x00", "あ", '"a"', "1e6144",
+            # Python の int の桁数の上限（4300桁）に関わる大きな数
+            "1e5000", "-1e5000", "1e-6000", "0x" + "F" * 5000, "0b" + "1" * 20000,
         ]
         rng = random.Random(20261211)
         for _ in range(3000):
