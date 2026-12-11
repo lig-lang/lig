@@ -1,0 +1,277 @@
+"""Issue #5 の判断（docs/spec.md に反映）を固定するテスト。番号は #5 の項目。"""
+
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from support import LigTestCase, run_until_error
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+class Item1BoolLiteralTest(LigTestCase):
+    def test_true_false(self):
+        self.assertShows("true", "true")
+        self.assertShows("false", "false")
+        self.assertShows("true == (1 == 1)", "true")
+        self.assertShows("[true, false]", "[true, false]")
+
+    def test_true_false_are_builtin_names(self):
+        self.assertLigError("true = 1")
+        self.assertLigError("false = 1")
+
+
+class Item2VecToStrTest(LigTestCase):
+    def test_str_elements_are_quoted(self):
+        self.assertShows('["a", "b"]', '["a", "b"]')
+        self.assertShows('[name: "Tanaka", score: 80]', '[name: "Tanaka", score: 80]')
+
+    def test_quoted_str_escapes(self):
+        self.assertShows(r'["a\nb\tc\rd\\e\"f"]', r'["a\nb\tc\rd\\e\"f"]')
+
+    def test_named_elements(self):
+        self.assertShows("[x: 3, y: 4]", "[x: 3, y: 4]")
+        self.assertShows("[1, x: [y: 2]]", "[1, x: [y: 2]]")
+
+    def test_top_level_str_is_not_quoted(self):
+        self.assertShows('"a"', "a")
+
+
+class Item3ElementNameTest(LigTestCase):
+    def test_name_is_computed_to_symbol(self):
+        self.assertShows("[x: 3][x]", "3")
+
+    def test_computed_name_from_expression(self):
+        self.assertOutput("v = [foo]\nprint(tostr([v[0]: 3]))", "[foo: 3]\n")
+
+    def test_non_symbol_name_is_error(self):
+        self.assertLigError("a = [1: 3]")
+        self.assertLigError('a = ["a": 3]')
+        self.assertLigError("a = [(1 + 1): 3]")
+        self.assertLigError("a = [true: 3]")
+        self.assertLigError("a = [print: 3]")
+
+    def test_named_argument_name_is_computed(self):
+        # 組み込みの関数は名前付きで受け取らないが、名前の計算が先に Error になる。
+        self.assertLigError('print(1: "a")')
+
+    def test_element_name_counts_as_symbol(self):
+        out, err = run_until_error('print("start")\np = [x: 3]\nx = 1')
+        self.assertEqual(out, "")  # 実行前に Error
+
+
+class Item4VariableOrSymbolTest(LigTestCase):
+    def test_symbol_on_left_side_is_error_before_running(self):
+        out, err = run_until_error('print("start")\np = [k: 1]\nprint(tostr(p[k]))\nk = 2')
+        self.assertEqual(out, "")
+
+    def test_variable_before_first_assignment_is_error(self):
+        self.assertLigError("print(tostr(x))\nx = 1")
+        self.assertLigError("x = x + 1")
+
+    def test_name_assigned_later_is_variable_not_symbol(self):
+        out, err = run_until_error('print("a")\ny = x\nx = 1')
+        self.assertIn("no value", str(err))
+
+    def test_name_never_assigned_is_symbol(self):
+        self.assertOutput("a = apple\nprint(tostr(a == apple))", "true\n")
+
+    def test_index_by_symbol_that_is_never_assigned(self):
+        self.assertOutput("p = [x: 3, y: 4]\nprint(tostr(p[y]))", "4\n")
+
+
+class Item5RangeAndSpreadPlacementTest(LigTestCase):
+    def test_outside_brackets_is_error(self):
+        self.assertLigError("x = 1 .. 3")
+        self.assertLigError("a = [1]\nx = a ...")
+
+    def test_weakest_inside_brackets(self):
+        self.assertShows("[1 + 1 .. 2 * 2]", "[2, 3, 4]")
+        self.assertShows("count([[1, 2] ..., 3])", "3")
+
+
+class Item6RangeAccessTest(LigTestCase):
+    def test_reverse(self):
+        self.assertPrints('"abcde"[3 .. 1]', "dcb")
+        self.assertShows("[1, 2, 3][2 .. 0]", "[3, 2, 1]")
+
+    def test_negative_ends(self):
+        self.assertShows("[1, 2, 3][0 .. -1]", "[1, 2, 3]")
+        self.assertPrints('"abcde"[-2 .. -1]', "de")
+
+    def test_names_are_kept(self):
+        self.assertShows("[x: 1, y: 2, z: 3][1 .. 2]", "[y: 2, z: 3]")
+
+    def test_out_of_range_is_error(self):
+        self.assertLigError("x = [1, 2][0 .. 5]")
+
+
+class Item7IndexTypeTest(LigTestCase):
+    def test_str_or_other_index_is_error(self):
+        self.assertLigError('x = [x: 1]["x"]')
+        self.assertLigError("x = [1][true]")
+        self.assertLigError("x = [1][[0]]")
+
+    def test_name_index_on_str_is_error(self):
+        self.assertLigError('x = "abc"[a]')
+
+
+class Item8SetTest(LigTestCase):
+    def test_set_by_name(self):
+        self.assertShows("set([x: 1, y: 2], y, 5)", "[x: 1, y: 5]")
+
+    def test_missing_name_is_error(self):
+        self.assertLigError("a = set([x: 1], z, 5)")
+
+    def test_negative_position(self):
+        self.assertShows("set([1, 2, 3], -1, 9)", "[1, 2, 9]")
+        self.assertPrints('set("abc", -1, "z")', "abz")
+
+
+class Item9NumberFormatTest(LigTestCase):
+    def test_upper_case(self):
+        self.assertShows("1E5", "100000")
+        self.assertShows("0X1F", "31")
+        self.assertShows("0B11", "3")
+        self.assertShows("0O17", "15")
+
+    def test_fraction_with_exponent(self):
+        self.assertShows("1.5e3", "1500")
+        self.assertShows("1e-5", "0.00001")
+        self.assertShows("2.5E+2", "250")
+
+    def test_underscore_placement(self):
+        self.assertShows("1_0", "10")
+        self.assertShows("0x1_F", "31")
+        self.assertLigError("x = 1__0")
+        self.assertLigError("x = 1_")
+        self.assertLigError("x = 1_.5")
+
+    def test_leading_underscore_is_a_name(self):
+        self.assertShows("_1", "_1")
+        self.assertLigError("x = _1 + 1")
+
+    def test_trailing_dot_is_error(self):
+        self.assertLigError("x = 5.")
+
+
+class Item10ToDecTest(LigTestCase):
+    def test_accepted_forms(self):
+        self.assertShows('todec("-5")', "-5")
+        self.assertShows('todec("+3")', "3")
+        self.assertShows('todec("0x1F")', "31")
+        self.assertShows('todec("1_000")', "1000")
+        self.assertShows('todec("1.5e3")', "1500")
+        self.assertShows('todec("-0")', "-0")
+
+    def test_rejected_forms(self):
+        for text in [" 5", "5 ", "NaN", "Infinity", "-Infinity", ".5", "5.", "", "1__0"]:
+            with self.subTest(text=text):
+                self.assertLigError(f'x = todec("{text}")')
+                self.assertShows(f'cantodec("{text}")', "false")
+
+    def test_non_str_is_error(self):
+        self.assertLigError("x = todec(5)")
+        self.assertLigError("x = cantodec(5)")
+        self.assertLigError("x = cantodec([1])")
+
+
+class Item11StrRepeatTest(LigTestCase):
+    def test_zero_times(self):
+        self.assertOutput('print("ab" * 0)', "\n")
+
+    def test_errors(self):
+        self.assertLigError('x = 3 * "ab"')
+        self.assertLigError('x = "ab" * -1')
+        self.assertLigError('x = "ab" * 1.5')
+        self.assertLigError('x = "ab" * "c"')
+
+
+class Item12LogicTest(LigTestCase):
+    def test_zero_and_one(self):
+        self.assertShows("1 and 1", "true")
+        self.assertShows("1 and 0", "false")
+        self.assertShows("0 or 1", "true")
+        self.assertShows("not 0", "true")
+        self.assertShows("not 1", "false")
+
+    def test_other_values_are_error(self):
+        self.assertLigError("x = 2 and true")
+        self.assertLigError('x = "a" or true')
+        self.assertLigError("x = not [1]")
+        self.assertLigError("x = true and foo")
+
+    def test_short_circuit(self):
+        self.assertShows("true or 1 / 0 == 1", "true")
+        self.assertShows("false and 1 / 0 == 1", "false")
+        self.assertLigError("x = false or 1 / 0 == 1")
+
+
+class Item13PowerTest(LigTestCase):
+    def test_prefix_on_right_side(self):
+        self.assertShows("2 ^ - 1", "0.5")
+        self.assertShows("2 ^ + 2", "4")
+
+    def test_zero_to_negative_power_is_error(self):
+        self.assertLigError("x = 0 ^ -1")
+        self.assertLigError("x = 0 ^ -0.5")
+        self.assertLigError("x = -0 ^ -2")
+
+    def test_zero_to_positive_power(self):
+        self.assertShows("0 ^ 2", "0")
+
+
+class Item14SetNameTest(LigTestCase):
+    def test_set_name_as_value_is_error(self):
+        for name in ["dec", "str", "bool", "func", "vec", "sym"]:
+            with self.subTest(name=name):
+                self.assertLigError(f"x = {name}")
+
+
+class Item15StringLiteralTest(LigTestCase):
+    def test_newline_in_string_is_error(self):
+        self.assertLigError('x = "a\nb"')
+
+    def test_code_point_range(self):
+        self.assertPrints(r'"\u{10FFFF}"', "\U0010FFFF")
+        self.assertLigError(r'x = "\u{110000}"')
+        self.assertLigError(r'x = "\u{D800}"')
+        self.assertLigError(r'x = "\u{DFFF}"')
+        self.assertLigError(r'x = "\u{}"')
+        self.assertLigError(r'x = "\u{xyz}"')
+
+
+class Item16ErrorOutputTest(unittest.TestCase):
+    def test_message_and_exit_code(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "main.lig")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write('print("a")\nx = 1 / 0\n')
+            r = subprocess.run(
+                [sys.executable, "-m", "lig", path],
+                cwd=ROOT, capture_output=True, encoding="utf-8",
+            )
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(r.stdout, "a\n")
+        self.assertRegex(r.stderr, r"^Error: .+ \(line 2\)\n$")
+
+
+class Item17CommentTest(LigTestCase):
+    def test_first_close_ends_comment(self):
+        self.assertOutput('/* a /* b */ print("x")', "x\n")
+
+    def test_text_after_first_close_is_code(self):
+        self.assertLigError("/* a /* b */ c */")
+
+
+class Item18SpaceBeforeBracketTest(LigTestCase):
+    def test_index_and_call_with_space(self):
+        self.assertOutput("a = [5, 6]\nprint(tostr(a [1]))", "6\n")
+        self.assertShows("count ([1, 2])", "2")
+        self.assertPrints('"abc" [0]', "a")
+
+
+if __name__ == "__main__":
+    unittest.main()
