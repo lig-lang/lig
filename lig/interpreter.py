@@ -1,5 +1,6 @@
 """実行：構文木をたどって計算する。"""
 
+import random
 import sys
 
 from . import ast, numbers
@@ -40,6 +41,7 @@ class Interpreter:
         self.stdout = stdout if stdout is not None else sys.stdout
         self.variable_names = variable_names  # 実行前に決めた変数の名前
         self.variables = {}
+        self.random = random.Random()
 
     def run(self, program):
         for stmt in program.body:
