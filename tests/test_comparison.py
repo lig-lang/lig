@@ -152,10 +152,10 @@ class SameRulesAsOperatorTest(LigTestCase):
         self.assertOutput(src, "true\n")
 
 
-class OneValueWithoutDefinitionTest(LigTestCase):
-    """Issue #33：comparison の定義がない1つの値だけの定義。"""
+class OneValueDefinitionKindTest(LigTestCase):
+    """Issue #33 の最新の判断：言葉の1つの値だけの定義は、operator か comparison の定義で種類が決まる。"""
 
-    def test_builtin_comparison_symbol_is_comparison(self):
+    def test_builtin_comparison_symbol_needs_no_definition(self):
         self.assertOutput("[] < [] = true\nprint(tostr([] < []))", "true\n")
         self.assertOutput("[] < [] = true\nprint(tostr([] < [] < []))", "true\n")
 
@@ -163,13 +163,21 @@ class OneValueWithoutDefinitionTest(LigTestCase):
         src = "[] lt [] = true\ncomparison (vec) lt (vec) as (a, b)\n    return false\nprint(tostr([] lt [] lt []))"
         self.assertOutput(src, "true\n")
 
-    def test_word_without_comparison_definition_is_operator(self):
-        # 計算の演算子として読むので、つながりは使えない
-        self.assertOutput("[] lt [] = true\nprint(tostr([] lt []))", "true\n")
-        self.assertLigError("[] lt [] = true\nx = [] lt [] lt []")
+    def test_word_with_operator_definition_is_operator(self):
+        # 計算の演算子なので、比較のつながりには使えない
+        src = "[] lt [] = true\noperator (vec) lt (vec) as (a, b)\n    return false\n"
+        self.assertOutput(src + "print(tostr([] lt []))", "true\n")
+        self.assertLigError(src + "x = [] lt [] lt []")
 
-    def test_shape_and_comparison_on_same_symbol_is_error(self):
-        self.assertLigError("neg 1 = 0\ncomparison (vec) neg (vec) as (a, b)\n    return true")
+    def test_word_without_definition_is_error(self):
+        out, err = run_until_error("[] lt [] = true")
+        self.assertEqual(
+            err.message,
+            "'lt' is not defined as an operator; define it first, e.g. operator (vec) lt (vec) as (a, b)",
+        )
+
+    def test_operator_and_comparison_on_same_symbol_is_error(self):
+        self.assertLigError("operator neg (dec) as (n)\n    return 1\ncomparison (vec) neg (vec) as (a, b)\n    return true")
 
 
 if __name__ == "__main__":
