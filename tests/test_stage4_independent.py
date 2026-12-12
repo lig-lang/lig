@@ -423,8 +423,11 @@ class Stage4IndependentTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "posix", "requires POSIX FIFO and select")
     def test_output_is_flushed_on_each_call(self):
-        # I13. Block at a file read, where neither input nor exit can flush stdout.
-        for name, expected in (("print", b"ready\n"), ("put", b"ready")):
+        # I13, changed by #57: stdout may be buffered unless it is a terminal, so
+        # stdout is a pseudo-terminal here. A terminal turns "\n" into "\r\n".
+        # Block at a file read, where neither input nor exit can flush stdout.
+        import pty
+        for name, expected in (("print", b"ready\r\n"), ("put", b"ready")):
             with self.subTest(case=name), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 os.mkfifo(root / "gate")
@@ -435,14 +438,17 @@ class Stage4IndependentTests(unittest.TestCase):
                 env["PYTHONPATH"] = os.pathsep.join(
                     [str(ROOT), *filter(None, [env.get("PYTHONPATH")])]
                 )
+                master, slave = pty.openpty()
                 with subprocess.Popen(
                     [*COMMAND, str(entry)], cwd=root, env=env,
-                    stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                    stdout=slave, stderr=subprocess.PIPE,
                 ) as process:
+                    os.close(slave)
                     try:
-                        readable, _, _ = select.select([process.stdout], [], [], 3)
+                        readable, _, _ = select.select([master], [], [], 3)
                         self.assertTrue(readable, f"{name} buffered its output")
-                        self.assertEqual(os.read(process.stdout.fileno(), 64), expected)
+                        self.assertEqual(os.read(master, 64), expected)
                     finally:
                         if process.poll() is None:
                             process.kill()
+                        os.close(master)

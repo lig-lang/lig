@@ -1,7 +1,6 @@
 """実行：構文木をたどって計算する。"""
 
 import io
-import random
 import sys
 
 from . import ast, numbers
@@ -18,6 +17,7 @@ from .errors import LigError
 from .lexer import SYMBOL_OPERATORS
 from .modules import ModuleLoader
 from .resolver import RESERVED
+from .rng import LigRandom
 from .values import NOTHING, Builtin, FuncRef, Sym, Vec, equal, type_name
 
 class _BreakSignal(Exception):
@@ -124,7 +124,7 @@ def run_source(source, stdout=None, stderr=None, stdin=None, args=(), path=None)
     try:
         loader = ModuleLoader(path)
         loader.load_main(source)
-        rng = random.Random()
+        rng = LigRandom()
         # 読み込んだファイルから、import した順に（深さ優先で）実行する（#36 M2）。
         for module in loader.order:
             module.interp = Interpreter(stdout, stderr, stdin, args, rng, module.name)
@@ -133,6 +133,14 @@ def run_source(source, stdout=None, stderr=None, stdin=None, args=(), path=None)
         raise LigError("the program is nested too deeply") from None
     finally:
         sys.setrecursionlimit(old_limit)
+
+
+def _is_terminal(stream):
+    isatty = getattr(stream, "isatty", None)
+    try:
+        return bool(isatty and isatty())
+    except (OSError, ValueError):
+        return False
 
 
 class Interpreter:
@@ -145,7 +153,9 @@ class Interpreter:
         self.stdin = stdin
         self.args = tuple(args)
         self.frame = None
-        self.random = rng if rng is not None else random.Random()
+        self.random = rng if rng is not None else LigRandom()
+        # 標準出力が端末のときだけ、print・put のたびに出す。端末でなければためてよい（仕様 9、#57）。
+        self.flush_each = _is_terminal(self.stdout)
         self.file = file  # Error に示すファイルの名前（起動したファイルは None）
 
     def run(self, program, imports=()):

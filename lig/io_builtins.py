@@ -113,13 +113,15 @@ def _put(interp, args):
     _arity("put", args, 1)
     _expect_str("put", args[0])
     interp.stdout.write(args[0])
-    flush(interp.stdout)  # 呼び出すたびにすぐ出す（仕様 9、#36 I13）
+    if interp.flush_each:
+        flush(interp.stdout)  # 端末なら呼び出すたびにすぐ出す（仕様 9、#57）
     return NOTHING
 
 
 def _warn(interp, args):
     _arity("warn", args, 1)
     _expect_str("warn", args[0])
+    flush(interp.stdout)  # ためた出力を先に出し、書いた順に並べる（仕様 9、#57）
     interp.stderr.write(args[0] + "\n")
     flush(interp.stderr)
     return NOTHING

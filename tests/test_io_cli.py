@@ -112,8 +112,10 @@ class ImportCliTest(unittest.TestCase):
 
 @unittest.skipUnless(hasattr(os, "mkfifo"), "needs a FIFO")
 class FlushTest(unittest.TestCase):
-    """print・put・warn は呼び出すたびにすぐ出す（仕様 9、#36 I13）。
+    """出力を出す時（仕様 9、#57）。
 
+    標準出力が端末なら print・put は呼び出すたびに出す。端末でなければためてよいが、
+    warn の前にはためた出力を出し切る。warn はいつもすぐに出す。
     出力の後で FIFO の読み込みを待たせ、その間に出力が届いているかを確かめる。
     """
 
@@ -124,35 +126,67 @@ class FlushTest(unittest.TestCase):
         env["PYTHONPATH"] = ROOT
         return env
 
-    def check(self, call, stream, expected):
+    def check(self, call, stream, expected, terminal=False):
         import select
         with tempfile.TemporaryDirectory() as d:
             os.mkfifo(os.path.join(d, "gate"))
             with open(os.path.join(d, "main.lig"), "w") as f:
                 f.write(f'{call}\nr = readfile("gate")\nprint(r["value"])\n')
+            if terminal:
+                import pty
+                master, slave = pty.openpty()
+                out = slave
+            else:
+                out = subprocess.PIPE
             p = subprocess.Popen(
                 [sys.executable, "-m", "lig", "main.lig"], cwd=d,
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=self.env(),
+                stdout=out, stderr=subprocess.PIPE, env=self.env(),
             )
+            if terminal:
+                os.close(slave)
             try:
-                pipe = p.stdout if stream == "stdout" else p.stderr
-                ready, _, _ = select.select([pipe], [], [], 10)
+                if terminal:
+                    fd = master
+                else:
+                    fd = (p.stdout if stream == "stdout" else p.stderr).fileno()
+                ready, _, _ = select.select([fd], [], [], 10)
                 self.assertTrue(ready, f"{call} was not written before waiting")
-                self.assertEqual(os.read(pipe.fileno(), 100), expected)
+                self.assertEqual(os.read(fd, 100), expected)
                 with open(os.path.join(d, "gate"), "w") as g:
                     g.write("done")
-                out, _ = p.communicate(timeout=10)
+                p.wait(timeout=10)
                 self.assertEqual(p.returncode, 0)
             finally:
                 if p.poll() is None:
                     p.kill()
                     p.wait()
+                if terminal:
+                    os.close(master)
+                for s in (p.stdout, p.stderr):
+                    if s is not None:
+                        s.close()
 
-    def test_print(self):
-        self.check('print("ready")', "stdout", b"ready\n")
+    def test_print_to_terminal(self):
+        # 端末は改行を CR LF にして返す
+        self.check('print("ready")', "stdout", b"ready\r\n", terminal=True)
 
-    def test_put(self):
-        self.check('put("ready")', "stdout", b"ready")
+    def test_put_to_terminal(self):
+        self.check('put("ready")', "stdout", b"ready", terminal=True)
+
+    def test_warn_flushes_stdout_first(self):
+        self.check('print("ready")\nwarn("w")', "stdout", b"ready\n")
+
+    def test_order_with_stderr_in_the_same_pipe(self):
+        # 標準出力と標準エラーを同じ所に出しても、書いた順に並ぶ（仕様 9）
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "main.lig"), "w") as f:
+                f.write('print("a")\nwarn("b")\nput("c")\nwarn("d")\nprint("e")\nx = 1 / 0\n')
+            r = subprocess.run(
+                [sys.executable, "-m", "lig", "main.lig"], cwd=d, env=self.env(),
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=15,
+            )
+            self.assertEqual(r.stdout, b"a\nb\ncd\ne\nError: division by zero (line 6)\n")
+            self.assertEqual(r.returncode, 1)
 
     def test_warn(self):
         self.check('warn("ready")', "stderr", b"ready\n")
