@@ -71,29 +71,27 @@ def parse_number(text):
             return _int_literal(digits.replace("_", ""), base, negative, text)
     if m.group("frac") is None and m.group("exp") is None:
         return _int_literal(m.group("int").replace("_", ""), 10, negative, text)
-    body = text.lstrip("+-").replace("_", "")
-    if len(body) > 400:
-        # 桁の多い書き方は、範囲を確かめてから float にする。
-        if not math.isfinite(float(Decimal(body))):
-            raise LigError(f"the number {text} is outside the range of reals")
-    try:
-        x = float(body)
-    except OverflowError:
-        x = math.inf
+    # float() は桁がどれほど多くても正しく丸めて読む（int の桁数の上限に当たらない）。
+    x = float(text.lstrip("+-").replace("_", ""))
     if not math.isfinite(x):
-        raise LigError(f"the number {text} is outside the range of reals")
+        raise LigError(f"the number {_shown(text)} is outside the range of reals")
     return check_real(-x if negative else x)
+
+
+def _shown(text):
+    """Error の文に出す書き方。長いものは前後だけを示す。"""
+    return text if len(text) <= 40 else text[:20] + "..." + text[-10:]
 
 
 def _int_literal(digits, base, negative, text):
     # 64ビットを大きく超える桁は、int にする前に範囲の外と分かる。
     if len(digits.lstrip("0")) > 70:
-        raise LigError(f"the number {text} is outside the 64-bit integer range")
+        raise LigError(f"the number {_shown(text)} is outside the 64-bit integer range")
     n = int(digits, base)
     if negative:
         n = -n
     if not INT_MIN <= n <= INT_MAX:
-        raise LigError(f"the number {text} is outside the 64-bit integer range")
+        raise LigError(f"the number {_shown(text)} is outside the 64-bit integer range")
     return n
 
 
