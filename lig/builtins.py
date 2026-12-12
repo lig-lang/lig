@@ -51,9 +51,7 @@ def to_str(v, nested=False):
 def expect_integer(what, n):
     """整数が要る場所に整数以外（実数を含む）が来たら Error（#58 の N4）。"""
     if not numbers.is_int(n):
-        if numbers.is_num(n):
-            raise LigError(f"{what} must be an integer, got the real {numbers.num_to_str(n)}; use floor, ceil or round")
-        raise LigError(f"{what} must be an integer, got {type_name(n)}")
+        raise numbers.integer_error(what, n)
     return n
 
 
@@ -107,8 +105,7 @@ def _print(interp, args):
 def _whole_number(name, what, v):
     """0 以上の整数の引数。what は Error の文で引数を指す言葉。"""
     if not numbers.is_int(v) or v < 0:
-        shown = numbers.num_to_str(v) if numbers.is_num(v) else type_name(v)
-        raise LigError(f"{name}: {what} must be a non-negative integer, got {shown}")
+        raise numbers.integer_error(f"{name}: {what}", v, "a non-negative integer")
     return v
 
 
