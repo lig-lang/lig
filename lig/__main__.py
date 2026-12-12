@@ -30,6 +30,7 @@ def main(argv=None):
             stream.reconfigure(encoding="utf-8")
     try:
         run_source(decode_source(data), args=[_arg_text(a) for a in argv[1:]], path=argv[0])
+        sys.stdout.flush()  # ためた出力を、終わる前に出し切る（仕様 9、#57）
     except LigExit as e:
         sys.stdout.flush()
         return e.code

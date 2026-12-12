@@ -100,7 +100,8 @@ def _print(interp, args):
     _arity("print", args, 1)
     _expect("print", args[0], "str")
     interp.stdout.write(args[0] + "\n")
-    flush(interp.stdout)  # 呼び出すたびにすぐ出す（仕様 9、#36 I13）
+    if interp.flush_each:
+        flush(interp.stdout)  # 端末なら呼び出すたびにすぐ出す（仕様 9、#57）
     return NOTHING
 
 
@@ -286,13 +287,24 @@ def _upper(interp, args):
 
 
 def _lower(interp, args):
+    # Python の str.upper・str.lower は、SpecialCasing の言語によらない対応と、
+    # 語の終わりのシグマ（Final_Sigma）を含む（仕様 10、#57）。
     (s,) = _str_args("lower", args, 1)
     return s.lower()
 
 
+# Unicode の White_Space の性質を持つ文字（PropList.txt）。Python の str.strip() は
+# U+001C〜U+001F も除くが、これらは White_Space ではないので使わない（仕様 10、#57）。
+WHITE_SPACE = (
+    "\u0009\u000a\u000b\u000c\u000d\u0020\u0085\u00a0\u1680"
+    "\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
+    "\u2028\u2029\u202f\u205f\u3000"
+)
+
+
 def _trim(interp, args):
     (s,) = _str_args("trim", args, 1)
-    return s.strip()
+    return s.strip(WHITE_SPACE)
 
 
 def _startswith(interp, args):
@@ -355,10 +367,10 @@ def _randint(interp, args):
 
 
 def _seed(interp, args):
-    """乱数の種を決める。同じ n なら random と randint の並びは毎回同じ（仕様 10）。"""
+    """乱数の種を決める。同じ n なら、どの処理系でも同じ並び（仕様 10、#59）。"""
     _arity("seed", args, 1)
     n = expect_integer("seed: the argument", args[0])
-    interp.random.seed("lig-seed:" + str(n))
+    interp.random.seed(n)
     return NOTHING
 
 
