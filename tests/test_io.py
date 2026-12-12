@@ -1,7 +1,6 @@
 """入出力（仕様 8・9）。
 
-「#36 の仮の動き」と書いたテストは、#36 の推奨案を仮に入れた動きを確かめる。
-判断が出たら直す。
+「#36」と書いたテストは、#36 の判断（仕様 8・9 章に反映）を確かめる。
 """
 
 import os
@@ -46,7 +45,7 @@ class OutputTest(LigTestCase):
         self.assertEqual(run_io('put("a")\nput("b")\nprint("c")'), ("abc\n", "", 0))
 
     def test_warn_writes_to_error_output(self):
-        # 改行を足すのは #36 の仮の動き（I9）
+        # 改行を足す（#36 I9）
         self.assertEqual(run_io('warn("oops")\nprint("x")'), ("x\n", "oops\n", 0))
 
     def test_output_functions_return_nothing(self):
@@ -56,7 +55,7 @@ class OutputTest(LigTestCase):
                     run_io(f"x = {call}\nprint(tostr(x))")
 
     def test_output_needs_str(self):
-        # 集合の誤りは Error（#36 の仮の動き、I3）
+        # 集合の誤りは Error（#36 I3）
         for call in ("put(1)", "warn([1])", "put()", 'put("a", "b")'):
             with self.subTest(call=call):
                 with self.assertRaises(LigError):
@@ -83,13 +82,13 @@ class ReadTest(FileTestCase):
         self.assertEqual(out, "false\nafter\n")
 
     def test_missing_file_reason(self):
-        # 理由の文は #36 の仮の動き（I2）
+        # 理由の文（#36 I2）
         p = lit(self.path("none.txt"))
         self.assertEqual(self.show(f"readfile({p})"), '[ok: false, reason: "file not found"]\n')
         self.assertEqual(self.show(f"readlines({p})"), '[ok: false, reason: "file not found"]\n')
 
     def test_directory_reason(self):
-        # #36 の仮の動き（I2）
+        # #36 I2
         self.assertEqual(
             self.show(f"readfile({lit(self.dir)})"), '[ok: false, reason: "is a directory"]\n'
         )
@@ -103,7 +102,7 @@ class ReadTest(FileTestCase):
         self.assertEqual(self.show(f"readlines({p})"), '[ok: true, value: ["a", "b", "c"]]\n')
 
     def test_readlines_splitting(self):
-        # 最後の改行の後ろに空の行を作らない（#36 の仮の動き、I5）
+        # 最後の改行の後ろに空の行を作らない（#36 I5）
         cases = [
             (b"a\nb\n", '["a", "b"]'),
             (b"a\nb", '["a", "b"]'),
@@ -119,18 +118,18 @@ class ReadTest(FileTestCase):
                 self.assertEqual(self.show(f"readlines({p})"), f"[ok: true, value: {shown}]\n")
 
     def test_readfile_crlf_becomes_lf(self):
-        # #36 の仮の動き（I4）
+        # #36 I4
         p = self.put_bytes("a.txt", b"a\r\nb\rc\n")
         self.assertEqual(self.show(f"readfile({p})"), '[ok: true, value: "a\\nb\\rc\\n"]\n')
 
     def test_invalid_utf8_is_a_failure(self):
-        # #36 の仮の動き（I6）
+        # #36 I6
         p = self.put_bytes("a.txt", b"ok\n\xff\n")
         self.assertEqual(self.show(f"readfile({p})"), '[ok: false, reason: "not valid UTF-8"]\n')
         self.assertEqual(self.show(f"readlines({p})"), '[ok: false, reason: "not valid UTF-8"]\n')
 
     def test_arguments_must_be_str(self):
-        # #36 の仮の動き（I3）
+        # #36 I3
         for call in ("readfile(1)", "readlines([])", "readfile()", 'readfile("a", "b")'):
             with self.subTest(call=call):
                 self.assertLigError(call)
@@ -198,13 +197,13 @@ class WriteTest(FileTestCase):
         self.assertEqual(self.get_bytes("o.txt"), b"a\nb\n")
 
     def test_appendfile_creates_missing_file(self):
-        # #36 の仮の動き（I7）
+        # #36 I7
         p = lit(self.path("new.txt"))
         self.assertOutput(f'print(tostr(appendfile({p}, "x")))', "[ok: true]\n")
         self.assertEqual(self.get_bytes("new.txt"), b"x")
 
     def test_missing_directory_is_a_failure(self):
-        # 理由の文は #36 の仮の動き（I2・I7）
+        # 理由の文（#36 I2・I7）
         p = lit(self.path("no/dir/o.txt"))
         for f in ("writefile", "appendfile"):
             with self.subTest(f=f):
@@ -238,14 +237,14 @@ class ExistsTest(FileTestCase):
         self.assertOutput(f"print(tostr(exists({lit(self.path('b.txt'))})))", "false\n")
 
     def test_directory_is_not_a_file(self):
-        # #36 の仮の動き（I8）
+        # #36 I8
         self.assertOutput(f"print(tostr(exists({lit(self.dir)})))", "false\n")
 
     def test_strange_paths_are_false(self):
         self.assertOutput('print(tostr(exists("a\\u{0}b")))\nprint(tostr(exists("")))', "false\nfalse\n")
 
     def test_nul_in_path_is_a_failure(self):
-        # #36 の仮の動き（I2）
+        # #36 I2
         self.assertOutput(
             'print(tostr(readfile("a\\u{0}b")))', '[ok: false, reason: "invalid path"]\n'
         )
@@ -267,11 +266,11 @@ class InputTest(LigTestCase):
         self.assertEqual(out, "false\n")
 
     def test_end_of_input_reason(self):
-        # #36 の仮の動き（I2）
+        # #36 I2
         self.assertEqual(run_io("print(tostr(input()))")[0], '[ok: false, reason: "end of input"]\n')
 
     def test_crlf_and_last_line_without_newline(self):
-        # #36 の仮の動き（I10）
+        # #36 I10
         src = "for i in [1 .. 3]\n    print(tostr(input()))"
         self.assertEqual(
             run_io(src, stdin=b"a\r\nb\n\nc")[0],
@@ -286,7 +285,7 @@ class InputTest(LigTestCase):
         self.assertEqual(out, "name? taro\n")
 
     def test_invalid_utf8_line(self):
-        # #36 の仮の動き（I10）
+        # #36 I10
         src = "print(tostr(input()))\nprint(tostr(input()))"
         self.assertEqual(
             run_io(src, stdin=b"\xff\nok\n")[0],
@@ -327,7 +326,7 @@ class ArgsAndExitTest(LigTestCase):
         self.assertTrue(err.startswith("could not read: "))
 
     def test_exit_code_range(self):
-        # #36 の仮の動き（I12）
+        # #36 I12
         self.assertEqual(run_io("exit(255)")[2], 255)
         for call in ("exit(256)", "exit(-1)", "exit(1.5)", 'exit("1")', "exit()", "exit(1, 2)"):
             with self.subTest(call=call):

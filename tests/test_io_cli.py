@@ -50,7 +50,7 @@ print("total: " + tostr(total))
         self.assertEqual((r.returncode, r.stdout, r.stderr), (0, b"total: 3.5\n", b"skipped: abc\n"))
 
     def test_paths_are_relative_to_working_directory(self):
-        # #36 の仮の動き（I1）
+        # #36 I1
         os.mkdir(os.path.join(self.dir, "sub"))
         r = run_in(self.dir, 'print(tostr(writefile("sub/o.txt", "x")))\nprint(tostr(exists("sub/o.txt")))')
         self.assertEqual(r.stdout, b"[ok: true]\ntrue\n")
@@ -64,7 +64,7 @@ print("total: " + tostr(total))
         self.assertEqual(r.stderr, b"")
 
     def test_invalid_utf8_argument(self):
-        # #36 の仮の動き（I11）
+        # #36 I11
         if sys.platform.startswith("win"):
             self.skipTest("arguments are not bytes on Windows")
         r = run_in(self.dir, "print(tostr(count(args()[0])))\nprint(args()[0])", args=[b"a\xffb"])
