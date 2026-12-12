@@ -73,6 +73,16 @@ class NumberLiteralTest(LigTestCase):
         self.assertLigError("x = 1e400")
         self.assertLigError("x = 1e300 * 1e300")
 
+    def test_real_toward_zero_is_not_error(self):
+        # 0の側に外れた実数は Error にせず、0か0に近い実数にする（#58 の判断）
+        self.assertShows("1e-400", "0.0")
+        self.assertShows("-1e-400", "0.0")
+        self.assertShows("1e-300 * 1e-300", "0.0")
+        self.assertShows("5e-324", "5e-324")
+        self.assertShows("5e-324 / 2", "0.0")
+        self.assertShows('tonum("1e-400")', "0.0")
+        self.assertShows('cantonum("1e-400")', "true")
+
 
 class SpecialNumberTest(LigTestCase):
     def test_division_by_zero_is_error(self):
