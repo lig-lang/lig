@@ -249,14 +249,21 @@ class Interpreter:
         return [*own, *imported] if imported else own
 
     def call_operator(self, symbol, fixity, operands):
-        """利用者の演算子の定義から、先に定義したもので集合が合うものを使う（仕様 6）。"""
-        for definition in self.operator_definitions((symbol, fixity)):
+        """利用者の演算子の定義を選んで使う（仕様 6、#45 の1）。
+
+        まず1つの値だけの定義から値がぴったり合うものを、なければ集合で受ける定義
+        から集合が合うものを、それぞれ先に定義したものから探す。
+        """
+        definitions = self.operator_definitions((symbol, fixity))
+        for definition in definitions:
             if definition[0] == "value":
                 _, values, result = definition
                 if len(values) == len(operands) and all(
                     equal(a, b) for a, b in zip(operands, values)
                 ):
                     return result
+        for definition in definitions:
+            if definition[0] == "value":
                 continue
             _, node, frame = definition
             bound = self.bind(node, operands, {})
@@ -278,7 +285,10 @@ class Interpreter:
     def execute(self, stmt):
         try:
             if isinstance(stmt, ast.Assign):
-                self.assign(stmt.name, self.value(stmt.value))
+                if stmt.outer:
+                    self.assign_outer(stmt.name, self.value(stmt.value))
+                else:
+                    self.assign(stmt.name, self.value(stmt.value))
             elif isinstance(stmt, ast.ExprStmt):
                 self.evaluate(stmt.expr)
             elif isinstance(stmt, ast.If):
@@ -296,7 +306,11 @@ class Interpreter:
             elif isinstance(stmt, ast.ValueDef):
                 # 左辺の引数も右辺も、その場で計算する（仕様 5）。
                 args = self.eval_Vector(stmt.args)
-                self.define(stmt.name, ("value", args.items, self.value(stmt.value)))
+                definition = ("value", args.items, self.value(stmt.value))
+                if stmt.outer:
+                    self.define_outer(stmt.name, definition)
+                else:
+                    self.define(stmt.name, definition)
             elif isinstance(stmt, (ast.OperatorDef, ast.OpValueDef)):
                 pass  # 実行前に登録済み
             elif isinstance(stmt, ast.Return):
@@ -362,15 +376,27 @@ class Interpreter:
     def assign(self, name, value):
         if name in RESERVED:
             raise LigError(f"{name!r} is a built-in name and cannot be a variable")
-        # 外の範囲の変数なら、外の変数を書き換える（仕様 5）。
-        f = self.frame
-        while name not in f.scope.variables:
+        # outer なしの `=` は今の範囲の変数を定める。外の名前への `=` は、実行前の
+        # 検査で Error になっている（仕様 5、#45 の7）。
+        self.frame.values[name] = value
+
+    def assign_outer(self, name, value):
+        """`outer 名前 = 式`：いちばん近い外側の範囲で名前を定め直す（仕様 5、#45 の7）。"""
+        f = self.frame.parent
+        while name not in f.scope.variables or name in f.scope.loop_variables:
             f = f.parent
         f.values[name] = value
 
     def define(self, name, definition):
         """関数の定義を、今の範囲に足す。定義の文を実行した時点で有効になる（仕様 5）。"""
         self.frame.definitions.setdefault(name, []).append(definition)
+
+    def define_outer(self, name, definition):
+        """`outer 関数名(値) = 式`：外の関数に定義を足す（メモ化、仕様 5、#45 の7）。"""
+        f = self.frame.parent
+        while name not in f.scope.functions:
+            f = f.parent
+        f.definitions.setdefault(name, []).append(definition)
 
     def definitions_of(self, ref):
         """ref.frame から外へ、その名前の定義を内側の範囲から順に集める。"""
@@ -547,7 +573,11 @@ class Interpreter:
         return func.impl(self, list(args.items))
 
     def call_user(self, ref, args):
-        """先に定義したものから、集合が合う定義を選んで呼ぶ（仕様 5）。"""
+        """定義を選んで呼ぶ（仕様 5、#45 の1）。
+
+        まず1つの値だけの定義から値がぴったり合うものを、なければ集合で受ける定義
+        から集合が合うものを、それぞれ先に定義したもの（内側の範囲から）から探す。
+        """
         positional, named = [], {}
         for name, item in zip(args.names, args.items):
             if name is None:
@@ -556,13 +586,17 @@ class Interpreter:
                 positional.append(item)
             else:
                 named[name] = item
-        for definition in self.definitions_of(ref):
+        definitions = self.definitions_of(ref)
+        if not named:
+            for definition in definitions:
+                if definition[0] == "value":
+                    _, values, result = definition
+                    if len(values) == len(positional) and all(
+                        equal(a, b) for a, b in zip(positional, values)
+                    ):
+                        return result
+        for definition in definitions:
             if definition[0] == "value":
-                _, values, result = definition
-                if not named and len(values) == len(positional) and all(
-                    equal(a, b) for a, b in zip(positional, values)
-                ):
-                    return result
                 continue
             _, node, frame = definition
             bound = self.bind(node, positional, named)

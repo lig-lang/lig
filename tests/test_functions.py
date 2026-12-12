@@ -121,11 +121,32 @@ class ScopeTest(LigTestCase):
         )
         self.assertOutput(src, "[x]\n5\nx\n")
 
-    def test_outer_variable_is_visible_and_writable(self):
+    def test_outer_variable_is_visible(self):
         src = (
+            "total = 10\n"
+            "function add(dec) as (n)\n"
+            "    return total + n\n"
+            "print(tostr(add(5)))\n"
+        )
+        self.assertOutput(src, "15\n")
+
+    def test_outer_variable_needs_outer_to_write(self):
+        # 外の名前に outer なしで書くと実行前の Error（#45 の7）
+        src = (
+            'print("a")\n'
             "total = 0\n"
             "function add(dec) as (n)\n"
             "    total = total + n\n"
+        )
+        out, err = run_until_error(src)
+        self.assertEqual(out, "")
+        self.assertIn("outer total", str(err))
+
+    def test_outer_variable_is_written_with_outer(self):
+        src = (
+            "total = 0\n"
+            "function add(dec) as (n)\n"
+            "    outer total = total + n\n"
             "add(5)\nadd(6)\n"
             "print(tostr(total))\n"
         )

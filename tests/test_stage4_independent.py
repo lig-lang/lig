@@ -194,9 +194,9 @@ MODULE_CASES = [
         {"files":{"lib.lig":"export size = 9"},"error":2,"out":""},
     ),
     (
-        "imported_value_is_live",
-        "import lib.lig\nprint(tostr(size))\nbump()\nprint(tostr(size))",
-        {"files":{"lib.lig":"export size = 1\nexport function bump()\n    size = size + 1"},"out":"1\n2\n"},
+        "imported_function_cannot_write_its_variable",
+        "import lib.lig\nprint(\"before\")\nbump()",
+        {"files":{"lib.lig":"export size = 1\nexport function bump()\n    size = size + 1"}, "error":3, "where":"lib.lig", "out":""},
     ),
     (
         "cannot_extend_imported_exact_function",
