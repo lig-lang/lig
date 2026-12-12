@@ -1,0 +1,34 @@
+// vecsort.lig : stable merge sort with an ordering function chosen by the caller
+//
+// sort() only accepts vectors of numbers or of strings, so vectors of
+// records are sorted here. `first(a, b)` must return true when a should
+// come before b. Elements that tie keep their original order.
+
+export function sortwith(vec, func) as (items, first)
+    if count(items) <= 1
+        return items
+    mid = floor(count(items) / 2)
+    left = sortwith(items[0 .. mid - 1], first)
+    right = sortwith(items[mid .. -1], first)
+    return mergeby(left, right, first)
+
+function mergeby(vec, vec, func) as (left, right, first)
+    out = []
+    i = 0
+    j = 0
+    while i < count(left) and j < count(right)
+        // take from the right only when it is strictly first, to stay stable
+        if first(right[j], left[i])
+            out = append(out, right[j])
+            j = j + 1
+        else
+            out = append(out, left[i])
+            i = i + 1
+    // a slice such as left[i .. -1] cannot be empty, so copy the rest one by one
+    while i < count(left)
+        out = append(out, left[i])
+        i = i + 1
+    while j < count(right)
+        out = append(out, right[j])
+        j = j + 1
+    return out
