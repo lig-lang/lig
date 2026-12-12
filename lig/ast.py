@@ -16,7 +16,9 @@ class Node:
 class Program(Node):
     body: list
     scope: object = None
-    imports: list = field(default_factory=list)  # [(パス, 行)]（#36 M1・M2）
+    imports: list = field(default_factory=list)  # 読み込んだファイルの名前（import した順）
+    # 読み込んだ演算子として使う語の名前（ファイルどうしの重なりを除いたもの、#36）
+    imported_operators: set = field(default_factory=set)
 
 
 @dataclass(slots=True)

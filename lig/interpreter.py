@@ -13,6 +13,7 @@ from .builtins import (
     resolve_position,
 )
 from .errors import LigError
+from .lexer import SYMBOL_OPERATORS
 from .modules import ModuleLoader
 from .resolver import RESERVED
 from .values import NOTHING, Builtin, FuncRef, Sym, Vec, equal, type_name
@@ -150,7 +151,9 @@ class Interpreter:
         self.frame = Frame(program.scope, imported, self)
         self.top = self.frame
         self.operators = {}  # (記号, 置き方) → 定義の並び（書いた順）
-        self.imported_operators = self.collect_imported_operators(imports)
+        self.imported_operators = self.collect_imported_operators(
+            imports, program.imported_operators
+        )
         self.not_exported = {}  # 読み込んだファイルの、export していない関数の名前
         for m in imports:
             for stmt in m.program.body:
@@ -182,11 +185,17 @@ class Interpreter:
         return frame
 
     @staticmethod
-    def collect_imported_operators(imports):
-        """読み込んだ演算子を、import した順に、その中の定義順で並べる（仕様 11）。"""
+    def collect_imported_operators(imports, names):
+        """読み込んだ演算子を、import した順に、その中の定義順で並べる（仕様 11）。
+
+        語の名前の演算子は、ファイルどうしの重なりで先のファイルの変数や関数に
+        隠れたもの（names にないもの）を除く（#36）。組み込みの記号は名前と重ならない。
+        """
         found = {}
         for m in imports:
             for key, defs in m.interp.operators.items():
+                if key[0] not in SYMBOL_OPERATORS and key[0] not in names:
+                    continue
                 chosen = _exported_definitions(defs, defs)
                 if chosen:
                     found.setdefault(key, []).extend(chosen)

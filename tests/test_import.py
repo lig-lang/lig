@@ -305,6 +305,45 @@ class CrossFileNameTest(ImportTestCase):
         main = "import lib.lig\nfunction f() as ()\n    dot = 1\n    return dot\nprint(tostr(f()))\nprint(tostr(dot))\n"
         self.assertRuns({"lib.lig": lib, "main.lig": main}, "1\ndot\n")
 
+    OP = "export operator (dec) name (dec) as (x, y)\n    return x + y\n"
+
+    def test_earlier_variable_hides_later_operator(self):
+        # ChatGPT Work のレビュー（#38）の再現：先の変数が後の演算子を隠し、実行前に Error
+        files = {"a.lig": "export name = 1\n", "b.lig": self.OP,
+                 "main.lig": 'import a.lig\nimport b.lig\nprint("start")\nprint(tostr(1 name 2))\n'}
+        self.write(files)
+        out = io.StringIO()
+        with self.assertRaises(LigError) as cm:
+            with open(os.path.join(self.dir, "main.lig")) as f:
+                run_source(f.read(), stdout=out, path=os.path.join(self.dir, "main.lig"))
+        self.assertEqual((cm.exception.line, cm.exception.file, out.getvalue()), (4, None, ""))
+        self.assertRuns({**files, "main.lig": "import a.lig\nimport b.lig\nprint(tostr(name))\n"}, "1\n")
+
+    def test_earlier_function_hides_later_operator(self):
+        files = {"a.lig": "export function name() as ()\n    return 5\n", "b.lig": self.OP,
+                 "main.lig": "import a.lig\nimport b.lig\nprint(tostr(name()))\n"}
+        self.assertRuns(files, "5\n")
+        self.error({**files, "main.lig": "import a.lig\nimport b.lig\nx = 1 name 2\n"})
+
+    def test_earlier_operator_hides_later_variable_and_function(self):
+        for other in ("export name = 1\n", "export function name() as ()\n    return 5\n"):
+            with self.subTest(other=other):
+                files = {"a.lig": self.OP, "b.lig": other,
+                         "main.lig": "import a.lig\nimport b.lig\nprint(tostr(1 name 2))\n"}
+                self.assertRuns(files, "3\n")
+                # 演算子は値ではない
+                self.error({**files, "main.lig": "import a.lig\nimport b.lig\nx = name\n"})
+
+    def test_operators_from_several_files_are_used_in_import_order(self):
+        a = "export operator (dec) name (dec) as (x, y)\n    return \"a\"\n"
+        b = ("export operator (dec) name (dec) as (x, y)\n    return \"b\"\n"
+             "export operator (str) name (str) as (x, y)\n    return \"b-str\"\n")
+        self.assertRuns(
+            {"a.lig": a, "b.lig": b,
+             "main.lig": 'import a.lig\nimport b.lig\nprint(1 name 2)\nprint("p" name "q")\n'},
+            "a\nb-str\n",
+        )
+
     def test_between_imports_first_file_wins(self):
         var = "export x = 1\n"
         fn = "export function x() as ()\n    return 2\n"

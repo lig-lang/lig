@@ -89,11 +89,16 @@ class ModuleLoader:
                 child = self.import_file(path, line, module)
                 if child not in module.imports:
                     module.imports.append(child)
+            variables, functions, operators = self.imported_names(module)
             for child in module.imports:
-                parser.add_imported_operators(child.exported_operator_names())
+                parser.add_imported_operators({
+                    name: fixities for name, fixities in child.exported_operator_names().items()
+                    if name in operators
+                })
             program = parser.parse_program()
             program.imports = [m.name for m in module.imports]
-            resolve(program, imported_scope(*self.imported_names(module)))
+            program.imported_operators = operators
+            resolve(program, imported_scope(variables, functions))
         except LigError as e:
             _locate(e, module.name)
             raise
@@ -105,10 +110,12 @@ class ModuleLoader:
 
     @staticmethod
     def imported_names(module):
-        """読み込んだ名前を、変数と関数に分ける（名前 → ファイルの名前）。
+        """読み込んだ名前を、変数・関数・演算子に分ける。
 
-        読み込んだファイルどうしで重なったときは、段に関係なく、import した順で
-        先のファイルのものを使う（仕様 11、#36）。
+        読み込んだファイルどうしで名前が重なったときは、段に関係なく、import した順で
+        先のファイルのものを使う（仕様 11、#36）。変数と関数は 名前 → ファイルの名前、
+        演算子は語の名前の集まりを返す。同じ種類どうし（関数と関数、演算子と演算子）は、
+        集合が違えば別の定義として、import した順に並べて使う。
         """
         first = {}
         for child in module.imports:
@@ -117,9 +124,12 @@ class ModuleLoader:
                 first.setdefault(n, ("variable", child.name))
             for n in sorted(child_funcs):
                 first.setdefault(n, ("function", child.name))
+            for n in sorted(child.exported_operator_names()):
+                first.setdefault(n, ("operator", child.name))
         variables = {n: f for n, (kind, f) in first.items() if kind == "variable"}
         functions = {n: f for n, (kind, f) in first.items() if kind == "function"}
-        return variables, functions
+        operators = {n for n, (kind, _) in first.items() if kind == "operator"}
+        return variables, functions, operators
 
     def import_file(self, path, line, importer):
         if not _PATH.fullmatch(path) or not path.endswith(".lig"):
