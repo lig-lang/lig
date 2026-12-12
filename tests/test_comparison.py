@@ -152,5 +152,25 @@ class SameRulesAsOperatorTest(LigTestCase):
         self.assertOutput(src, "true\n")
 
 
+class OneValueWithoutDefinitionTest(LigTestCase):
+    """Issue #33：comparison の定義がない1つの値だけの定義。"""
+
+    def test_builtin_comparison_symbol_is_comparison(self):
+        self.assertOutput("[] < [] = true\nprint(tostr([] < []))", "true\n")
+        self.assertOutput("[] < [] = true\nprint(tostr([] < [] < []))", "true\n")
+
+    def test_word_with_comparison_definition_is_comparison(self):
+        src = "[] lt [] = true\ncomparison (vec) lt (vec) as (a, b)\n    return false\nprint(tostr([] lt [] lt []))"
+        self.assertOutput(src, "true\n")
+
+    def test_word_without_comparison_definition_is_operator(self):
+        # 計算の演算子として読むので、つながりは使えない
+        self.assertOutput("[] lt [] = true\nprint(tostr([] lt []))", "true\n")
+        self.assertLigError("[] lt [] = true\nx = [] lt [] lt []")
+
+    def test_shape_and_comparison_on_same_symbol_is_error(self):
+        self.assertLigError("neg 1 = 0\ncomparison (vec) neg (vec) as (a, b)\n    return true")
+
+
 if __name__ == "__main__":
     unittest.main()
