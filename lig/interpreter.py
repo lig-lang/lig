@@ -37,6 +37,29 @@ class _ReturnSignal(Exception):
 RECURSION_LIMIT = 500_000
 
 
+# 組み込みが扱う集合の組み合わせ（仕様 6）。ここに当たる利用者の定義は Error。
+BUILTIN_HANDLED = {
+    ("+", "infix"): {("dec", "dec"), ("str", "str")},
+    ("-", "infix"): {("dec", "dec")},
+    ("*", "infix"): {("dec", "dec"), ("str", "dec"), ("func", "vec")},
+    ("/", "infix"): {("dec", "dec")},
+    ("%", "infix"): {("dec", "dec")},
+    ("^", "infix"): {("dec", "dec")},
+    ("+", "prefix"): {("dec",)},
+    ("-", "prefix"): {("dec",)},
+    ("<", "comparison"): {("dec", "dec"), ("str", "str")},
+    (">", "comparison"): {("dec", "dec"), ("str", "str")},
+    ("<=", "comparison"): {("dec", "dec"), ("str", "str")},
+    (">=", "comparison"): {("dec", "dec"), ("str", "str")},
+}
+
+
+def builtin_handles(symbol, fixity, set_names):
+    if fixity == "comparison" and symbol in ("==", "!="):
+        return True  # == と != はすべての値どうしで組み込みが扱う（仕様 6）
+    return tuple(set_names) in BUILTIN_HANDLED.get((symbol, fixity), ())
+
+
 class Frame:
     """見える範囲（ファイルの最上位、または関数の1回の呼び出し）の実行時の状態。"""
 
@@ -75,7 +98,63 @@ class Interpreter:
 
     def run(self, program):
         self.frame = Frame(program.scope, None)
+        self.top = self.frame
+        self.operators = {}  # (記号, 置き方) → 定義の並び（書いた順）
+        self.register_operators(program.body)
         self.execute_block(program.body)
+
+    def register_operators(self, body):
+        """演算子の定義を、実行前に書いた順にまとめて登録する（仕様 6）。
+
+        1つの値だけの定義の左辺の引数と右辺も、ここで計算する（仕様 6）。
+        """
+        for stmt in body:
+            try:
+                if isinstance(stmt, ast.OperatorDef):
+                    if builtin_handles(stmt.symbol, stmt.fixity, stmt.sets):
+                        raise LigError(
+                            f"the built-in operator {stmt.symbol} already handles "
+                            f"({', '.join(stmt.sets)}) and cannot be redefined"
+                        )
+                    self.operators.setdefault((stmt.symbol, stmt.fixity), []).append(
+                        ("function", stmt, self.top)
+                    )
+                elif isinstance(stmt, ast.OpValueDef):
+                    operands = [self.value(e) for e in stmt.operands]
+                    if builtin_handles(stmt.symbol, stmt.fixity, [type_name(v) for v in operands]):
+                        raise LigError(
+                            f"a one-value definition of {stmt.symbol} overlaps the built-in operator"
+                        )
+                    result = self.value(stmt.value)
+                    if stmt.fixity == "comparison" and not isinstance(result, bool):
+                        raise LigError(f"a comparison must be bool, got {type_name(result)}")
+                    self.operators.setdefault((stmt.symbol, stmt.fixity), []).append(
+                        ("value", operands, result)
+                    )
+            except LigError as e:
+                if e.line is None:
+                    e.line = stmt.line
+                raise
+
+    def call_operator(self, symbol, fixity, operands):
+        """利用者の演算子の定義から、先に定義したもので集合が合うものを使う（仕様 6）。"""
+        for definition in self.operators.get((symbol, fixity), ()):
+            if definition[0] == "value":
+                _, values, result = definition
+                if len(values) == len(operands) and all(
+                    equal(a, b) for a, b in zip(operands, values)
+                ):
+                    return result
+                continue
+            _, node, frame = definition
+            bound = self.bind(node, operands, {})
+            if bound is not None:
+                return self.invoke(node, frame, bound)
+        shown = ", ".join(type_name(v) for v in operands)
+        raise LigError(f"no definition of the {fixity} operator {symbol} matches ({shown})")
+
+    def has_operator(self, symbol, fixity):
+        return bool(self.operators.get((symbol, fixity)))
 
     # 文
 
@@ -105,6 +184,8 @@ class Interpreter:
                 # 左辺の引数も右辺も、その場で計算する（仕様 5）。
                 args = self.eval_Vector(stmt.args)
                 self.define(stmt.name, ("value", args.items, self.value(stmt.value)))
+            elif isinstance(stmt, (ast.OperatorDef, ast.OpValueDef)):
+                pass  # 実行前に登録済み
             elif isinstance(stmt, ast.Return):
                 raise _ReturnSignal(NOTHING if stmt.value is None else self.value(stmt.value))
             else:
@@ -225,6 +306,10 @@ class Interpreter:
             raise LigError(f"{name!r} is not implemented yet")
         f = self.frame
         while f is not None:
+            if f is not self.frame and name in f.scope.loop_variables:
+                # 外の for の変数は、関数や演算子の中からは見えない（仕様 5、#28）
+                f = f.parent
+                continue
             if name in f.scope.functions:
                 ref = FuncRef(f, name)
                 if not self.definitions_of(ref):
@@ -387,8 +472,14 @@ class Interpreter:
             self.frame = saved
         return NOTHING
 
+    def eval_OpCall(self, node):
+        operands = [self.value(e) for e in node.operands]
+        return self.call_operator(node.symbol, node.fixity, operands)
+
     def eval_Unary(self, node):
         v = self.value(node.operand)
+        if type_name(v) != "dec" and self.has_operator(node.op, "prefix"):
+            return self.call_operator(node.op, "prefix", [v])
         if type_name(v) != "dec":
             raise LigError(f"prefix {node.op} needs dec, got {type_name(v)}")
         return numbers.negate(v) if node.op == "-" else v
@@ -400,6 +491,8 @@ class Interpreter:
 
     def binary(self, op, a, b):
         ta, tb = type_name(a), type_name(b)
+        if not builtin_handles(op, "infix", (ta, tb)) and self.has_operator(op, "infix"):
+            return self.call_operator(op, "infix", [a, b])
         if ta == "dec" and tb == "dec":
             if op == "+":
                 return numbers.add(a, b)
@@ -446,6 +539,13 @@ class Interpreter:
         if op == "!=":
             return not equal(a, b)
         ta, tb = type_name(a), type_name(b)
+        if not builtin_handles(op, "comparison", (ta, tb)) and self.has_operator(op, "comparison"):
+            # comparison で定義した比較は、必ず bool を返す（仕様 6）
+            result = self.call_operator(op, "comparison", [a, b])
+            if not isinstance(result, bool):
+                got = "nothing" if result is NOTHING else type_name(result)
+                raise LigError(f"the comparison {op} must return bool, got {got}")
+            return result
         if ta == tb == "dec":
             c = numbers.compare(a, b)
             if c is None:

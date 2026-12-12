@@ -9,7 +9,8 @@
   書くと外の変数の書き換えになる。そのため、外と同じ名前の変数を中だけで
   作ることはできない。
 - `as` の名前と for の変数も、その範囲の変数として数える。外の変数と同じ名前は
-  実行前に Error（仕様 5・7）。
+  実行前に Error（仕様 5・7）。ただし、外の for の変数は、繰り返しの間だけ有効な
+  変数なので「外の変数」に数えない（仕様 5、#28）。
 - for の変数に同じ範囲で `=` も書くこと、入れ子の for で同じ名前を使うことは
   実行前に Error（仕様 7）。
 - 組み込みの名前と関数の名前は、変数より上の段なので、`=` の左辺・`as` の名前・
@@ -37,6 +38,8 @@ class Scope:
     variables: frozenset
     functions: frozenset
     parent: "Scope | None"
+    # variables のうち for の変数。内側の関数や演算子からは「外の変数」に数えない（仕様 5、#28）。
+    loop_variables: frozenset = frozenset()
 
     def outer_variables(self):
         names, s = set(), self.parent
@@ -66,7 +69,7 @@ def _build_scope(body, parent, params, line):
     outer_funcs = set()
     s = parent
     while s is not None:
-        outer_vars |= s.variables
+        outer_vars |= s.variables - s.loop_variables
         outer_funcs |= s.functions
         s = s.parent
 
@@ -104,7 +107,10 @@ def _build_scope(body, parent, params, line):
             raise LigError(f"the argument name {name!r} is a function", line)
 
     own = (set(found.assigned) | set(found.loop_names) | set(params)) - outer_vars
-    scope = Scope(frozenset(own), frozenset(found.functions), parent)
+    scope = Scope(
+        frozenset(own), frozenset(found.functions), parent,
+        loop_variables=frozenset(found.loop_names) - outer_vars,
+    )
     for fn in found.definitions:
         fn.scope = _build_scope(fn.body, parent=scope, params=fn.params, line=fn.line)
     return scope
@@ -128,6 +134,11 @@ def _collect(body, found, active):
             found.definitions.append(stmt)
         elif isinstance(stmt, ast.ValueDef):
             found.functions.setdefault(stmt.name, stmt.line)
+        elif isinstance(stmt, ast.OperatorDef):
+            # 演算子の本体も、関数の本体と同じく1つの範囲になる（仕様 6）。
+            if stmt.symbol in RESERVED:
+                raise LigError(f"{stmt.symbol!r} is a built-in name and cannot be an operator", stmt.line)
+            found.definitions.append(stmt)
         elif isinstance(stmt, ast.If):
             for _, branch in stmt.branches:
                 _collect(branch, found, active)
