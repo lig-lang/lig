@@ -24,11 +24,6 @@ function mergeby(vec, vec, func) as (left, right, first)
         else
             out = append(out, left[i])
             i = i + 1
-    // a slice such as left[i .. -1] cannot be empty, so copy the rest one by one
-    while i < count(left)
-        out = append(out, left[i])
-        i = i + 1
-    while j < count(right)
-        out = append(out, right[j])
-        j = j + 1
-    return out
+    // one side is used up; the rest of the other is a slice, which is empty
+    // when i (or j) has reached the end
+    return [out ..., left[i .. -1] ..., right[j .. -1] ...]

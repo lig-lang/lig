@@ -40,6 +40,8 @@ class Vec:
 class Builtin:
     name: str
     impl: object
+    # 受け取れる名前付きの引数。空でなければ impl(interp, args, named) と呼ぶ。
+    named: tuple = ()
 
 
 @dataclass(frozen=True, slots=True)

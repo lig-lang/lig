@@ -147,8 +147,7 @@ class O9BodyTest(LigTestCase):
             "    return head(a) + head(b) + (a[1 .. -1] rsum b[1 .. -1])\n"
             "print(tostr([1, 2] rsum [3, 4]))\n"
         )
-        # a[1 .. -1] は最後の1つでは空でなく1要素になるので、長さ1で止める
-        src = src.replace("if count(a) == 0", "if count(a) == 1\n        return head(a) + head(b)\n    if count(a) == 0")
+        # a[1 .. -1] は、最後の1つでは空になる（#45 の3）
         self.assertOutput(src, "10\n")
 
     def test_function_defined_before_use(self):
@@ -162,10 +161,19 @@ class O9BodyTest(LigTestCase):
     def test_top_level_is_outside(self):
         src = (
             "total = 100\n"
-            "operator bump (dec) as (n)\n    total = total + n\n    return total\n"
-            "x = bump 5\nprint(tostr(total))\n"
+            "operator bump (dec) as (n)\n    return total + n\n"
+            "x = bump 5\nprint(tostr(x))\n"
         )
         self.assertOutput(src, "105\n")
+
+    def test_outside_is_not_writable(self):
+        # 演算子の本体も、関数と同じく外の変数を書き換えられない（#45 の7）
+        src = (
+            "total = 100\n"
+            "operator bump (dec) as (n)\n    total = total + n\n    return total\n"
+            "x = bump 5\n"
+        )
+        self.assertLigError(src)
 
 
 class O10NoMatchTest(LigTestCase):

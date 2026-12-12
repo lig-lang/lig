@@ -229,14 +229,20 @@ class VariableTest(ImportTestCase):
         self.assertEqual(line, 3)
         self.assertIn("read-only", msg)
 
-    def test_imported_variable_is_live(self):
+    def test_imported_file_function_cannot_write_its_variable(self):
+        # 関数の中から外の変数は書き換えられない（#45 の7）。読み込まれるファイルでも同じ。
         lib = (
             "export counter = 0\n"
             "export function bump() as ()\n"
             "    counter = counter + 1\n"
             "    return counter\n"
         )
-        main = "import lib.lig\nbump()\nbump()\nprint(tostr(counter))\n"
+        main = "import lib.lig\nbump()\nprint(tostr(counter))\n"
+        self.error({"lib.lig": lib, "main.lig": main})
+
+    def test_imported_variable_reads_value_after_import(self):
+        lib = "export counter = 0\ncounter = counter + 2\n"
+        main = "import lib.lig\nprint(tostr(counter))\n"
         self.assertRuns({"lib.lig": lib, "main.lig": main}, "2\n")
 
     def test_imported_name_is_not_a_symbol(self):

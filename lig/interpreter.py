@@ -12,6 +12,7 @@ from .builtins import (
     SET_NAMES,
     quote_str,
     resolve_position,
+    slice_is_empty,
 )
 from .errors import LigError
 from .lexer import SYMBOL_OPERATORS
@@ -249,14 +250,21 @@ class Interpreter:
         return [*own, *imported] if imported else own
 
     def call_operator(self, symbol, fixity, operands):
-        """利用者の演算子の定義から、先に定義したもので集合が合うものを使う（仕様 6）。"""
-        for definition in self.operator_definitions((symbol, fixity)):
+        """利用者の演算子の定義を選んで使う（仕様 6、#45 の1）。
+
+        まず1つの値だけの定義から値がぴったり合うものを、なければ集合で受ける定義
+        から集合が合うものを、それぞれ先に定義したものから探す。
+        """
+        definitions = self.operator_definitions((symbol, fixity))
+        for definition in definitions:
             if definition[0] == "value":
                 _, values, result = definition
                 if len(values) == len(operands) and all(
                     equal(a, b) for a, b in zip(operands, values)
                 ):
                     return result
+        for definition in definitions:
+            if definition[0] == "value":
                 continue
             _, node, frame = definition
             bound = self.bind(node, operands, {})
@@ -278,7 +286,10 @@ class Interpreter:
     def execute(self, stmt):
         try:
             if isinstance(stmt, ast.Assign):
-                self.assign(stmt.name, self.value(stmt.value))
+                if stmt.outer:
+                    self.assign_outer(stmt.name, self.value(stmt.value))
+                else:
+                    self.assign(stmt.name, self.value(stmt.value))
             elif isinstance(stmt, ast.ExprStmt):
                 self.evaluate(stmt.expr)
             elif isinstance(stmt, ast.If):
@@ -296,7 +307,11 @@ class Interpreter:
             elif isinstance(stmt, ast.ValueDef):
                 # 左辺の引数も右辺も、その場で計算する（仕様 5）。
                 args = self.eval_Vector(stmt.args)
-                self.define(stmt.name, ("value", args.items, self.value(stmt.value)))
+                definition = ("value", args.items, self.value(stmt.value))
+                if stmt.outer:
+                    self.define_outer(stmt.name, definition)
+                else:
+                    self.define(stmt.name, definition)
             elif isinstance(stmt, (ast.OperatorDef, ast.OpValueDef)):
                 pass  # 実行前に登録済み
             elif isinstance(stmt, ast.Return):
@@ -362,15 +377,27 @@ class Interpreter:
     def assign(self, name, value):
         if name in RESERVED:
             raise LigError(f"{name!r} is a built-in name and cannot be a variable")
-        # 外の範囲の変数なら、外の変数を書き換える（仕様 5）。
-        f = self.frame
-        while name not in f.scope.variables:
+        # outer なしの `=` は今の範囲の変数を定める。外の名前への `=` は、実行前の
+        # 検査で Error になっている（仕様 5、#45 の7）。
+        self.frame.values[name] = value
+
+    def assign_outer(self, name, value):
+        """`outer 名前 = 式`：いちばん近い外側の範囲で名前を定め直す（仕様 5、#45 の7）。"""
+        f = self.frame.parent
+        while name not in f.scope.variables or name in f.scope.loop_variables:
             f = f.parent
         f.values[name] = value
 
     def define(self, name, definition):
         """関数の定義を、今の範囲に足す。定義の文を実行した時点で有効になる（仕様 5）。"""
         self.frame.definitions.setdefault(name, []).append(definition)
+
+    def define_outer(self, name, definition):
+        """`outer 関数名(値) = 式`：外の関数に定義を足す（メモ化、仕様 5、#45 の7）。"""
+        f = self.frame.parent
+        while name not in f.scope.functions:
+            f = f.parent
+        f.definitions.setdefault(name, []).append(definition)
 
     def definitions_of(self, ref):
         """ref.frame から外へ、その名前の定義を内側の範囲から順に集める。"""
@@ -485,11 +512,14 @@ class Interpreter:
         for v in (start, end):
             if type_name(v) != "dec" or not numbers.is_integer(v):
                 raise LigError("both ends of .. must be integers", el.line)
+        # 小さい方から大きい方へだけ。始めが終わりより大きければ空（仕様 4、#45 の3）。
+        # 空になるかは、大きさの検査より先に決める（[1e1000 .. 1] は []）。
+        if start > end:
+            return []
         a, b = numbers.to_int(start), numbers.to_int(end)
         if a is None or b is None:
             raise LigError("the range is too large", el.line)
-        step = 1 if a <= b else -1
-        return [numbers.CONTEXT.create_decimal(i) for i in range(a, b + step, step)]
+        return [numbers.CONTEXT.create_decimal(i) for i in range(a, b + 1)]
 
     def eval_Index(self, node):
         target = self.value(node.target)
@@ -519,10 +549,14 @@ class Interpreter:
         for v in (start, end):
             if type_name(v) != "dec":
                 raise LigError(f"both ends of .. must be integers, got {type_name(v)}")
-        i = resolve_position(target, start)
-        j = resolve_position(target, end)
-        step = 1 if i <= j else -1
-        positions = range(i, j + step, step)
+        # 後ろから数える番号を直した後で、始めが終わりより大きければ空。このときは
+        # 番号が範囲の外でも、どれほど大きくても Error にしない（仕様 4、#45 の3）。
+        if slice_is_empty(target, start, end):
+            positions = range(0)
+        else:
+            i = resolve_position(target, start)
+            j = resolve_position(target, end)
+            positions = range(i, j + 1)
         if isinstance(target, str):
             return "".join(target[p] for p in positions)
         return Vec(
@@ -542,12 +576,31 @@ class Interpreter:
             if isinstance(func, Sym) and func.name in self.not_exported:
                 raise LigError(f"{func.name!r} is not exported by {self.not_exported[func.name]}")
             raise LigError(f"cannot call {type_name(func)}")
-        if any(name is not None for name in args.names):
-            raise LigError(f"{func.name} does not take named arguments")
-        return func.impl(self, list(args.items))
+        named = {}
+        positional = []
+        for name, item in zip(args.names, args.items):
+            if name is None:
+                if named:
+                    raise LigError("arguments without names must come before named ones")
+                positional.append(item)
+            else:
+                named[name] = item
+        if not func.named:
+            if named:
+                raise LigError(f"{func.name} does not take named arguments")
+            return func.impl(self, positional)
+        for name in named:
+            if name not in func.named:
+                allowed = ", ".join(quote_str(n) for n in func.named)
+                raise LigError(f"{func.name} does not take the named argument {quote_str(name)} (it takes {allowed})")
+        return func.impl(self, positional, named)
 
     def call_user(self, ref, args):
-        """先に定義したものから、集合が合う定義を選んで呼ぶ（仕様 5）。"""
+        """定義を選んで呼ぶ（仕様 5、#45 の1）。
+
+        まず1つの値だけの定義から値がぴったり合うものを、なければ集合で受ける定義
+        から集合が合うものを、それぞれ先に定義したもの（内側の範囲から）から探す。
+        """
         positional, named = [], {}
         for name, item in zip(args.names, args.items):
             if name is None:
@@ -556,13 +609,17 @@ class Interpreter:
                 positional.append(item)
             else:
                 named[name] = item
-        for definition in self.definitions_of(ref):
+        definitions = self.definitions_of(ref)
+        if not named:
+            for definition in definitions:
+                if definition[0] == "value":
+                    _, values, result = definition
+                    if len(values) == len(positional) and all(
+                        equal(a, b) for a, b in zip(positional, values)
+                    ):
+                        return result
+        for definition in definitions:
             if definition[0] == "value":
-                _, values, result = definition
-                if not named and len(values) == len(positional) and all(
-                    equal(a, b) for a, b in zip(positional, values)
-                ):
-                    return result
                 continue
             _, node, frame = definition
             bound = self.bind(node, positional, named)

@@ -36,11 +36,11 @@ class B2DefinitionPlaceTest(LigTestCase):
 
     def test_nested_function_is_visible_only_inside(self):
         src = (
-            "function outer(dec) as (n)\n"
+            "function wrap(dec) as (n)\n"
             "    function inner()\n"
             "        return n * 2\n"
             "    return inner()\n"
-            "print(tostr(outer(21)))\n"
+            "print(tostr(wrap(21)))\n"
             "print(tostr(inner))\n"
         )
         self.assertOutput(src, "42\ninner\n")
