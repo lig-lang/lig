@@ -10,6 +10,7 @@ from .builtins import (
     BUILTIN_FUNCTIONS,
     FUTURE_BUILTINS,
     SET_NAMES,
+    quote_str,
     resolve_position,
 )
 from .errors import LigError
@@ -342,8 +343,8 @@ class Interpreter:
         try:
             for index, (name, item) in enumerate(pairs):
                 if stmt.key is not None:
-                    # 名前があれば記号、なければ番号（仕様 7）
-                    key = Sym(name) if name is not None else numbers.CONTEXT.create_decimal(index)
+                    # 名前があれば名前の str、なければ番号（仕様 7、#41）
+                    key = name if name is not None else numbers.CONTEXT.create_decimal(index)
                     self.frame.values[stmt.key] = key
                 self.frame.values[stmt.name] = item
                 try:
@@ -444,7 +445,7 @@ class Interpreter:
         def add(value, name=None):
             if name is not None:
                 if name in seen:
-                    raise LigError(f"duplicate element name {name!r}")
+                    raise LigError(f"duplicate element name {quote_str(name)}")
                 seen.add(name)
             items.append(value)
             names.append(name)
@@ -454,11 +455,15 @@ class Interpreter:
                 name = None
                 if el.label is not None:
                     label = self.value(el.label)
-                    if not isinstance(label, Sym):
+                    # 要素の名前は str だけ（仕様 4、#41）
+                    if not isinstance(label, str):
+                        hint = ""
+                        if isinstance(label, Sym):
+                            hint = f'; write "{label.name}": to use it as a name'
                         raise LigError(
-                            f"an element name must be sym, got {type_name(label)}", el.line
+                            f"an element name must be str, got {type_name(label)}{hint}", el.line
                         )
-                    name = label.name
+                    name = label
                 add(self.value(el.value), name)
             elif isinstance(el, ast.Spread):
                 v = self.value(el.value)
@@ -493,15 +498,19 @@ class Interpreter:
         if isinstance(node.index, ast.Range):
             return self.slice(target, node.index)
         key = self.value(node.index)
-        if isinstance(key, Sym):
+        if isinstance(key, str):
+            # 名前は str で指す（仕様 4、#41）
             if not isinstance(target, Vec):
-                raise LigError(f"a str has no element named {key.name}")
-            i = target.index_of_name(key.name)
+                raise LigError(f"a str has no element named {quote_str(key)}")
+            i = target.index_of_name(key)
             if i is None:
-                raise LigError(f"no element named {key.name}")
+                raise LigError(f"no element named {quote_str(key)}")
             return target.items[i]
         if type_name(key) != "dec":
-            raise LigError(f"an index must be dec or a name, got {type_name(key)}")
+            hint = ""
+            if isinstance(key, Sym):
+                hint = f'; write ["{key.name}"] to take an element by name'
+            raise LigError(f"an index must be dec or str, got {type_name(key)}{hint}")
         i = resolve_position(target, key)
         return target.items[i] if isinstance(target, Vec) else target[i]
 
@@ -559,7 +568,7 @@ class Interpreter:
             bound = self.bind(node, positional, named)
             if bound is not None:
                 return self.invoke(node, frame, bound)
-        shown = [type_name(v) for v in positional] + [f"{k}: {type_name(v)}" for k, v in named.items()]
+        shown = [type_name(v) for v in positional] + [f"{quote_str(k)}: {type_name(v)}" for k, v in named.items()]
         raise LigError(f"no definition of {ref.name} matches ({', '.join(shown)})")
 
     @staticmethod

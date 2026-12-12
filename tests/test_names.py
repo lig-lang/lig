@@ -65,7 +65,7 @@ class NameResolutionTest(LigTestCase):
 
 class DelimiterTest(LigTestCase):
     def test_delimiters_need_no_spaces(self):
-        self.assertShows("[1,2,[x:3]]", "[1, 2, [x: 3]]")
+        self.assertShows('[1,2,["x":3]]', '[1, 2, ["x": 3]]')
 
     def test_braces_are_reserved(self):
         self.assertLigError("a = {}")

@@ -86,7 +86,7 @@ class O4NameTest(LigTestCase):
     def test_operator_name_rank(self):
         dot = "operator (vec) dot (vec) as (a, b)\n    return 1\n"
         for src in ["dot = 1", "function dot()\n    return 1", "for dot in [1]\n    print(\"x\")",
-                    "function f(dec) as (dot)\n    return 1", "x = [dot: 1]", "dot(1) = 2"]:
+                    "function f(dec) as (dot)\n    return 1", "dot(1) = 2"]:
             with self.subTest(src=src):
                 self.assertLigError(dot + src)
 

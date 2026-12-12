@@ -99,7 +99,7 @@ SUCCESS = [
             print(ch)
     ''', "日\n😀\n本\n"),
     ("for_named_order", '''
-        p = [left: 3, right: 4]
+        p = ["left": 3, "right": 4]
         for k:v in p
             print(tostr(k) + ":" + tostr(v))
     ''', "left:3\nright:4\n"),
@@ -175,21 +175,21 @@ SUCCESS = [
     ("named_args_reorder", '''
         function area(dec, dec) as (w, h)
             return w * 10 + h
-        print(tostr(area(h: 2, w: 3)))
-        print(tostr(area(4, h: 5)))
+        print(tostr(area("h": 2, "w": 3)))
+        print(tostr(area(4, "h": 5)))
     ''', "32\n45\n"),
     ("named_args_calculated", '''
         function f(dec, dec) as (width, height)
             return width * 10 + height
-        key = height
-        print(tostr(f(key: 2, width: 7)))
+        key = "height"
+        print(tostr(f(key: 2, "width": 7)))
     ''', "72\n"),
     ("function_vector_call", '''
         function f(dec, dec) as (a, b)
             return a * 10 + b
         print(tostr(f * [2, 3]))
         print(tostr(f(2, 3)))
-        print(tostr(f * [b: 5, a: 4]))
+        print(tostr(f * ["b": 5, "a": 4]))
     ''', "23\n23\n45\n"),
     ("function_is_value", '''
         function double(dec) as (n)
@@ -265,11 +265,11 @@ SUCCESS = [
         function f(dec) as (n)
             x = n
             return x
-        p = [x: 1]
+        p = [x]
         print(tostr(f(7)))
-        print(tostr(p[x]))
+        print(tostr(p[0]))
         print(tostr(x))
-    ''', "7\n1\nx\n"),
+    ''', "7\nx\nx\n"),
     ("separate_function_scopes", '''
         function f(dec) as (n)
             x = n
@@ -302,7 +302,7 @@ SUCCESS = [
         elif true or (1 / 0 == 0)
             print("ok")
     ''', "ok\n"),
-    ("for_unnamed_key", "for k:v in [1, x: 2]\n    print(tostr(k) + \":\" + tostr(v))", "0:1\nx:2\n"),
+    ("for_unnamed_key", "for k:v in [1, \"x\": 2]\n    print(tostr(k) + \":\" + tostr(v))", "0:1\nx:2\n"),
     ("for_str_key", "for k:c in \"ab\"\n    print(tostr(k) + c)", "0a\n1b\n"),
     ("for_reuse", "for i in [1]\n    print(tostr(i))\nfor i in [2]\n    print(tostr(i))", "1\n2\n"),
     ("for_snapshot", "v = [1, 2]\nfor i in v\n    v = [9]\n    print(tostr(i))", "1\n2\n"),
@@ -328,18 +328,18 @@ ERRORS = [
     ("unassigned_branch", 'print("before")\nif false\n    x = 1\nprint(tostr(x))', "before\n"),
     ("unassigned_while", 'print("before")\nwhile false\n    x = 1\nprint(tostr(x))', "before\n"),
     ("expired_for_variable", 'for n in [1, 2]\n    print(tostr(n))\nprint(tostr(n))', None),
-    ("expired_named_key", 'for k:v in [a: 1]\n    print(tostr(k))\nprint(tostr(k))', None),
-    ("expired_named_value", 'for k:v in [a: 1]\n    print(tostr(v))\nprint(tostr(v))', None),
+    ("expired_named_key", 'for k:v in ["a": 1]\n    print(tostr(k))\nprint(tostr(k))', None),
+    ("expired_named_value", 'for k:v in ["a": 1]\n    print(tostr(v))\nprint(tostr(v))', None),
     ("non_iterable_dec", 'for n in 1\n    print(tostr(n))', ""),
     ("non_iterable_bool", 'for n in true\n    print(tostr(n))', ""),
     ("wrong_argument_type", 'function f(dec) as (n)\n    return n\nprint(tostr(f("a")))', ""),
     ("wrong_argument_count", 'function f(dec) as (n)\n    return n\nf(1, 2)', ""),
     ("missing_argument", 'function f(dec) as (n)\n    return n\nf()', ""),
-    ("unknown_named_arg", 'function f(dec) as (n)\n    return n\nf(other: 1)', ""),
-    ("named_then_positional", 'function f(dec, dec) as (a, b)\n    return a + b\nf(b: 2, 1)', ""),
-    ("duplicate_named_argument", 'function f(dec, dec) as (a, b)\n    return a + b\nf(a: 1, a: 2)', ""),
-    ("named_argument_not_symbol", 'function f(dec) as (n)\n    return n\nf("n": 1)', ""),
-    ("exact_definition_named_arg", 'f(0) = 1\nf(n: 0)', ""),
+    ("unknown_named_arg", 'function f(dec) as (n)\n    return n\nf("other": 1)', ""),
+    ("named_then_positional", 'function f(dec, dec) as (a, b)\n    return a + b\nf("b": 2, 1)', ""),
+    ("duplicate_named_argument", 'function f(dec, dec) as (a, b)\n    return a + b\nf("a": 1, "a": 2)', ""),
+    ("named_argument_not_str", 'function f(dec) as (n)\n    return n\nf(n: 1)', ""),
+    ("exact_definition_named_arg", 'f(0) = 1\nf("n": 0)', ""),
     ("no_return_as_value", 'function emit(str) as (s)\n    print(s)\nx = emit("before")', "before\n"),
     ("local_unassigned", 'function f(dec) as (n)\n    print("before")\n    print(tostr(x))\n    x = n\nf(7)', "before\n"),
     ("outer_unassigned", 'function f(dec) as (n)\n    return x\nprint("before")\nf(7)\nx = 1', "before\n"),
@@ -364,7 +364,7 @@ ERRORS = [
     ("return_outside", "return 1", None),
     ("return_comma", "function f()\n    return 1, 2", None),
     ("destructure", "function f()\n    return [1, 2]\na, b = f()", None),
-    ("named_exact_definition", "f(x: 1) = 2", None),
+    ("named_exact_definition", 'f("x": 1) = 2', None),
     ("bare_return_as_value", "function f()\n    return\nx = f()", None),
 ]
 

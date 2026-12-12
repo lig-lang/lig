@@ -95,7 +95,7 @@ class ForTest(LigTestCase):
         self.assertOutput('for x in []\n    print("a")\nprint("b")', "b\n")
 
     def test_for_named(self):
-        src = "point = [x: 3, y: 4]\nfor k:v in point\n    print(tostr(k) + \" \" + tostr(v))"
+        src = 'point = ["x": 3, "y": 4]\nfor k:v in point\n    print(tostr(k) + " " + tostr(v))'
         self.assertOutput(src, "x 3\ny 4\n")
 
     def test_break_and_next_in_for(self):
@@ -135,13 +135,13 @@ class SpecExampleTest(LigTestCase):
     def test_students(self):
         src = (
             "students = [\n"
-            '    [name: "Tanaka", score: 80],\n'
-            '    [name: "Sato", score: 92],\n'
+            '    ["name": "Tanaka", "score": 80],\n'
+            '    ["name": "Sato", "score": 92],\n'
             "]\n"
-            'students = append(students, [name: "Suzuki", score: 74])\n'
+            'students = append(students, ["name": "Suzuki", "score": 74])\n'
             "\n"
             "for s in students\n"
-            '    print(s[name] + ": " + tostr(s[score]))\n'
+            '    print(s["name"] + ": " + tostr(s["score"]))\n'
         )
         self.assertOutput(src, "Tanaka: 80\nSato: 92\nSuzuki: 74\n")
 

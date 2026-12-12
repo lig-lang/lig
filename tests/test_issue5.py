@@ -26,29 +26,33 @@ class Item1BoolLiteralTest(LigTestCase):
 class Item2VecToStrTest(LigTestCase):
     def test_str_elements_are_quoted(self):
         self.assertShows('["a", "b"]', '["a", "b"]')
-        self.assertShows('[name: "Tanaka", score: 80]', '[name: "Tanaka", score: 80]')
+        self.assertShows('["name": "Tanaka", "score": 80]', '["name": "Tanaka", "score": 80]')
 
     def test_quoted_str_escapes(self):
         self.assertShows(r'["a\nb\tc\rd\\e\"f"]', r'["a\nb\tc\rd\\e\"f"]')
 
     def test_named_elements(self):
-        self.assertShows("[x: 3, y: 4]", "[x: 3, y: 4]")
-        self.assertShows("[1, x: [y: 2]]", "[1, x: [y: 2]]")
+        # 名前も "..." で囲む（#41）
+        self.assertShows('["x": 3, "y": 4]', '["x": 3, "y": 4]')
+        self.assertShows('[1, "x": ["y": 2]]', '[1, "x": ["y": 2]]')
+        self.assertShows(r'["a\"b\n": 1]', r'["a\"b\n": 1]')
 
     def test_top_level_str_is_not_quoted(self):
         self.assertShows('"a"', "a")
 
 
 class Item3ElementNameTest(LigTestCase):
-    def test_name_is_computed_to_symbol(self):
-        self.assertShows("[x: 3][x]", "3")
+    def test_name_is_computed_to_str(self):
+        self.assertShows('["x": 3]["x"]', "3")
 
     def test_computed_name_from_expression(self):
-        self.assertOutput("v = [foo]\nprint(tostr([v[0]: 3]))", "[foo: 3]\n")
+        self.assertOutput('v = ["foo"]\nprint(tostr([v[0]: 3]))', '["foo": 3]\n')
+        self.assertShows('[("a" + "b"): 1]', '["ab": 1]')
 
-    def test_non_symbol_name_is_error(self):
+    def test_non_str_name_is_error(self):
+        # 要素の名前は str だけ（#41）。記号も Error。
         self.assertLigError("a = [1: 3]")
-        self.assertLigError('a = ["a": 3]')
+        self.assertLigError("a = [x: 3]")
         self.assertLigError("a = [(1 + 1): 3]")
         self.assertLigError("a = [true: 3]")
         self.assertLigError("a = [print: 3]")
@@ -82,8 +86,12 @@ class Item4VariableOrSymbolTest(LigTestCase):
     def test_name_never_assigned_is_symbol(self):
         self.assertOutput("a = apple\nprint(tostr(a == apple))", "true\n")
 
-    def test_index_by_symbol_that_is_never_assigned(self):
-        self.assertOutput("p = [x: 3, y: 4]\nprint(tostr(p[y]))", "4\n")
+    def test_index_by_symbol_is_error(self):
+        # 記号で取り出すことはできない（#41）
+        self.assertLigError('p = ["x": 3, "y": 4]\nv = p[y]')
+
+    def test_index_by_variable_holding_str(self):
+        self.assertOutput('p = ["x": 3, "y": 4]\nk = "y"\nprint(tostr(p[k]))', "4\n")
 
 
 class Item5RangeAndSpreadPlacementTest(LigTestCase):
@@ -106,28 +114,32 @@ class Item6RangeAccessTest(LigTestCase):
         self.assertPrints('"abcde"[-2 .. -1]', "de")
 
     def test_names_are_kept(self):
-        self.assertShows("[x: 1, y: 2, z: 3][1 .. 2]", "[y: 2, z: 3]")
+        self.assertShows('["x": 1, "y": 2, "z": 3][1 .. 2]', '["y": 2, "z": 3]')
 
     def test_out_of_range_is_error(self):
         self.assertLigError("x = [1, 2][0 .. 5]")
 
 
 class Item7IndexTypeTest(LigTestCase):
-    def test_str_or_other_index_is_error(self):
-        self.assertLigError('x = [x: 1]["x"]')
+    def test_sym_or_other_index_is_error(self):
+        self.assertLigError('v = ["x": 1][x]')
         self.assertLigError("x = [1][true]")
         self.assertLigError("x = [1][[0]]")
 
     def test_name_index_on_str_is_error(self):
+        self.assertLigError('x = "abc"["a"]')
         self.assertLigError('x = "abc"[a]')
 
 
 class Item8SetTest(LigTestCase):
     def test_set_by_name(self):
-        self.assertShows("set([x: 1, y: 2], y, 5)", "[x: 1, y: 5]")
+        self.assertShows('set(["x": 1, "y": 2], "y", 5)', '["x": 1, "y": 5]')
 
     def test_missing_name_is_error(self):
-        self.assertLigError("a = set([x: 1], z, 5)")
+        self.assertLigError('a = set(["x": 1], "z", 5)')
+
+    def test_name_as_symbol_is_error(self):
+        self.assertLigError('a = set(["x": 1], x, 5)')
 
     def test_negative_position(self):
         self.assertShows("set([1, 2, 3], -1, 9)", "[1, 2, 9]")

@@ -65,41 +65,41 @@ class OutputTest(LigTestCase):
 class ReadTest(FileTestCase):
     def test_readfile_returns_whole_text(self):
         p = self.put_bytes("a.txt", "一\n二\n".encode())
-        self.assertEqual(self.show(f"readfile({p})"), '[ok: true, value: "一\\n二\\n"]\n')
+        self.assertEqual(self.show(f"readfile({p})"), '["ok": true, "value": "一\\n二\\n"]\n')
 
     def test_spec_example_chapter8(self):
         p = self.put_bytes("scores.txt", b"80\n")
         src = (
             f"result = readfile({p})\n"
-            "if result[ok]\n    put(result[value])\nelse\n"
-            '    print("could not read: " + result[reason])\n'
+            "if result[\"ok\"]\n    put(result[\"value\"])\nelse\n"
+            '    print("could not read: " + result["reason"])\n'
         )
         self.assertOutput(src, "80\n")
 
     def test_missing_file_is_a_failure_not_an_error(self):
         p = lit(self.path("none.txt"))
-        out = run(f'r = readfile({p})\nprint(tostr(r[ok]))\nprint("after")')
+        out = run(f'r = readfile({p})\nprint(tostr(r["ok"]))\nprint("after")')
         self.assertEqual(out, "false\nafter\n")
 
     def test_missing_file_reason(self):
         # 理由の文（#36 I2）
         p = lit(self.path("none.txt"))
-        self.assertEqual(self.show(f"readfile({p})"), '[ok: false, reason: "file not found"]\n')
-        self.assertEqual(self.show(f"readlines({p})"), '[ok: false, reason: "file not found"]\n')
+        self.assertEqual(self.show(f"readfile({p})"), '["ok": false, "reason": "file not found"]\n')
+        self.assertEqual(self.show(f"readlines({p})"), '["ok": false, "reason": "file not found"]\n')
 
     def test_directory_reason(self):
         # #36 I2
         self.assertEqual(
-            self.show(f"readfile({lit(self.dir)})"), '[ok: false, reason: "is a directory"]\n'
+            self.show(f"readfile({lit(self.dir)})"), '["ok": false, "reason": "is a directory"]\n'
         )
 
     def test_failure_has_no_value(self):
         p = lit(self.path("none.txt"))
-        self.assertLigError(f"r = readfile({p})\nprint(r[value])")
+        self.assertLigError(f"r = readfile({p})\nprint(r[\"value\"])")
 
     def test_crlf_lines(self):
         p = self.put_bytes("a.txt", b"a\r\nb\nc")
-        self.assertEqual(self.show(f"readlines({p})"), '[ok: true, value: ["a", "b", "c"]]\n')
+        self.assertEqual(self.show(f"readlines({p})"), '["ok": true, "value": ["a", "b", "c"]]\n')
 
     def test_readlines_splitting(self):
         # 最後の改行の後ろに空の行を作らない（#36 I5）
@@ -115,18 +115,18 @@ class ReadTest(FileTestCase):
         for data, shown in cases:
             with self.subTest(data=data):
                 p = self.put_bytes("a.txt", data)
-                self.assertEqual(self.show(f"readlines({p})"), f"[ok: true, value: {shown}]\n")
+                self.assertEqual(self.show(f"readlines({p})"), f"[\"ok\": true, \"value\": {shown}]\n")
 
     def test_readfile_crlf_becomes_lf(self):
         # #36 I4
         p = self.put_bytes("a.txt", b"a\r\nb\rc\n")
-        self.assertEqual(self.show(f"readfile({p})"), '[ok: true, value: "a\\nb\\rc\\n"]\n')
+        self.assertEqual(self.show(f"readfile({p})"), '["ok": true, "value": "a\\nb\\rc\\n"]\n')
 
     def test_invalid_utf8_is_a_failure(self):
         # #36 I6
         p = self.put_bytes("a.txt", b"ok\n\xff\n")
-        self.assertEqual(self.show(f"readfile({p})"), '[ok: false, reason: "not valid UTF-8"]\n')
-        self.assertEqual(self.show(f"readlines({p})"), '[ok: false, reason: "not valid UTF-8"]\n')
+        self.assertEqual(self.show(f"readfile({p})"), '["ok": false, "reason": "not valid UTF-8"]\n')
+        self.assertEqual(self.show(f"readlines({p})"), '["ok": false, "reason": "not valid UTF-8"]\n')
 
     def test_arguments_must_be_str(self):
         # #36 I3
@@ -141,32 +141,32 @@ class BomTest(FileTestCase):
     def test_leading_bom_is_removed(self):
         p = self.put_bytes("a.csv", b"\xef\xbb\xbfname,score\r\nsato,92\r\n")
         self.assertEqual(
-            self.show(f"readlines({p})"), '[ok: true, value: ["name,score", "sato,92"]]\n'
+            self.show(f"readlines({p})"), '["ok": true, "value": ["name,score", "sato,92"]]\n'
         )
         self.assertEqual(
-            self.show(f"readfile({p})"), '[ok: true, value: "name,score\\nsato,92\\n"]\n'
+            self.show(f"readfile({p})"), '["ok": true, "value": "name,score\\nsato,92\\n"]\n'
         )
 
     def test_first_value_converts_after_bom(self):
         p = self.put_bytes("n.txt", b"\xef\xbb\xbf12\n")
-        self.assertOutput(f"print(tostr(todec(readlines({p})[value][0]) + 1))", "13\n")
+        self.assertOutput(f"print(tostr(todec(readlines({p})[\"value\"][0]) + 1))", "13\n")
 
     def test_only_one_leading_bom_is_removed(self):
         p = self.put_bytes("a.txt", b"\xef\xbb\xbf\xef\xbb\xbfa")
-        self.assertOutput(f"print(tostr(count(readfile({p})[value])))", "2\n")
+        self.assertOutput(f"print(tostr(count(readfile({p})[\"value\"])))", "2\n")
 
     def test_bom_elsewhere_is_kept(self):
         p = self.put_bytes("a.txt", b"a\n\xef\xbb\xbfb\n")
         self.assertOutput(
-            f"lines = readlines({p})[value]\nprint(tostr(count(lines[1])))\n"
+            f"lines = readlines({p})[\"value\"]\nprint(tostr(count(lines[1])))\n"
             'print(tostr(lines[1] == "\\u{feff}b"))',
             "2\ntrue\n",
         )
 
     def test_file_with_only_bom_is_empty(self):
         p = self.put_bytes("a.txt", b"\xef\xbb\xbf")
-        self.assertEqual(self.show(f"readlines({p})"), "[ok: true, value: []]\n")
-        self.assertEqual(self.show(f"readfile({p})"), '[ok: true, value: ""]\n')
+        self.assertEqual(self.show(f"readlines({p})"), "[\"ok\": true, \"value\": []]\n")
+        self.assertEqual(self.show(f"readfile({p})"), '["ok": true, "value": ""]\n')
 
     def test_write_and_append_add_no_bom(self):
         p = lit(self.path("o.txt"))
@@ -183,7 +183,7 @@ class WriteTest(FileTestCase):
     def test_writefile_overwrites(self):
         p = self.put_bytes("o.txt", b"old old old")
         out = run(f'print(tostr(writefile({p}, "新")))')
-        self.assertEqual(out, "[ok: true]\n")
+        self.assertEqual(out, "[\"ok\": true]\n")
         self.assertEqual(self.get_bytes("o.txt"), "新".encode())
 
     def test_writes_text_as_is(self):
@@ -193,13 +193,13 @@ class WriteTest(FileTestCase):
 
     def test_appendfile_adds_to_end(self):
         p = self.put_bytes("o.txt", b"a\n")
-        self.assertOutput(f'print(tostr(appendfile({p}, "b\\n")))', "[ok: true]\n")
+        self.assertOutput(f'print(tostr(appendfile({p}, "b\\n")))', "[\"ok\": true]\n")
         self.assertEqual(self.get_bytes("o.txt"), b"a\nb\n")
 
     def test_appendfile_creates_missing_file(self):
         # #36 I7
         p = lit(self.path("new.txt"))
-        self.assertOutput(f'print(tostr(appendfile({p}, "x")))', "[ok: true]\n")
+        self.assertOutput(f'print(tostr(appendfile({p}, "x")))', "[\"ok\": true]\n")
         self.assertEqual(self.get_bytes("new.txt"), b"x")
 
     def test_missing_directory_is_a_failure(self):
@@ -208,18 +208,18 @@ class WriteTest(FileTestCase):
         for f in ("writefile", "appendfile"):
             with self.subTest(f=f):
                 self.assertEqual(
-                    self.show(f'{f}({p}, "x")'), '[ok: false, reason: "file not found"]\n'
+                    self.show(f'{f}({p}, "x")'), '["ok": false, "reason": "file not found"]\n'
                 )
         self.assertFalse(os.path.exists(self.path("no")))
 
     def test_writing_to_directory_is_a_failure(self):
-        self.assertOutput(f'print(tostr(writefile({lit(self.dir)}, "x")[ok]))', "false\n")
+        self.assertOutput(f'print(tostr(writefile({lit(self.dir)}, "x")["ok"]))', "false\n")
 
     def test_round_trip(self):
         p = lit(self.path("o.txt"))
         self.assertOutput(
             f'writefile({p}, "α\\nβ\\n")\nprint(tostr(readlines({p})))',
-            '[ok: true, value: ["α", "β"]]\n',
+            '["ok": true, "value": ["α", "β"]]\n',
         )
 
     def test_arguments_must_be_str(self):
@@ -246,7 +246,7 @@ class ExistsTest(FileTestCase):
     def test_nul_in_path_is_a_failure(self):
         # #36 I2
         self.assertOutput(
-            'print(tostr(readfile("a\\u{0}b")))', '[ok: false, reason: "invalid path"]\n'
+            'print(tostr(readfile("a\\u{0}b")))', '["ok": false, "reason": "invalid path"]\n'
         )
 
     def test_needs_str(self):
@@ -258,30 +258,30 @@ class InputTest(LigTestCase):
         src = "print(tostr(input()))\nprint(tostr(input()))"
         self.assertEqual(
             run_io(src, stdin="あ\nい\n".encode())[0],
-            '[ok: true, value: "あ"]\n[ok: true, value: "い"]\n',
+            '["ok": true, "value": "あ"]\n["ok": true, "value": "い"]\n',
         )
 
     def test_end_of_input_is_a_failure(self):
-        out = run_io("r = input()\nprint(tostr(r[ok]))", stdin=b"")[0]
+        out = run_io("r = input()\nprint(tostr(r[\"ok\"]))", stdin=b"")[0]
         self.assertEqual(out, "false\n")
 
     def test_end_of_input_reason(self):
         # #36 I2
-        self.assertEqual(run_io("print(tostr(input()))")[0], '[ok: false, reason: "end of input"]\n')
+        self.assertEqual(run_io("print(tostr(input()))")[0], '["ok": false, "reason": "end of input"]\n')
 
     def test_crlf_and_last_line_without_newline(self):
         # #36 I10
         src = "for i in [1 .. 3]\n    print(tostr(input()))"
         self.assertEqual(
             run_io(src, stdin=b"a\r\nb\n\nc")[0],
-            '[ok: true, value: "a"]\n[ok: true, value: "b"]\n[ok: true, value: ""]\n',
+            '["ok": true, "value": "a"]\n["ok": true, "value": "b"]\n["ok": true, "value": ""]\n',
         )
         self.assertEqual(
-            run_io("input()\nprint(tostr(input()))", stdin=b"a\nb")[0], '[ok: true, value: "b"]\n'
+            run_io("input()\nprint(tostr(input()))", stdin=b"a\nb")[0], '["ok": true, "value": "b"]\n'
         )
 
     def test_prompt(self):
-        out = run_io('print(input("name? ")[value])', stdin=b"taro\n")[0]
+        out = run_io('print(input("name? ")["value"])', stdin=b"taro\n")[0]
         self.assertEqual(out, "name? taro\n")
 
     def test_invalid_utf8_line(self):
@@ -289,7 +289,7 @@ class InputTest(LigTestCase):
         src = "print(tostr(input()))\nprint(tostr(input()))"
         self.assertEqual(
             run_io(src, stdin=b"\xff\nok\n")[0],
-            '[ok: false, reason: "not valid UTF-8"]\n[ok: true, value: "ok"]\n',
+            '["ok": false, "reason": "not valid UTF-8"]\n["ok": true, "value": "ok"]\n',
         )
 
     def test_arguments(self):
@@ -317,8 +317,8 @@ class ArgsAndExitTest(LigTestCase):
     def test_spec_example_chapter9_failure(self):
         out, err, code = run_io(
             'lines = readlines("no-such-dir/numbers.txt")\n'
-            "if not lines[ok]\n"
-            '    warn("could not read: " + lines[reason])\n'
+            "if not lines[\"ok\"]\n"
+            '    warn("could not read: " + lines["reason"])\n'
             "    exit(1)\n"
             'print("not reached")'
         )

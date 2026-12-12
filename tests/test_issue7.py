@@ -80,13 +80,13 @@ class Item5StrAsVectorTest(LigTestCase):
 
 class Item6NamedElementsTest(LigTestCase):
     def test_sort_keeps_names(self):
-        self.assertShows("sort([a: 3, b: 1, c: 2])", "[b: 1, c: 2, a: 3]")
+        self.assertShows('sort(["a": 3, "b": 1, "c": 2])', '["b": 1, "c": 2, "a": 3]')
 
     def test_sort_is_stable(self):
-        self.assertShows("sort([a: 1, b: 0, c: 1, d: 0])", "[b: 0, d: 0, a: 1, c: 1]")
+        self.assertShows('sort(["a": 1, "b": 0, "c": 1, "d": 0])', '["b": 0, "d": 0, "a": 1, "c": 1]')
 
     def test_reverse_keeps_names(self):
-        self.assertShows("reverse([x: 1, 2, y: 3])", "[y: 3, 2, x: 1]")
+        self.assertShows('reverse(["x": 1, 2, "y": 3])', '["y": 3, 2, "x": 1]')
 
 
 class Item7SqrtAndSpecialNumbersTest(LigTestCase):
