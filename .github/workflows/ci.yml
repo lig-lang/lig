@@ -49,3 +49,6 @@ jobs:
         env:
           LIG_TEST_COMMAND: rust/target/release/lig
         run: timeout 300 python tests/known_failures.py rust/known-failures.txt test_cases test_examples
+      - name: Differential test against the Python version
+        working-directory: .
+        run: timeout 300 python tests/difftest.py --candidate rust/target/release/lig --known rust/known-differences.txt
