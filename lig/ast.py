@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 @dataclass(slots=True)
 class Node:
     line: int = field(kw_only=True, default=0)
+    span: tuple | None = field(kw_only=True, default=None)  # 読んだ字句の範囲（始め, 終わり）
 
 
 # 文
