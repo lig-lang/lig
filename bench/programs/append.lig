@@ -1,0 +1,10 @@
+// append: grows a vec one element at a time.
+argv = args()
+n = 10000
+if count(argv) >= 1
+    n = tonum(argv[0])
+
+v = []
+for i in [1 .. n]
+    v = append(v, i)
+print(tostr(count(v)) + " " + tostr(v[-1]))

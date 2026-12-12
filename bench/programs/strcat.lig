@@ -1,0 +1,10 @@
+// strcat: grows a str one piece at a time.
+argv = args()
+n = 10000
+if count(argv) >= 1
+    n = tonum(argv[0])
+
+s = ""
+for i in [1 .. n]
+    s = s + "ab"
+print(tostr(count(s)))
