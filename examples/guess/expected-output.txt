@@ -1,0 +1,24 @@
+I'm thinking of a number from 1 to 100.
+A perfect strategy never needs more than 7 guesses.
+Your guess (1-100): Please enter a whole number.
+Your guess (1-100): Higher than 50.
+Your guess (1-100): Please enter a whole number, not 4.5.
+Your guess (1-100): Please enter a number from 1 to 100.
+Your guess (1-100): Higher than 50.
+Your guess (1-100): Lower than 75.
+Your guess (1-100): Higher than 62.
+Your guess (1-100): Higher than 68.
+Your guess (1-100): Higher than 71.
+Your guess (1-100): Higher than 73.
+Your guess (1-100): Correct! You got it on the 8th try.
+New best: 8 tries.
+Play again? (y/n): Please answer y or n.
+Play again? (y/n): Your guess (1-100): Higher than 50.
+Your guess (1-100): Lower than 75.
+Your guess (1-100): Lower than 62.
+Your guess (1-100): Higher than 56.
+Your guess (1-100): Lower than 59.
+Your guess (1-100): Higher than 57.
+Your guess (1-100): Correct! You got it on the 7th try.
+New best: 7 tries.
+Play again? (y/n): You played 2 round(s). Best: 7 tries.

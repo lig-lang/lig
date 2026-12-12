@@ -1,0 +1,19 @@
+Ledger: examples/kakeibo/ledger.csv (18 rows)
+
+Month            income    spending     balance
+2026-10        ¥248,000     ¥85,350    ¥162,650
+2026-11        ¥278,000    ¥115,570    ¥162,430
+total          ¥526,000    ¥200,920    ¥325,080
+
+Spending by category
+rent          ¥144,000  71.7%  #############################
+food           ¥22,540  11.2%  ####
+utilities      ¥16,940   8.4%  ###
+transport       ¥9,800   4.9%  ##
+fun             ¥4,540   2.3%  #
+health          ¥3,100   1.5%  #
+
+Largest single expenses
+2026-10-26  apartment          ¥72,000
+2026-11-26  apartment          ¥72,000
+2026-11-01  commuter pass       ¥9,800

@@ -14,3 +14,13 @@ docs/spec.md だけを読んで書いたプログラムである。どれもリ�
 ```
 python -m lig examples/kakeibo/kakeibo.lig add my-ledger.csv 2026-12-01 food lunch 900
 ```
+
+## CI での確かめ
+
+`tests/test_examples.py` が、上の実行例をリポジトリの最上位から実行し、出力を次のファイルと比べる。CI の全テストと一緒に毎回動く。
+
+- `wordcount/expected-output.txt`
+- `kakeibo/expected-summary.txt`（`summary` の画面への出力と、書き出した REPORT の中身の両方）
+- `guess/expected-output.txt`（種 7 と `sample-input.txt` で遊んだときの出力）
+
+プログラムの出力をわざと変えたときは、上の実行例で出力を作り直し、これらのファイルも直す。
