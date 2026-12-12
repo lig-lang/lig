@@ -85,8 +85,10 @@ class SpreadRangeTest(LigTestCase):
         self.assertShows("[1 .. 5]", "[1, 2, 3, 4, 5]")
         self.assertShows("count([1 .. 100])", "100")
 
-    def test_descending_range(self):
-        self.assertShows("[3 .. 1]", "[3, 2, 1]")
+    def test_descending_range_is_empty(self):
+        # #45 の3
+        self.assertShows("[3 .. 1]", "[]")
+        self.assertShows("reverse([1 .. 3])", "[3, 2, 1]")
 
     def test_range_with_expressions(self):
         self.assertOutput("a = [5, 6, 7]\nprint(tostr([0 .. count(a) - 1]))", "[0, 1, 2]\n")

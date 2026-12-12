@@ -147,8 +147,7 @@ class O9BodyTest(LigTestCase):
             "    return head(a) + head(b) + (a[1 .. -1] rsum b[1 .. -1])\n"
             "print(tostr([1, 2] rsum [3, 4]))\n"
         )
-        # a[1 .. -1] は最後の1つでは空でなく1要素になるので、長さ1で止める
-        src = src.replace("if count(a) == 0", "if count(a) == 1\n        return head(a) + head(b)\n    if count(a) == 0")
+        # a[1 .. -1] は、最後の1つでは空になる（#45 の3）
         self.assertOutput(src, "10\n")
 
     def test_function_defined_before_use(self):

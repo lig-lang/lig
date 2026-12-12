@@ -47,16 +47,22 @@ def to_str(v, nested=False):
     raise LigError("tostr: a func cannot be converted to str")
 
 
-def resolve_position(target, n, what="index"):
-    """dec の番号を 0 から数えた位置にする。負の番号は後ろから数える。"""
+def position_of(target, n, what="index"):
+    """dec の番号を 0 から数えた位置にする。負の番号は後ろから数える。範囲は確かめない。"""
     if not numbers.is_integer(n):
         raise LigError(f"{what} must be an integer, got {numbers.dec_to_str(n)}")
     i = numbers.to_int(n)
     if i is None:
         raise LigError(f"{what} {numbers.dec_to_str(n)} is out of range")
-    length = len(target.items) if isinstance(target, Vec) else len(target)
     if i < 0:
-        i += length
+        i += len(target.items) if isinstance(target, Vec) else len(target)
+    return i
+
+
+def resolve_position(target, n, what="index"):
+    """dec の番号を 0 から数えた位置にする。負の番号は後ろから数える。範囲の外は Error。"""
+    i = position_of(target, n, what)
+    length = len(target.items) if isinstance(target, Vec) else len(target)
     if not 0 <= i < length:
         raise LigError(f"{what} {numbers.dec_to_str(n)} is out of range (length {length})")
     return i

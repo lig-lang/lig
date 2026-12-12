@@ -10,6 +10,7 @@ from .builtins import (
     BUILTIN_FUNCTIONS,
     FUTURE_BUILTINS,
     SET_NAMES,
+    position_of,
     quote_str,
     resolve_position,
 )
@@ -488,8 +489,8 @@ class Interpreter:
         a, b = numbers.to_int(start), numbers.to_int(end)
         if a is None or b is None:
             raise LigError("the range is too large", el.line)
-        step = 1 if a <= b else -1
-        return [numbers.CONTEXT.create_decimal(i) for i in range(a, b + step, step)]
+        # 小さい方から大きい方へだけ。始めが終わりより大きければ空（仕様 4、#45 の3）
+        return [numbers.CONTEXT.create_decimal(i) for i in range(a, b + 1)]
 
     def eval_Index(self, node):
         target = self.value(node.target)
@@ -519,10 +520,16 @@ class Interpreter:
         for v in (start, end):
             if type_name(v) != "dec":
                 raise LigError(f"both ends of .. must be integers, got {type_name(v)}")
-        i = resolve_position(target, start)
-        j = resolve_position(target, end)
-        step = 1 if i <= j else -1
-        positions = range(i, j + step, step)
+        # 後ろから数える番号を直した後で、始めが終わりより大きければ空。このときは
+        # 番号が範囲の外でも Error にしない（仕様 4、#45 の3）。
+        i = position_of(target, start)
+        j = position_of(target, end)
+        if i > j:
+            positions = range(0)
+        else:
+            i = resolve_position(target, start)
+            j = resolve_position(target, end)
+            positions = range(i, j + 1)
         if isinstance(target, str):
             return "".join(target[p] for p in positions)
         return Vec(
