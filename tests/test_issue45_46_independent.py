@@ -233,9 +233,9 @@ KEY = [
         {},
     ),
     (
-        "nan_key",
-        "function bad(num) as (n)\n    return 1e6145 - 1e6145\nmax([0], \"key\": bad)",
-        {"out":None},
+        "overflow_inside_key",
+        "print(\"before\")\nfunction bad(num) as (n)\n    return n * 10\nmax([1e308], \"key\": bad)",
+        {"out":"before\n", "line":3},
         {},
     ),
     (
@@ -412,7 +412,8 @@ class Issue45And46IndependentTests(unittest.TestCase):
                 )
                 if isinstance(expected, dict):
                     self.assertEqual(result.returncode, 1, result.stderr)
-                    self.assertRegex(result.stderr, r"^Error: .+ \(line \d+(?: in [^)]+)?\)")
+                    line = expected.get("line", r"\d+")
+                    self.assertRegex(result.stderr, rf"^Error: .+ \(line {line}(?: in [^)]+)?\)")
                     self.assertNotIn("Traceback", result.stderr)
                     if expected["out"] is not None:
                         self.assertEqual(result.stdout, expected["out"])
