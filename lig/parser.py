@@ -390,6 +390,13 @@ class Parser:
         )
 
     def parse_simple_statement(self, t):
+        nxt = self.tokens[self.pos + 1] if self.pos + 1 < len(self.tokens) else None
+        if (
+            t.kind == "NAME" and t.value in self.user_ops
+            and nxt is not None and nxt.kind == "OP" and nxt.value == "="
+        ):
+            # 演算子の名前は変数にできない（仕様 6、#45 の6）
+            self.error(f"{t.value!r} is an operator and cannot be a variable", t.line)
         expr = self.parse_expression()
         if self.at_op("="):
             line = self.tok.line

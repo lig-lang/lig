@@ -251,16 +251,15 @@ SUCCESS = [
             return saved + rest
         print(tostr(total(5)))
     ''', "15\n"),
-    ("outer_read_write", '''
+    ("outer_read", '''
         total = 7
         function add(dec) as (n)
-            total = total + n
-            return total
+            return total + n
         print(tostr(add(2)))
         print(tostr(total))
-        print(tostr(add(3)))
+        total = add(3)
         print(tostr(total))
-    ''', "9\n9\n12\n12\n"),
+    ''', "9\n7\n10\n"),
     ("local_symbol_outside", '''
         function f(dec) as (n)
             x = n
@@ -283,12 +282,11 @@ SUCCESS = [
     ''', "3\n30\nx\n"),
     ("outer_declared_later", '''
         function f(dec) as (n)
-            x = n
-            return x
+            return x + n
         x = 1
         print(tostr(f(7)))
         print(tostr(x))
-    ''', "7\n7\n"),
+    ''', "8\n1\n"),
     ("local_values_not_retained", '''
         function f(dec) as (n)
             x = n
@@ -357,6 +355,9 @@ ERRORS = [
     ("before_definition", "f()\nfunction f()\n    return 1", None),
     ("conditional_definition", "if true\n    function f()\n        return 1", None),
     ("outer_param", "x = 1\nfunction f(dec) as (x)\n    return x", None),
+    ("outer_write", 'print("a")\ntotal = 7\nfunction add(dec) as (n)\n    total = total + n\n    return total', ""),
+    ("outer_write_declared_later", 'print("a")\nfunction f(dec) as (n)\n    x = n\n    return x\nx = 1', ""),
+    ("outer_write_nested", 'function f()\n    y = 1\n    function g()\n        y = 2\n    return y', ""),
     ("reserved_param", "function f(dec) as (true)\n    return true", None),
     ("missing_as", "function f(dec)\n    return 1", None),
     ("param_count", "function f(dec) as (x, y)\n    return x", None),

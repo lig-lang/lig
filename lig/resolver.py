@@ -5,9 +5,12 @@
 - ある範囲で一度でも `=` の左辺に来る名前は、その範囲で変数、それ以外の名前は
   記号である。実行前に決めるのはこの分類だけで、値のない変数を使った Error は、
   その文を実行したときに出す。
-- 外の範囲で変数になっている名前は、関数の中でも外の変数を指す。中で `=` を
-  書くと外の変数の書き換えになる。そのため、外と同じ名前の変数を中だけで
-  作ることはできない。
+- 外の範囲で変数になっている名前は、関数の中でも外の変数を指す。関数の中から
+  外の変数は読めるが、書き換えられない。外の変数の名前に関数の中で `=` を書くと
+  実行前に Error（仕様 5、#45 の7）。外と同じ名前の変数を中だけで作ることも
+  できないので、関数の中で `=` を書けるのは、外にない新しい名前だけになる。
+- 関数の中の1つの値だけの定義は、その関数の中で同じ名前を `function` で定義して
+  いなければ、外にある同じ名前の関数に定義を足す（メモ化、仕様 5、#45）。
 - `as` の名前と for の変数も、その範囲の変数として数える。外の変数と同じ名前は
   実行前に Error（仕様 5・7）。ただし、外の for の変数は、繰り返しの間だけ有効な
   変数なので「外の変数」に数えない（仕様 5、#28）。
@@ -93,13 +96,21 @@ def _build_scope(body, parent, params, line):
             outer_funcs |= s.functions
         s = s.parent
 
-    if not (parent is not None and parent.imported):
+    in_function = not (parent is not None and parent.imported)
+    if in_function:
         for name, at in found.assigned.items():
             owner = _owner_of_variable(name, parent)
             if owner is not None and owner.imported:
                 raise LigError(
                     f"{name!r} is a variable of {owner.owners[name]} and is read-only here", at
                 )
+            if owner is not None:
+                # 関数の中から外の変数は書き換えられない（仕様 5、#45 の7）
+                raise LigError(
+                    f"cannot assign to the outer variable {name!r} inside a function; "
+                    "return the value and assign it outside", at,
+                )
+    outer_value_defs = set()
     for name, at in found.value_only().items():
         s = parent
         while s is not None and name not in s.functions:
@@ -109,6 +120,9 @@ def _build_scope(body, parent, params, line):
                 f"{name!r} is a function of {s.owners[name]}; a one-value definition "
                 "cannot be added to an imported function", at,
             )
+        if s is not None:
+            # 外の関数に定義を足す（メモ化、#45）。この範囲の関数にはしない。
+            outer_value_defs.add(name)
 
     for name in params:
         if name in RESERVED:
@@ -145,7 +159,7 @@ def _build_scope(body, parent, params, line):
 
     own = (set(found.assigned) | set(found.loop_names) | set(params)) - outer_vars
     scope = Scope(
-        frozenset(own), frozenset(found.functions), parent,
+        frozenset(own), frozenset(set(found.functions) - outer_value_defs), parent,
         loop_variables=frozenset(found.loop_names) - outer_vars,
     )
     for fn in found.definitions:
