@@ -158,8 +158,10 @@ def _exit(interp, args):
     n = args[0]
     if type_name(n) != "num":
         raise LigError(f"exit: expected num, got {type_name(n)}")
-    code = n if numbers.is_int(n) else None
-    if code is None or not 0 <= code <= 255:
+    if not numbers.is_int(n):
+        raise numbers.integer_error("exit code", n, "an integer from 0 to 255")
+    code = n
+    if not 0 <= code <= 255:
         raise LigError(
             f"exit code must be an integer from 0 to 255, got {numbers.num_to_str(n)}"
         )
