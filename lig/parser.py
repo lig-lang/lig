@@ -194,7 +194,9 @@ def scan_value_definitions(tokens, found):
             and one_value(start, k) and one_value(k + 1, eq)
         ]
         if infix:
-            found.setdefault(tokens[infix[0]].value, set()).add("infix")
+            sym = tokens[infix[0]].value
+            if "comparison" not in found.get(sym, ()):  # comparison の定義があれば比較として読む
+                found.setdefault(sym, set()).add("infix")
             continue
         if eq - start == 2 and lone_name(start) and lone_name(start + 1):
             x, y = tokens[start].value, tokens[start + 1].value
