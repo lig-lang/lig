@@ -10,9 +10,9 @@ from .builtins import (
     BUILTIN_FUNCTIONS,
     FUTURE_BUILTINS,
     SET_NAMES,
-    position_of,
     quote_str,
     resolve_position,
+    slice_is_empty,
 )
 from .errors import LigError
 from .lexer import SYMBOL_OPERATORS
@@ -551,9 +551,7 @@ class Interpreter:
                 raise LigError(f"both ends of .. must be integers, got {type_name(v)}")
         # 後ろから数える番号を直した後で、始めが終わりより大きければ空。このときは
         # 番号が範囲の外でも、どれほど大きくても Error にしない（仕様 4、#45 の3）。
-        i = position_of(target, start)
-        j = position_of(target, end)
-        if i > j:
+        if slice_is_empty(target, start, end):
             positions = range(0)
         else:
             i = resolve_position(target, start)
