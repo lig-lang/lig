@@ -1,9 +1,10 @@
-"""組み込みの関数（第1段階の分）。"""
+"""組み込みの関数。入出力の関数は io_builtins にある。"""
 
 from decimal import Decimal
 
 from . import numbers
 from .errors import LigError
+from .io_builtins import IO_FUNCTIONS
 from .values import NOTHING, Builtin, Sym, Vec, type_name
 
 
@@ -390,6 +391,7 @@ BUILTIN_FUNCTIONS = {
         Builtin("seed", _seed),
     )
 }
+BUILTIN_FUNCTIONS.update((name, Builtin(name, fn)) for name, fn in IO_FUNCTIONS)
 
 # 集合の名前は値ではなく、式に書くと Error（仕様 2）。
 SET_NAMES = {"dec", "str", "bool", "func", "vec", "sym"}
@@ -397,8 +399,5 @@ SET_NAMES = {"dec", "str", "bool", "func", "vec", "sym"}
 # 真偽値は true / false と書く（仕様 2）。
 BUILTIN_CONSTANTS = {"true": True, "false": False}
 
-# 後の段階で入れる組み込みの名前。第1段階でも変数や記号にはできない。
-FUTURE_BUILTINS = {
-    "put", "warn", "input", "readfile", "readlines", "writefile", "appendfile",
-    "exists", "args", "exit",
-}
+# 後の段階で入れる組み込みの名前。今はない。
+FUTURE_BUILTINS = set()

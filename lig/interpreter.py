@@ -1,5 +1,6 @@
 """実行：構文木をたどって計算する。"""
 
+import io
 import random
 import sys
 
@@ -72,7 +73,7 @@ class Frame:
         self.definitions = {}  # 関数の名前 → 定義の並び（定義した順）
 
 
-def run_source(source, stdout=None):
+def run_source(source, stdout=None, stderr=None, stdin=None, args=()):
     """ソースを実行する。Error のときは LigError を投げる。
 
     入れ子が深すぎるときや値が大きすぎるときに Python が出す例外も、
@@ -83,7 +84,7 @@ def run_source(source, stdout=None):
     try:
         program = parse(source)
         resolve(program)
-        Interpreter(stdout).run(program)
+        Interpreter(stdout, stderr, stdin, args).run(program)
     except RecursionError:
         raise LigError("the program is nested too deeply") from None
     finally:
@@ -91,8 +92,14 @@ def run_source(source, stdout=None):
 
 
 class Interpreter:
-    def __init__(self, stdout=None):
+    def __init__(self, stdout=None, stderr=None, stdin=None, args=()):
         self.stdout = stdout if stdout is not None else sys.stdout
+        self.stderr = stderr if stderr is not None else sys.stderr
+        # input はバイト列で読み、UTF-8 として確かめる（#36 I10）。
+        if stdin is None:
+            stdin = getattr(sys.stdin, "buffer", None) or io.BytesIO()
+        self.stdin = stdin
+        self.args = tuple(args)
         self.frame = None
         self.random = random.Random()
 
