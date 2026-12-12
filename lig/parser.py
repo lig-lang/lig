@@ -8,7 +8,7 @@ from .lexer import tokenize
 # 構文の語。名前（変数や記号）には使えない。
 KEYWORDS = {
     "if", "elif", "else", "while", "for", "in", "break", "next",
-    "return", "function", "operator", "import", "as",
+    "return", "function", "operator", "comparison", "import", "as",
 }
 
 # まだ実装していない段階の語（import は第4段階）。
@@ -24,6 +24,8 @@ DEFINABLE_BUILTIN = {
     "infix": {"+", "-", "*", "/", "%", "^"},
     "prefix": {"+", "-"},
     "postfix": set(),
+    # 比較は comparison で定義する。== と != はすべての値どうしで組み込みが扱う（仕様 6）。
+    "comparison": {"<", ">", "<=", ">="},
 }
 
 
@@ -97,7 +99,7 @@ def scan_operators(tokens):
             level += 1
         elif t.kind == "DEDENT":
             level -= 1
-        if level != 0 or not (t.kind == "NAME" and t.value == "operator"):
+        if level != 0 or not (t.kind == "NAME" and t.value in ("operator", "comparison")):
             continue
         if i > 0 and tokens[i - 1].kind not in ("NEWLINE", "DEDENT"):
             continue
@@ -111,6 +113,8 @@ def scan_operators(tokens):
             if sym is None or sym.kind not in ("NAME", "OP"):
                 continue
             fixity = "infix" if at(i + 5, "DELIM", "(") else "postfix"
+            if t.value == "comparison":
+                fixity = "comparison"
         elif i + 1 < len(tokens) and tokens[i + 1].kind in ("NAME", "OP") and at(i + 2, "DELIM", "("):
             sym, fixity = tokens[i + 1], "prefix"
         else:
@@ -370,6 +374,8 @@ class Parser:
             return self.parse_function()
         if word == "operator":
             return self.parse_operator()
+        if word == "comparison":
+            return self.parse_comparison()
         if word == "return":
             self.advance()
             if self.function_depth == 0:
@@ -435,6 +441,9 @@ class Parser:
             return expr.op, "infix", [expr.left, expr.right]
         if isinstance(expr, ast.Unary) and expr.op in DEFINABLE_BUILTIN["prefix"]:
             return expr.op, "prefix", [expr.operand]
+        if isinstance(expr, ast.Compare) and len(expr.ops) == 1:
+            # 1つの値だけの比較の定義（[] < [] = false）
+            return expr.ops[0], "comparison", list(expr.operands)
         return None
 
     def check_operator_place(self, line):
@@ -460,7 +469,28 @@ class Parser:
             sets.append(self.parse_single_set())
         symbol = symbol_token.value
         if symbol_token.kind == "OP" and symbol not in DEFINABLE_BUILTIN[fixity]:
-            self.error(f"the built-in operator {symbol!r} cannot be defined as {fixity}", line)
+            hint = "; define comparisons with 'comparison'" if symbol in COMPARE_OPS else ""
+            self.error(f"the built-in operator {symbol!r} cannot be defined as {fixity}{hint}", line)
+        if "comparison" in self.user_ops.get(symbol, ()):
+            self.error(f"{symbol!r} is a comparison and cannot also be an operator", line)
+        return self.finish_operator(symbol, fixity, sets, line)
+
+    def parse_comparison(self):
+        """`comparison (vec) < (vec) as (a, b)`：比較の定義。中置きだけ（仕様 6）。"""
+        line = self.advance().line  # comparison
+        self.check_operator_place(line)
+        sets = [self.parse_single_set()]
+        symbol_token = self.expect_operator_symbol()
+        sets.append(self.parse_single_set())
+        symbol = symbol_token.value
+        if symbol_token.kind == "OP" and symbol not in DEFINABLE_BUILTIN["comparison"]:
+            self.error(f"the built-in operator {symbol!r} cannot be defined as a comparison", line)
+        if {"infix", "prefix", "postfix"} & self.user_ops.get(symbol, set()):
+            self.error(f"{symbol!r} is an operator and cannot also be a comparison", line)
+        return self.finish_operator(symbol, "comparison", sets, line)
+
+    def finish_operator(self, symbol, fixity, sets, line):
+        """`as (…)` と本体を読む（operator と comparison で共通）。"""
         if not self.at("NAME", "as"):
             self.error("the operands need names: write 'as (…)' after the sets", line)
         self.advance()
@@ -687,7 +717,8 @@ class Parser:
     def parse_compare(self):
         first = self.parse_user_infix()
         ops, operands = [], [first]
-        while self.tok.kind == "OP" and self.tok.value in COMPARE_OPS:
+        # 組み込みの比較と、comparison で定義した比較（強さ7）。混ぜてつなげられる。
+        while (self.tok.kind == "OP" and self.tok.value in COMPARE_OPS) or self.at_user_op("comparison"):
             ops.append(self.advance().value)
             operands.append(self.parse_user_infix())
         if not ops:
