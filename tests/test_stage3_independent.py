@@ -500,6 +500,119 @@ ERRORS = [
 ]
 
 
+# §6 / #33. Use observable CLI output to distinguish the three fixities.
+EXACT_DEFINITION_CASES = [
+    ("infix", "1 dot 2 = 3\nprint(tostr(1 dot 2))", "3\n"),
+    ("infix_vec", "[] dot [] = 5\nprint(tostr([] dot []))", "5\n"),
+    ("prefix_dec", "neg 1 = 0\nprint(tostr(neg 1))", "0\n"),
+    ("prefix_str", 'neg "a" = 9\nprint(tostr(neg "a"))', "9\n"),
+    ("postfix_dec", "0 ! = 1\nprint(tostr(0 !))", "1\n"),
+    ("postfix_vec", "[] last = 0\nprint(tostr([] last))", "0\n"),
+    ("postfix_call", "count([1]) ! = 2\nprint(tostr(1 !))", "2\n"),
+    ("ordinary_assignment", "x = 1\nprint(tostr(x))", "1\n"),
+    ("ordinary_function", "f(0) = 1\nprint(tostr(f(0)))", "1\n"),
+    ("spaced_function", "neg (1) = 0\nprint(tostr(neg(1)))", "0\n"),
+    ("builtin_exact_comparison", "[] < [] = true\nprint(tostr([] < []))", "true\n"),
+    ("exact_without_comparison", "[] lt [] = true\nprint(tostr([] lt []))", "true\n"),
+    (
+        "exact_with_comparison",
+        "[] lt [] = true\ncomparison (vec) lt (vec) as (a, b)\n"
+        "    return false\nprint(tostr([] lt [] lt []))",
+        "true\n",
+    ),
+    (
+        "outer_for_is_symbol_in_function",
+        "function label()\n    return n\nfor n in [42]\n"
+        "    print(tostr(label() == 42))\n    print(tostr(label()))",
+        "false\nn\n",
+    ),
+    (
+        "outer_for_is_symbol_in_operator",
+        "operator (dec) dot (dec) as (a, b)\n    return n\n"
+        "for n in [42]\n    print(tostr(1 dot 2))",
+        "n\n",
+    ),
+    (
+        "outer_for_reused_by_function_loop",
+        "function f(dec) as (a)\n    total = 0\n    for n in [a, 2]\n"
+        "        total = total + n\n    return total\n"
+        "for n in [1, 3]\n    print(tostr(f(n)))\n    print(tostr(n))",
+        "3\n1\n5\n3\n",
+    ),
+    (
+        "mixed_chain_side_effects",
+        "calls = 0\nfunction middle()\n    calls = calls + 1\n    return [2]\n"
+        "comparison (dec) lt (vec) as (a, b)\n    return a < b[0]\n"
+        "comparison (vec) lt (dec) as (a, b)\n    return a[0] < b\n"
+        "print(tostr(1 lt middle() lt 3 < 4))\n"
+        "print(tostr(5 lt middle() lt 3 < 1 / 0))\nprint(tostr(calls))",
+        "true\nfalse\n2\n",
+    ),
+]
+
+AMBIGUOUS_OPERATOR_DECLARATIONS = (
+    'operator (dec) ! as (n)\n    return n\n'
+    'operator (dec) ! (dec) as (a, b)\n    return a + b\n'
+    'print("before")\n'
+)
+
+# Error cases carry the offending source line and the output before that line.
+NUMBERED_ERRORS = [
+    ("bare_prefix_vector", 'print("before")\nneg [] = 0', 2, "", ("operator", "neg")),
+    ("index_assignment", 'print("before")\nx = [0]\nx[0] = 1', 3, "", ("set",)),
+    (
+        "arithmetic_exact_has_no_comparison_chain",
+        '[] lt [] = true\nprint("before")\nprint(tostr([] lt [] lt []))',
+        3, "before\n", (),
+    ),
+    (
+        "comparison_bare_return",
+        'comparison (vec) lt (vec) as (a, b)\n    return\n'
+        'print("before")\nprint(tostr([] lt []))',
+        4, "before\n", (),
+    ),
+    (
+        "comparison_fallthrough",
+        'comparison (vec) lt (vec) as (a, b)\n    print("body")\n'
+        'print("before")\nprint(tostr([] lt []))',
+        4, "before\nbody\n", (),
+    ),
+    (
+        "comparison_number",
+        'comparison (vec) lt (vec) as (a, b)\n    return 0\n'
+        'print("before")\nprint(tostr([] lt []))',
+        4, "before\n", (),
+    ),
+    (
+        "malformed_postfix_header",
+        'print("before")\noperator (dec) ! as (x, y)\n    return x',
+        2, "", (),
+    ),
+    (
+        "malformed_exact_rhs",
+        'print("before")\ncount([1]) ! = )',
+        2, "", (),
+    ),
+    (
+        "comparison_missing_as_comma",
+        'print("before")\ncomparison (vec) lt (vec) as (a b)',
+        2, "", (),
+    ),
+    (
+        "operator_missing_rhs",
+        'operator (dec) dot (dec) as (a, b)\n    return a\n'
+        'print("before")\nprint(tostr(1 dot ))',
+        4, "", (),
+    ),
+    (
+        "operator_inside_loop",
+        'print("before")\nfor n in [1]\n'
+        '    operator (dec) ! as (x)\n        return x',
+        3, "", (),
+    ),
+]
+
+
 class Stage3IndependentTests(unittest.TestCase):
     def run_program(self, source):
         with tempfile.TemporaryDirectory() as directory:
@@ -533,6 +646,67 @@ class Stage3IndependentTests(unittest.TestCase):
                     self.assertIn("(2!)-3", compact)
                 else:
                     self.assertRegex(result.stderr, r"\(line \d+\)")
+
+
+    def assert_numbered_error(self, source, line, prior_output):
+        result = self.run_program(source)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertRegex(result.stderr, rf"^Error: .+ \(line {line}\)(?::)?\n")
+        self.assertEqual(result.stdout, prior_output)
+        return result.stderr
+
+    def test_exact_definitions_and_scope(self):
+        for name, source, output in EXACT_DEFINITION_CASES:
+            with self.subTest(case=name):
+                result = self.run_program(source)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, output)
+                self.assertEqual(result.stderr, "")
+
+    def test_numbered_errors(self):
+        for name, source, line, output, fragments in NUMBERED_ERRORS:
+            with self.subTest(case=name):
+                error = self.assert_numbered_error(source, line, output)
+                for fragment in fragments:
+                    self.assertIn(fragment, error)
+
+    def test_two_name_definition_diagnostic(self):
+        error = self.assert_numbered_error('print("before")\na b = 1', 2, "")
+        self.assertEqual(
+            error.splitlines(),
+            [
+                "Error: 'a b = 1' cannot tell which name is the operator: "
+                "'a' may be a prefix operator, or 'b' may be a postfix operator (line 2):",
+                "  to make 'a' a prefix operator, define it first: operator a (sym) as (x)",
+                "  to make 'b' a postfix operator, define it first: operator (sym) b as (x)",
+            ],
+        )
+
+    def test_all_parenthesized_readings(self):
+        cases = [
+            ("two_occurrences", "1 ! - 2 ! - 3", 4, ()),
+            ("index_call_and_string", '[1][0] ! - count(["!"])', 2, ('[1][0]', 'count(["!"])')),
+        ]
+        for name, expression, count, fragments in cases:
+            with self.subTest(case=name):
+                source = AMBIGUOUS_OPERATOR_DECLARATIONS + f"print(tostr({expression}))"
+                diagnostic = self.assert_numbered_error(source, 6, "")
+                candidates = diagnostic.splitlines()[1:]
+                self.assertEqual(len(candidates), count, diagnostic)
+                self.assertTrue(all(candidate.startswith("  ") for candidate in candidates))
+                compact = [re.sub(r"\s+", "", candidate) for candidate in candidates]
+                self.assertEqual(len(set(compact)), count, diagnostic)
+                if name == "two_occurrences":
+                    # Distinguish each pair of choices independently of formatting/order.
+                    choices = {
+                        (("1!)" in item), ("2!)" in item))
+                        for item in compact
+                    }
+                    self.assertEqual(choices, {(False, False), (False, True), (True, False), (True, True)})
+                for candidate in compact:
+                    for fragment in fragments:
+                        self.assertIn(fragment, candidate)
 
 
 if __name__ == "__main__":
