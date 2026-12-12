@@ -1,4 +1,4 @@
-"""Issue #45 の4：tostr の "digits"・"sep" と pad。細部は #46 の推奨案（判断待ち）。"""
+"""Issue #45 の4：tostr の "digits"・"sep" と pad。細部は #46 の判断（推奨案のとおり）で固定する。"""
 
 import unittest
 
@@ -45,6 +45,17 @@ class TostrErrorTest(LigTestCase):
     def test_special_numbers_are_unchanged(self):
         src = 'inf = 1e6144 * 10\nprint(tostr(inf, "digits": 2, "sep": ","))\nprint(tostr(0 - inf, "digits": 2))'
         self.assertOutput(src, "Infinity\n-Infinity\n")
+        src = 'inf = 1e6144 * 10\nprint(tostr(inf - inf, "digits": 2, "sep": ","))'
+        self.assertOutput(src, "NaN\n")
+
+    def test_digits_zero_has_no_point(self):
+        self.assertPrints('tostr(12.5, "digits": 0, "sep": ",")', "12")
+        self.assertPrints('tostr(1234.5, "digits": 0, "sep": ",")', "1,234")
+
+    def test_any_non_empty_sep(self):
+        self.assertPrints('tostr(1234567, "sep": " ")', "1 234 567")
+        self.assertPrints('tostr(1234567, "sep": "--")', "1--234--567")
+        self.assertPrints('tostr(1234.5678, "sep": ",")', "1,234.5678")
 
     def test_only_dec(self):
         out, err = run_until_error('x = tostr([1.5], "digits": 2)')
@@ -84,7 +95,24 @@ class PadTest(LigTestCase):
         self.assertPrints('"[" + pad("a\\u{200D}b", 3) + "]"', "[a‍b ]")
 
     def test_ambiguous_characters_count_one(self):
+        # #46 C2：どちらとも取れる幅（A）は幅1
         self.assertPrints('"[" + pad("①", 3) + "]"', "[①  ]")
+        self.assertPrints('"[" + pad("○α", 4) + "]"', "[○α  ]")
+
+    def test_enclosing_marks_count_zero(self):
+        self.assertPrints('"[" + pad("a\\u{20DD}", 2) + "]"', "[a\u20dd ]")
+
+    def test_full_width_ascii_counts_two(self):
+        self.assertPrints('"[" + pad("ＡＢ", 5) + "]"', "[ＡＢ ]")
+
+    def test_newline_and_tab_count_one(self):
+        # #46 C3：改行やタブも Error にせず幅1と数える
+        self.assertPrints('tostr(count(pad("a\\tb", 4)))', "4")
+        self.assertPrints('tostr(count(pad("a\\nb", 4)))', "4")
+
+    def test_no_width_function(self):
+        # #46 C3：表示幅だけを返す関数は、今は足さない
+        self.assertLigError('x = width("日本")')
 
     def test_wider_than_width_is_unchanged(self):
         self.assertPrints('pad("toolong", 3)', "toolong")
