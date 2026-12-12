@@ -542,9 +542,24 @@ class Interpreter:
             if isinstance(func, Sym) and func.name in self.not_exported:
                 raise LigError(f"{func.name!r} is not exported by {self.not_exported[func.name]}")
             raise LigError(f"cannot call {type_name(func)}")
-        if any(name is not None for name in args.names):
-            raise LigError(f"{func.name} does not take named arguments")
-        return func.impl(self, list(args.items))
+        named = {}
+        positional = []
+        for name, item in zip(args.names, args.items):
+            if name is None:
+                if named:
+                    raise LigError("arguments without names must come before named ones")
+                positional.append(item)
+            else:
+                named[name] = item
+        if not func.named:
+            if named:
+                raise LigError(f"{func.name} does not take named arguments")
+            return func.impl(self, positional)
+        for name in named:
+            if name not in func.named:
+                allowed = ", ".join(quote_str(n) for n in func.named)
+                raise LigError(f"{func.name} does not take the named argument {quote_str(name)} (it takes {allowed})")
+        return func.impl(self, positional, named)
 
     def call_user(self, ref, args):
         """先に定義したものから、集合が合う定義を選んで呼ぶ（仕様 5）。"""

@@ -305,25 +305,55 @@ def _orderable(name, items):
         raise LigError(f"{name}: NaN cannot be ordered")
 
 
-def _min_max(name, args, pick):
+def _key_arity(name, args):
+    """sort・min・max は値を1つだけ受け取る。関数を名前なしで渡したら "key": を勧める（#46 A2）。"""
+    if len(args) == 2 and type_name(args[1]) == "func":
+        raise LigError(f'{name}: pass the function by name, e.g. {name}(v, "key": f)')
     _arity(name, args, 1)
+
+
+def _keys(interp, name, named, items):
+    """"key" があれば、各要素に当てた結果を返す。なければ要素そのもの（#45 の2、#46）。"""
+    if "key" not in named:
+        _orderable(name, items)
+        return items
+    f = named["key"]
+    if type_name(f) != "func":
+        raise LigError(f'{name}: "key" must be func, got {type_name(f)}')
+    keys = []
+    for x in items:
+        k = interp.call(f, Vec((x,), (None,)))
+        if k is NOTHING:
+            raise LigError(f'{name}: the "key" function returned nothing')
+        keys.append(k)
+    kinds = {type_name(k) for k in keys}
+    if len(kinds) > 1 or not kinds <= {"dec", "str"}:
+        raise LigError(f'{name}: the "key" function must return all dec or all str')
+    if any(type_name(k) == "dec" and k.is_nan() for k in keys):
+        raise LigError(f'{name}: the "key" function returned NaN, which cannot be ordered')
+    return keys
+
+
+def _min_max(interp, name, args, named, pick):
+    _key_arity(name, args)
     items = _elements(name, args[0])
     if not items:
         raise LigError(f"{name}: the vec is empty")
-    _orderable(name, items)
-    best = items[0]
-    for x in items[1:]:
-        if pick(x, best):
-            best = x
-    return best
+    # "key" があれば、結果がいちばん小さい（大きい）要素を返す。同じなら先のもの（#46 A3）
+    keys = _keys(interp, name, named, items)
+    best = 0
+    for i in range(1, len(items)):
+        if pick(keys[i], keys[best]):
+            best = i
+    return items[best]
 
 
-def _min(interp, args):
-    return _min_max("min", args, lambda x, best: x < best)
+def _min(interp, args, named=None):
+    return _min_max(interp, "min", args, named or {}, lambda x, best: x < best)
 
 
-def _max(interp, args):
-    return _min_max("max", args, lambda x, best: x > best)
+def _max(interp, args, named=None):
+    return _min_max(interp, "max", args, named or {}, lambda x, best: x > best)
 
 
 def _sum(interp, args):
@@ -337,16 +367,17 @@ def _sum(interp, args):
     return total
 
 
-def _sort(interp, args):
-    _arity("sort", args, 1)
+def _sort(interp, args, named=None):
+    _key_arity("sort", args)
     v = args[0]
     items = _elements("sort", v)
-    _orderable("sort", items)
+    keys = _keys(interp, "sort", named or {}, items)
+    # 並べ替えは安定。"key" があれば、その結果で並べる（#45 の2）。
+    order = sorted(range(len(items)), key=lambda i: keys[i])
     if isinstance(v, str):
-        return "".join(sorted(v))
-    # 名前付きの要素は、名前と値の組のまま並べ替える。並べ替えは安定。
-    pairs = sorted(zip(v.items, v.names), key=lambda p: p[0])
-    return Vec(tuple(p[0] for p in pairs), tuple(p[1] for p in pairs))
+        return "".join(v[i] for i in order)
+    # 名前付きの要素は、名前と値の組のまま並べ替える。
+    return Vec(tuple(v.items[i] for i in order), tuple(v.names[i] for i in order))
 
 
 def _reverse(interp, args):
@@ -384,10 +415,10 @@ BUILTIN_FUNCTIONS = {
         Builtin("ceil", _ceil),
         Builtin("round", _round),
         Builtin("sqrt", _sqrt),
-        Builtin("min", _min),
-        Builtin("max", _max),
+        Builtin("min", _min, named=("key",)),
+        Builtin("max", _max, named=("key",)),
         Builtin("sum", _sum),
-        Builtin("sort", _sort),
+        Builtin("sort", _sort, named=("key",)),
         Builtin("reverse", _reverse),
         Builtin("random", _random),
         Builtin("randint", _randint),
