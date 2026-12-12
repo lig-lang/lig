@@ -1,0 +1,3 @@
+print("before")
+v = ["x": 1]
+print(tostr(v[x]))
