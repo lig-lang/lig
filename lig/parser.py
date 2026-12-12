@@ -94,20 +94,6 @@ NOT_OPERATOR_NAMES = (
 )
 
 
-def _statement_starts(tokens):
-    """最上位の文の始まりの位置を返す。"""
-    level = 0
-    for i, t in enumerate(tokens):
-        if t.kind == "INDENT":
-            level += 1
-        elif t.kind == "DEDENT":
-            level -= 1
-        elif level == 0 and t.kind not in ("NEWLINE", "EOF") and (
-            i == 0 or tokens[i - 1].kind in ("NEWLINE", "DEDENT")
-        ):
-            yield i
-
-
 def _chunks(tokens, start, end):
     """左辺を値のまとまりに分ける。まとまりは (始め, 終わり, 名前だけか)。
 
@@ -149,108 +135,17 @@ def _skip_group(tokens, i, end):
     return None
 
 
-def scan_value_definitions(tokens, found):
-    """operator の定義がない1つの値だけの演算子の定義を、左辺の形から見分ける（Issue #33）。
-
-    最上位の `左辺 = 右辺` の左辺に、次の形を当てはめる（値は、数・str・名前・
-    `[ ]`・`( )` と、その直後に続く `[ ]` `( )` のまとまり）。
-    - 値 名前 値：中置き（`1 dot 2`、`[] dot []`）
-    - 名前 数か str：前置き（`neg 1`）
-    - 名前だけでない値 名前：後置き（`0 !`、`count([1]) !`）
-    - 名前 名前：演算子になれるのが片方だけならその置き方、両方なら Error
-    置き方が決まれば found（記号 → 置き方）に足す。Error は、その文の位置 → Error で返す。
-    """
-    errors = {}
-    starts = list(_statement_starts(tokens))
-    # = で代入する名前（文の始めの「名前 =」）は変数なので、演算子にはなれない
-    assigned = set()
-    for k in range(len(tokens) - 1):
-        if (
-            tokens[k].kind == "NAME" and tokens[k + 1].kind == "OP" and tokens[k + 1].value == "="
-            and (k == 0 or tokens[k - 1].kind in ("NEWLINE", "INDENT", "DEDENT"))
-        ):
-            assigned.add(tokens[k].value)
-
-    def can_be_operator(name):
-        return name not in NOT_OPERATOR_NAMES and name not in assigned
-
-    def one_value(i, j):
-        c = _chunks(tokens, i, j)
-        return c is not None and len(c) == 1
-
-    def lone_name(i):
-        return tokens[i].kind == "NAME"
-
-    for start in starts:
-        if tokens[start].kind == "NAME" and tokens[start].value in KEYWORDS:
-            continue
-        eq = _top_level_equals(tokens, start)
-        if eq is None or eq - start < 2:
-            continue
-        # 値 名前 値（中置き）
-        infix = [
-            k for k in range(start + 1, eq - 1)
-            if lone_name(k) and can_be_operator(tokens[k].value)
-            and one_value(start, k) and one_value(k + 1, eq)
-        ]
-        if infix:
-            sym = tokens[infix[0]].value
-            if "comparison" not in found.get(sym, ()):  # comparison の定義があれば比較として読む
-                found.setdefault(sym, set()).add("infix")
-            continue
-        if eq - start == 2 and lone_name(start) and lone_name(start + 1):
-            x, y = tokens[start].value, tokens[start + 1].value
-            if x in found or y in found:
-                continue  # 定義済みの演算子があれば、ふつうの読み方で決まる
-            x_ok, y_ok = can_be_operator(x), can_be_operator(y)
-            if x_ok and y_ok:
-                text = tokens_text(tokens[start:_line_end(tokens, eq)])
-                errors[start] = LigError(
-                    f"{text!r} cannot tell which name is the operator: "
-                    f"{x!r} may be a prefix operator, or {y!r} may be a postfix operator",
-                    tokens[start].line,
-                    details=[
-                        f"to make {x!r} a prefix operator, define it first: operator {x} (sym) as (x)",
-                        f"to make {y!r} a postfix operator, define it first: operator (sym) {y} as (x)",
-                    ],
-                )
-            elif x_ok:
-                found.setdefault(x, set()).add("prefix")
-            elif y_ok:
-                found.setdefault(y, set()).add("postfix")
-            continue
-        # 名前 数か str（前置き）
-        if (
-            lone_name(start) and can_be_operator(tokens[start].value)
-            and tokens[start + 1].kind in ("NUMBER", "STRING") and one_value(start + 1, eq)
-        ):
-            found.setdefault(tokens[start].value, set()).add("prefix")
-            continue
-        # 名前だけでない値 名前（後置き）
-        last = eq - 1
-        if (
-            lone_name(last) and can_be_operator(tokens[last].value)
-            and one_value(start, last) and not (last - start == 1 and lone_name(start))
-        ):
-            found.setdefault(tokens[last].value, set()).add("postfix")
-            continue
-        # neg [] = 0：名前の直後の [ ] は取り出しとして読まれるので、前置きにはならない
-        first = tokens[start]
-        if (
-            lone_name(start) and can_be_operator(first.value) and first.value not in found
-            and tokens[start + 1].kind == "DELIM" and tokens[start + 1].value == "["
-            and one_value(start, eq)
-        ):
-            errors[start] = LigError(
-                f"{tokens_text(tokens[start:eq])!r} is read as taking an element of {first.value!r}, "
-                f"so it cannot define an operator",
-                first.line,
-                details=[
-                    f"to make {first.value!r} a prefix operator, define it first: "
-                    f"operator {first.value} (vec) as (x)",
-                ],
-            )
-    return errors
+def _guess_set(token):
+    """Error の文に出す定義の例のために、値の書き方から集合を選ぶ。"""
+    if token.kind == "NUMBER":
+        return "dec"
+    if token.kind == "STRING":
+        return "str"
+    if token.kind == "DELIM" and token.value == "[":
+        return "vec"
+    if token.kind == "NAME":
+        return "bool" if token.value in BUILTIN_CONSTANTS else "sym"
+    return "dec"
 
 
 def _top_level_equals(tokens, start):
@@ -268,20 +163,19 @@ def _top_level_equals(tokens, start):
     return None
 
 
-def _line_end(tokens, i):
-    while tokens[i].kind not in ("NEWLINE", "EOF"):
-        i += 1
-    return i
-
-
 class Parser:
     def __init__(self, tokens):
         self.tokens = tokens
         self.pos = 0
         # 利用者が定義した演算子のうち、語や記号の名前のもの（組み込みの記号は含まない）
         self.user_ops = scan_operators(tokens)
-        # operator の定義がない1つの値だけの定義の左辺から、置き方を見分ける（Issue #33）
-        self.definition_errors = scan_value_definitions(tokens, self.user_ops)
+        # 文の始めの「名前 =」で代入される名前（変数）。演算子の定義を勧める Error の候補にしない
+        self.assigned_names = {
+            tokens[k].value
+            for k in range(len(tokens) - 1)
+            if tokens[k].kind == "NAME" and tokens[k + 1].kind == "OP" and tokens[k + 1].value == "="
+            and (k == 0 or tokens[k - 1].kind in ("NEWLINE", "INDENT", "DEDENT"))
+        }
         self.loop_depth = 0  # break・next を書ける場所か（仕様 7）
         self.function_depth = 0  # return を書ける場所か
         self.control_depth = 0  # if・while・for のブロックの中か（関数を定義できない）
@@ -342,10 +236,62 @@ class Parser:
 
     def parse_statement(self):
         t = self.tok
-        if self.pos in self.definition_errors:
-            raise self.definition_errors[self.pos]
         if t.kind == "NAME" and t.value in KEYWORDS:
             return self.parse_keyword_statement(t)
+        start = self.pos
+        try:
+            return self.parse_simple_statement(t)
+        except LigError as e:
+            better = self.undefined_operator_error(start)
+            if better is not None:
+                raise better from None
+            raise
+
+    def undefined_operator_error(self, start):
+        """1つの値だけの演算子の定義に見える文で、演算子が定義されていなければ、定義を勧める。
+
+        利用者の記号・言葉の1つの値だけの定義には、同じ記号・同じ置き方の operator
+        （比較なら comparison）の定義が必要（仕様 6、Issue #33）。左辺の形は、Error の文に
+        出す定義の例を選ぶためだけに使う（置き方の推測には使わない）。
+        """
+        tokens = self.tokens
+        eq = _top_level_equals(tokens, start)
+        if eq is None or eq - start < 2:
+            return None
+
+        def one_value(i, j):
+            c = _chunks(tokens, i, j)
+            return c is not None and len(c) == 1
+
+        def candidate(k, fixity):
+            t = tokens[k]
+            if t.kind != "NAME" or t.value in NOT_OPERATOR_NAMES or t.value in self.assigned_names:
+                return False
+            known = self.user_ops.get(t.value, set())
+            return not (fixity in known or (fixity == "infix" and "comparison" in known))
+
+        found = None
+        for k in range(start + 1, eq - 1):  # 値 名前 値
+            if candidate(k, "infix") and one_value(start, k) and one_value(k + 1, eq):
+                found = (k, "infix", "operator ({}) {{}} ({}) as (a, b)".format(
+                    _guess_set(tokens[start]), _guess_set(tokens[k + 1])))
+                break
+        if found is None and candidate(start, "prefix") and one_value(start + 1, eq):
+            found = (start, "prefix", f"operator {{}} ({_guess_set(tokens[start + 1])}) as (x)")
+        if found is None and candidate(eq - 1, "postfix") and one_value(start, eq - 1):
+            found = (eq - 1, "postfix", f"operator ({_guess_set(tokens[start])}) {{}} as (x)")
+        if found is None:
+            return None
+        k, fixity, example = found
+        name = tokens[k].value
+        known = self.user_ops.get(name, set())
+        what = "an operator" if not known else f"an {fixity} operator" if fixity == "infix" else f"a {fixity} operator"
+        return LigError(
+            f"{name!r} is not defined as {what}; define it first, e.g. {example.format(name)}",
+            self.tokens[start].line,
+        )
+
+    def parse_simple_statement(self, t):
         expr = self.parse_expression()
         if self.at_op("="):
             line = self.tok.line
