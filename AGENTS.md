@@ -32,6 +32,7 @@
   3. 演算子の定義
   4. 入出力と import
 - テストは `tests/` に置く。仕様の各項目の例をテストにする。
+- lig の処理系やテストを実行するコマンドには、終わらない処理で長く止まらないよう、timeout を付ける（1本のプログラムは 15 秒、全テストは 60 秒を目安とする）。例：`timeout 15 python -m lig prog.lig`、`timeout 60 python -m unittest discover -s tests`。
 
 ## GitHub の運用
 
