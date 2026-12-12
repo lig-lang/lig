@@ -1,4 +1,4 @@
-"""Issue #45 の2：sort に比べるものを渡せる。細部は #46 の推奨案（判断待ち）。"""
+"""Issue #45 の2：sort に比べるものを渡せる。細部は #46 の判断（推奨案のとおり）で固定する。"""
 
 import unittest
 
@@ -48,6 +48,19 @@ class SortKeyTest(LigTestCase):
     def test_empty(self):
         self.assertShows('sort([], "key": count)', "[]")
 
+    def test_descending_with_negated_key(self):
+        # #46 A4：dec なら f で符号を変えて大きい順に書ける。同じ値の順は保つ
+        src = (
+            "function neg(vec) as (p)\n    return 0 - p[1]\n"
+            'v = [["a", 1], ["b", 3], ["c", 1], ["d", 2]]\n'
+            'for p in sort(v, "key": neg)\n    put(p[0])\nprint("")\n'
+        )
+        self.assertOutput(src, "bdac\n")
+
+    def test_str_is_passed_one_character_at_a_time(self):
+        src = 'function k(str) as (c)\n    put(c)\n    return c\nx = sort("cab", "key": k)\nprint("")\nprint(x)\n'
+        self.assertOutput(src, "cab\nabc\n")
+
     def test_key_is_called_once_per_element(self):
         src = (
             "function k(dec) as (n)\n    put(tostr(n))\n    return n\n"
@@ -81,6 +94,23 @@ class SortKeyErrorTest(LigTestCase):
 
     def test_key_returning_nothing(self):
         self.assertLigError('function k(dec) as (n)\n    put("")\nx = sort([1], "key": k)')
+
+    def test_error_inside_key_function_is_an_error(self):
+        # #46 A4：f の中の Error はそのまま Error
+        out, err = run_until_error("function k(dec) as (n)\n    return 1 / 0\nx = sort([1, 2], \"key\": k)")
+        self.assertIn("division by zero", str(err))
+        self.assertEqual(err.line, 2)
+
+    def test_key_function_must_take_one_argument(self):
+        self.assertLigError('function k(dec, dec) as (a, b)\n    return a\nx = sort([1, 2], "key": k)')
+
+    def test_no_descending_option(self):
+        # #46 A4：大きい順の指定はない
+        self.assertLigError('x = sort([1, 2], "key": abs, "reverse": true)')
+        self.assertLigError('x = sort([1, 2], "reverse": true)')
+
+    def test_named_key_before_positional_is_error(self):
+        self.assertLigError('x = sort("key": abs, [1, 2])')
 
     def test_other_builtins_still_reject_named_arguments(self):
         self.assertLigError('x = count([1], "key": abs)')
