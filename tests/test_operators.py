@@ -52,6 +52,12 @@ class ArithmeticTest(LigTestCase):
 
 
 class StringOperatorTest(LigTestCase):
+    def test_too_large_is_error(self):
+        # 処理系の上限を超える大きさは、行番号付きの Error（#66）
+        self.assertLigError('x = "ab" * 9223372036854775807')
+        self.assertLigError("x = [1 .. 9223372036854775807]")
+        self.assertLigError("x = [-9223372036854775807 - 1 .. 9223372036854775807]")
+
     def test_concat(self):
         self.assertPrints('"ab" + "cd"', "abcd")
 
