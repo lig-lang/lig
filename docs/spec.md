@@ -146,9 +146,9 @@ print(suffix(1))   // st: a one-value definition is tried first
 ```
 tries = 0
 
-function playround(dec) as (count)
+function playround(dec) as (n)
     // tries = tries + 1   would be an Error: tries belongs to the outside
-    return count + 1
+    return n + 1
 
 tries = playround(tries)
 ```
