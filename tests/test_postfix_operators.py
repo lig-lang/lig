@@ -1,7 +1,6 @@
 """仕様 6：後置きの演算子と、すべての読み方を試す決まり。仕様 12 の例。
 
-後置きの演算子の定義の書き方（`operator (dec) ! as (n)`）は Issue #26 の O1 で仮に
-決めたもの。決まった書き方が違えば、ここの書き方を直す（確かめる動きは仕様のとおり）。
+#26 の O1・O8・O12 の判断は tests/test_issue26_postfix.py で固定する。
 """
 
 import unittest
@@ -51,12 +50,7 @@ class AllReadingsTest(LigTestCase):
 
 
 class SpecExampleTest(LigTestCase):
-    """仕様 12 の例を動かす。
-
-    例のままだと、最上位の for の変数 n と fact の as の名前 n が #21 の判断
-    （A1・B3）で Error になる（Issue #28）。判断が出るまで、最上位の for の変数を
-    m に変えた形で確かめる。
-    """
+    """仕様 12 の例をそのまま動かす（#28 の判断で、例のままの for n が動く）。"""
 
     def test_whole_example(self):
         src = (
@@ -79,15 +73,15 @@ class SpecExampleTest(LigTestCase):
             "for s in students\n"
             '    print(s[name] + ": " + tostr(s[score]))\n'
             "\n"
-            "for m in [1 .. 15]\n"
-            "    if m % 15 == 0\n"
+            "for n in [1 .. 15]\n"
+            "    if n % 15 == 0\n"
             '        print("FizzBuzz")\n'
-            "    elif m % 3 == 0\n"
+            "    elif n % 3 == 0\n"
             '        print("Fizz")\n'
-            "    elif m % 5 == 0\n"
+            "    elif n % 5 == 0\n"
             '        print("Buzz")\n'
             "    else\n"
-            "        print(tostr(m))\n"
+            "        print(tostr(n))\n"
             "\n"
             "print(tostr(fact(5)))\n"
             "print(tostr([1, 2, 3] dot [4, 5, 6]))\n"

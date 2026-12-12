@@ -24,6 +24,7 @@ class Token:
     kind: str  # NUMBER STRING NAME OP DELIM NEWLINE INDENT DEDENT EOF
     value: object
     line: int
+    text: str = ""  # ソースでの書き方（Error で式を示すときに使う）
 
 
 def _is_word_char(c):
@@ -72,8 +73,10 @@ class _Lexer:
         i = self.pos + offset
         return self.src[i] if i < len(self.src) else ""
 
-    def add(self, kind, value=None):
-        self.tokens.append(Token(kind, value, self.line))
+    def add(self, kind, value=None, text=None):
+        if text is None:
+            text = value if isinstance(value, str) else ""
+        self.tokens.append(Token(kind, value, self.line, text))
 
     def run(self):
         while self.pos < len(self.src):
@@ -168,6 +171,7 @@ class _Lexer:
         self.pos += 1
 
     def read_string(self):
+        start = self.pos
         self.pos += 1  # 開きの "
         chars = []
         while True:
@@ -187,7 +191,7 @@ class _Lexer:
                 continue
             chars.append(c)
             self.pos += 1
-        self.add("STRING", "".join(chars))
+        self.add("STRING", "".join(chars), text=self.src[start:self.pos])
 
     def read_escape(self):
         nxt = self.peek(1)
@@ -224,7 +228,7 @@ class _Lexer:
             value = parse_number(word)
             if value is None:
                 self.error(f"invalid number {word!r}")
-            self.add("NUMBER", value)
+            self.add("NUMBER", value, text=word)
         elif word in SYMBOL_OPERATORS or word in WORD_OPERATORS:
             self.add("OP", word)
         elif first in "+-":

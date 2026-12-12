@@ -30,6 +30,59 @@ def parse(source):
     return Parser(tokenize(source)).parse_program()
 
 
+def tokens_text(tokens):
+    """字句の並びを、ソースに近い形の文字列にする（Error で式を示すため）。"""
+    out = []
+    prev = None
+    for t in tokens:
+        text = t.text or str(t.value)
+        if prev is not None:
+            no_space = (
+                prev.kind == "DELIM" and prev.value in "(["
+                or t.kind == "DELIM" and t.value in ")],:"
+                or t.kind == "DELIM" and t.value in "(["
+                and (prev.kind in ("NAME", "NUMBER", "STRING") or prev.kind == "DELIM" and prev.value in ")]")
+            )
+            if not no_space:
+                out.append(" ")
+        out.append(text)
+        prev = t
+    return "".join(out)
+
+
+OPERATOR_NODES = (ast.Binary, ast.Unary, ast.OpCall, ast.Compare, ast.Logical, ast.Not)
+
+
+def render_reading(node, tokens, top=True):
+    """読み方の1つを、演算子のまとまりごとに括弧を付けて文字列にする（仕様 6）。"""
+    if not isinstance(node, OPERATOR_NODES):
+        if node.span is not None:
+            return tokens_text(tokens[node.span[0]:node.span[1]])
+        return "…"
+    r = lambda child: render_reading(child, tokens, top=False)
+    if isinstance(node, ast.Binary):
+        text = f"{r(node.left)} {node.op} {r(node.right)}"
+    elif isinstance(node, ast.Unary):
+        text = f"{node.op} {r(node.operand)}"
+    elif isinstance(node, ast.OpCall):
+        if node.fixity == "infix":
+            text = f"{r(node.operands[0])} {node.symbol} {r(node.operands[1])}"
+        elif node.fixity == "prefix":
+            text = f"{node.symbol} {r(node.operands[0])}"
+        else:
+            text = f"{r(node.operands[0])} {node.symbol}"
+    elif isinstance(node, ast.Compare):
+        parts = [r(node.operands[0])]
+        for op, operand in zip(node.ops, node.operands[1:]):
+            parts += [op, r(operand)]
+        text = " ".join(parts)
+    elif isinstance(node, ast.Logical):
+        text = f"{r(node.left)} {node.op} {r(node.right)}"
+    else:
+        text = f"not {r(node.operand)}"
+    return text if top else f"({text})"
+
+
 def scan_operators(tokens):
     """実行前の登録のため、最上位の `operator` の定義から、記号と置き方を集める。
 
@@ -415,7 +468,7 @@ class Parser:
         """後置きにも中置きにもなれる記号があれば、すべての読み方を試す（仕様 6）。
 
         構文として式の終わりまで読めた読み方が1通りならそれを使い、2通り以上なら
-        括弧を求める Error にする（#26 の O8、仮）。そのような記号がなければ、
+        括弧を求める Error にする（仕様 6）。そのような記号がなければ、
         今までどおり1回だけ読む。
         """
         start = self.pos
@@ -444,8 +497,6 @@ class Parser:
                     error = LigError(f"unexpected {self.describe(self.tok)}", self.tok.line)
                 if error is None:
                     successes.append((result, self.pos))
-                    if len(successes) > 1:
-                        break
                 elif first_error is None:
                     first_error = error
                 fixed = dict(choices)
@@ -458,9 +509,18 @@ class Parser:
                 result, self.pos = successes[0]
                 return result
             if len(successes) > 1:
+                # 括弧を付けた読み方の候補をすべて示す（仕様 6）
+                text = tokens_text(self.tokens[start:successes[0][1]])
+                readings = []
+                # 試した順の逆（中置きとして読んだものが先）に並べる
+                for result, _ in reversed(successes):
+                    shown = render_reading(result, self.tokens)
+                    if shown not in readings:
+                        readings.append(shown)
                 raise LigError(
-                    "this expression can be read in more than one way; add parentheses",
+                    f"{text!r} can be read in more than one way; add parentheses",
                     self.tokens[start].line,
+                    details=readings,
                 )
             raise first_error
         finally:
@@ -542,21 +602,22 @@ class Parser:
         return base
 
     def parse_postfix(self):
+        start = self.pos
         expr = self.parse_primary()
         after_postfix_op = False
         while True:
             if after_postfix_op and (self.at("DELIM", "[") or self.at("DELIM", "(")):
-                # 後置きの演算子の直後に、括弧なしで取り出しや呼び出しは続けない（#26 の O12、仮）
+                # 後置きの演算子の直後に、括弧なしで取り出しや呼び出しは続けない（仕様 6）
                 return expr
             if self.at("DELIM", "["):
                 line = self.advance().line
                 index = self.parse_index()
                 self.expect("DELIM", "]")
-                expr = ast.Index(expr, index, line=line)
+                expr = ast.Index(expr, index, line=line, span=(start, self.pos))
             elif self.at("DELIM", "("):
                 line = self.advance().line
                 elements = self.parse_elements(")")
-                expr = ast.Call(expr, ast.Vector(elements, line=line), line=line)
+                expr = ast.Call(expr, ast.Vector(elements, line=line), line=line, span=(start, self.pos))
             elif self.at_user_op("postfix") and self.read_as_postfix():
                 # 強さ1：利用者が定義した後置きの演算子（左から結合する）
                 t = self.advance()
@@ -584,12 +645,13 @@ class Parser:
 
     def parse_primary(self):
         t = self.tok
+        here = (self.pos, self.pos + 1)
         if t.kind == "NUMBER":
             self.advance()
-            return ast.Number(t.value, line=t.line)
+            return ast.Number(t.value, line=t.line, span=here)
         if t.kind == "STRING":
             self.advance()
-            return ast.String(t.value, line=t.line)
+            return ast.String(t.value, line=t.line, span=here)
         if t.kind == "NAME":
             if t.value in NOT_YET:
                 self.error(f"{t.value!r} is not implemented yet")
@@ -599,10 +661,12 @@ class Parser:
                 # 演算子は値ではない（仕様 6）
                 self.error(f"the operator {t.value!r} cannot be used as a value")
             self.advance()
-            return ast.Name(t.value, line=t.line)
+            return ast.Name(t.value, line=t.line, span=here)
         if t.kind == "DELIM" and t.value == "[":
+            start = self.pos
             self.advance()
-            return ast.Vector(self.parse_elements("]"), line=t.line)
+            elements = self.parse_elements("]")
+            return ast.Vector(elements, line=t.line, span=(start, self.pos))
         if t.kind == "DELIM" and t.value == "(":
             self.advance()
             expr = self.parse_expression()
