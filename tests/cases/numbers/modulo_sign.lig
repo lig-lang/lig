@@ -1,0 +1,4 @@
+print(tostr(-7 % 3))
+print(tostr(7 % -3))
+print(tostr(7.5 % -2))
+print(tostr(7 % 3))

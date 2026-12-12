@@ -1,0 +1,3 @@
+print(tostr(tostr(1234567, "sep": ",")))
+print(tostr(tostr(-1234.5, "digits": 2, "sep": ",")))
+print(tostr(tostr(999.996, "digits": 2, "sep": ",")))

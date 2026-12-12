@@ -1,0 +1,6 @@
+print(tostr(tostr(0.5, "digits": 2)))
+print(tostr(tostr(0.125, "digits": 2)))
+print(tostr(tostr(2.5, "digits": 0)))
+print(tostr(tostr(2.675, "digits": 2)))
+print(tostr(tostr(3, "digits": 2)))
+print(tostr(tostr(-0.001, "digits": 2)))
