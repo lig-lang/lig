@@ -8,22 +8,22 @@ from support import LigTestCase
 class VectorLiteralTest(LigTestCase):
     def test_literals(self):
         self.assertShows("[5, 2, 9]", "[5, 2, 9]")
-        self.assertShows("[x: 3, y: 4]", "[x: 3, y: 4]")
+        self.assertShows('["x": 3, "y": 4]', '["x": 3, "y": 4]')
         self.assertShows("[[1, 2], [3]]", "[[1, 2], [3]]")
         self.assertShows("[]", "[]")
 
     def test_multiline_with_trailing_comma(self):
         src = (
             "students = [\n"
-            '    [name: "Tanaka", score: 80],\n'
-            '    [name: "Sato", score: 92],\n'
+            '    ["name": "Tanaka", "score": 80],\n'
+            '    ["name": "Sato", "score": 92],\n'
             "]\n"
             "print(tostr(count(students)))"
         )
         self.assertOutput(src, "2\n")
 
     def test_duplicate_names_are_error(self):
-        self.assertLigError("a = [x: 1, x: 2]")
+        self.assertLigError('a = ["x": 1, "x": 2]')
 
 
 class AccessTest(LigTestCase):
@@ -32,10 +32,10 @@ class AccessTest(LigTestCase):
         self.assertShows("[5, 2, 9][2]", "9")
 
     def test_named_access(self):
-        self.assertOutput("point = [x: 3, y: 4]\nprint(tostr(point[y]))", "4\n")
+        self.assertOutput('point = ["x": 3, "y": 4]\nprint(tostr(point["y"]))', "4\n")
 
     def test_named_elements_have_numbers(self):
-        self.assertOutput("point = [x: 3, y: 4]\nprint(tostr(point[1]))", "4\n")
+        self.assertOutput('point = ["x": 3, "y": 4]\nprint(tostr(point[1]))', "4\n")
 
     def test_negative_index(self):
         self.assertShows("[5, 2, 9][-1]", "9")
@@ -48,7 +48,7 @@ class AccessTest(LigTestCase):
     def test_out_of_range_is_error(self):
         self.assertLigError("x = [1, 2][2]")
         self.assertLigError('x = "ab"[5]')
-        self.assertLigError("x = [x: 1][y]")
+        self.assertLigError('x = ["x": 1]["y"]')
 
     def test_non_integer_index_is_error(self):
         self.assertLigError("a = [1, 2]\nx = a[1.5]")

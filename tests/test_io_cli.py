@@ -34,12 +34,12 @@ class IoCliTest(unittest.TestCase):
         r = run_in(self.dir, """\
 // read numbers line by line and print the total
 lines = readlines("numbers.txt")
-if not lines[ok]
-    warn("could not read: " + lines[reason])
+if not lines["ok"]
+    warn("could not read: " + lines["reason"])
     exit(1)
 
 total = 0
-for line in lines[value]
+for line in lines["value"]
     if cantodec(line)
         total = total + todec(line)
     else
@@ -53,7 +53,7 @@ print("total: " + tostr(total))
         # #36 I1
         os.mkdir(os.path.join(self.dir, "sub"))
         r = run_in(self.dir, 'print(tostr(writefile("sub/o.txt", "x")))\nprint(tostr(exists("sub/o.txt")))')
-        self.assertEqual(r.stdout, b"[ok: true]\ntrue\n")
+        self.assertEqual(r.stdout, b"[\"ok\": true]\ntrue\n")
         with open(os.path.join(self.dir, "sub", "o.txt"), "rb") as f:
             self.assertEqual(f.read(), b"x")
 
@@ -72,7 +72,7 @@ print("total: " + tostr(total))
         self.assertEqual(r.stdout.decode(), "3\na\ufffdb\n")
 
     def test_input_from_stdin(self):
-        r = run_in(self.dir, 'name = input("name? ")\nprint("hi " + name[value])', stdin="花子\r\n".encode())
+        r = run_in(self.dir, 'name = input("name? ")\nprint("hi " + name["value"])', stdin="花子\r\n".encode())
         self.assertEqual(r.stdout.decode(), "name? hi 花子\n")
 
     def test_output_is_utf8(self):
@@ -129,7 +129,7 @@ class FlushTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             os.mkfifo(os.path.join(d, "gate"))
             with open(os.path.join(d, "main.lig"), "w") as f:
-                f.write(f'{call}\nr = readfile("gate")\nprint(r[value])\n')
+                f.write(f'{call}\nr = readfile("gate")\nprint(r["value"])\n')
             p = subprocess.Popen(
                 [sys.executable, "-m", "lig", "main.lig"], cwd=d,
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=self.env(),

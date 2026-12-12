@@ -29,27 +29,27 @@ def outcome(source):
 
 
 class AElementNameFromVariableTest(LigTestCase):
-    def test_variable_holding_symbol_names_element(self):
-        self.assertOutput("k = x\np = [k: 3]\nprint(tostr(p[x]))", "3\n")
-        self.assertOutput("k = x\nprint(tostr([k: 3]))", "[x: 3]\n")
+    # #41 で要素の名前は str だけになった。変数に入れた str も名前にできる。
+    def test_variable_holding_str_names_element(self):
+        self.assertOutput('k = "x"\np = [k: 3]\nprint(tostr(p["x"]))', "3\n")
+        self.assertOutput('k = "x"\nprint(tostr([k: 3]))', '["x": 3]\n')
 
-    def test_variable_holding_non_symbol_is_error(self):
+    def test_variable_holding_non_str_is_error(self):
         self.assertLigError("k = 1\np = [k: 3]")
-        self.assertLigError('k = "x"\np = [k: 3]')
+        self.assertLigError("k = x\np = [k: 3]")
 
-    def test_variable_used_as_name_is_not_symbol_use(self):
-        # 変数を : の左に書いても記号として使ったことにはならず、実行前の Error はない。
-        self.assertOutput('k = x\np = [k: 1]\nk = y\nprint(tostr([k: 2]))', "[y: 2]\n")
+    def test_variable_name_changes_with_its_value(self):
+        self.assertOutput('k = "x"\np = [k: 1]\nk = "y"\nprint(tostr([k: 2]))', '["y": 2]\n')
 
-    def test_name_that_is_not_variable_is_its_own_symbol(self):
-        self.assertOutput("print(tostr([x: 3]))", "[x: 3]\n")
+    def test_name_that_is_not_variable_is_symbol_and_error(self):
+        self.assertLigError("print(tostr([x: 3]))")
 
     def test_named_argument_name_from_variable(self):
         # 組み込みの関数は名前付きで受け取らない。名前の計算は通り、受け取りで Error。
-        out, err = run_until_error('k = h\nprint(k: "a")')
+        out, err = run_until_error('k = "h"\nprint(k: "a")')
         self.assertIn("named", str(err))
         out, err = run_until_error('k = 1\nprint(k: "a")')
-        self.assertIn("must be sym", str(err))
+        self.assertIn("must be str", str(err))
 
 
 class BUnassignedVariableAtRunTimeTest(LigTestCase):
@@ -62,11 +62,11 @@ class BUnassignedVariableAtRunTimeTest(LigTestCase):
 class CCanToStrNestedTest(LigTestCase):
     def test_nested_func_is_false(self):
         self.assertShows("cantostr([print])", "false")
-        self.assertShows("cantostr([1, [x: [tostr]]])", "false")
+        self.assertShows('cantostr([1, ["x": [tostr]]])', "false")
         self.assertLigError("x = tostr([1, print])")
 
     def test_without_func_is_true(self):
-        self.assertShows('cantostr([1, "a", [x: true, y: foo]])', "true")
+        self.assertShows('cantostr([1, "a", ["x": true, "y": foo]])', "true")
 
 
 class DExactModuloTest(LigTestCase):

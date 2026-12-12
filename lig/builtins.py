@@ -5,7 +5,7 @@ from decimal import Decimal
 from . import numbers
 from .errors import LigError
 from .io_builtins import IO_FUNCTIONS, flush
-from .values import NOTHING, Builtin, Sym, Vec, type_name
+from .values import NOTHING, Builtin, Vec, type_name
 
 
 def _arity(name, args, n):
@@ -18,7 +18,7 @@ def _expect(name, value, *types):
         raise LigError(f"{name}: expected {' or '.join(types)}, got {type_name(value)}")
 
 
-def _quote(s):
+def quote_str(s):
     out = []
     for ch in s:
         out.append({"\n": "\\n", "\t": "\\t", "\r": "\\r", "\\": "\\\\", '"': '\\"'}.get(ch, ch))
@@ -32,7 +32,7 @@ def to_str(v, nested=False):
         return numbers.dec_to_str(v)
     if t == "str":
         # ベクトルの中の str は "..." で囲む（仕様 3）。
-        return _quote(v) if nested else v
+        return quote_str(v) if nested else v
     if t == "bool":
         return "true" if v else "false"
     if t == "sym":
@@ -41,7 +41,8 @@ def to_str(v, nested=False):
         parts = []
         for name, item in zip(v.names, v.items):
             text = to_str(item, nested=True)
-            parts.append(f"{name}: {text}" if name is not None else text)
+            # 名前も "..." で囲む（仕様 3、#41）
+            parts.append(f"{quote_str(name)}: {text}" if name is not None else text)
         return "[" + ", ".join(parts) + "]"
     raise LigError("tostr: a func cannot be converted to str")
 
@@ -88,7 +89,7 @@ def _todec(interp, args):
     _expect("todec", args[0], "str")
     value = numbers.parse_number(args[0])
     if value is None:
-        raise LigError(f"todec: cannot read {_quote(args[0])} as a number")
+        raise LigError(f"todec: cannot read {quote_str(args[0])} as a number")
     return value
 
 
@@ -119,12 +120,13 @@ def _set(interp, args):
         _one_char("set", value)
         i = resolve_position(target, n)
         return target[:i] + value + target[i + 1:]
-    if isinstance(n, Sym):
-        i = target.index_of_name(n.name)
+    if isinstance(n, str):
+        # 名前は str で指す（仕様 4、#41）
+        i = target.index_of_name(n)
         if i is None:
-            raise LigError(f"set: no element named {n.name}")
+            raise LigError(f"set: no element named {quote_str(n)}")
     else:
-        _expect("set", n, "dec", "sym")
+        _expect("set", n, "dec", "str")
         i = resolve_position(target, n)
     items = list(target.items)
     items[i] = value
@@ -160,7 +162,7 @@ def _find(interp, args):
     s, t = _str_args("find", args, 2)
     i = s.find(t)
     if i < 0:
-        raise LigError(f"find: {_quote(t)} is not in the str; check with contains first")
+        raise LigError(f"find: {quote_str(t)} is not in the str; check with contains first")
     return Decimal(i)
 
 
