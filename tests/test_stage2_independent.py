@@ -85,10 +85,18 @@ SUCCESS = [
         for elem in [3, 1, 2]
             print(tostr(elem))
     ''', "3\n1\n2\n"),
-    ("for_descending", '''
+    ("for_descending_is_empty", '''
         for n in [3 .. 1]
             print(tostr(n))
+        for n in reverse([1 .. 3])
+            print(tostr(n))
     ''', "3\n2\n1\n"),
+    ("for_empty_vector_indices", '''
+        a = []
+        for i in [0 .. count(a) - 1]
+            print("wrong")
+        print("end")
+    ''', "end\n"),
     ("for_empty", '''
         for item in []
             print("wrong")

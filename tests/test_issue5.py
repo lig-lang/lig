@@ -105,9 +105,11 @@ class Item5RangeAndSpreadPlacementTest(LigTestCase):
 
 
 class Item6RangeAccessTest(LigTestCase):
-    def test_reverse(self):
-        self.assertPrints('"abcde"[3 .. 1]', "dcb")
-        self.assertShows("[1, 2, 3][2 .. 0]", "[3, 2, 1]")
+    def test_start_after_end_is_empty(self):
+        # .. は逆順にしない（#45 の3）。逆順は reverse を使う。
+        self.assertPrints('"abcde"[3 .. 1]', "")
+        self.assertShows("[1, 2, 3][2 .. 0]", "[]")
+        self.assertPrints('reverse("abcde"[1 .. 3])', "dcb")
 
     def test_negative_ends(self):
         self.assertShows("[1, 2, 3][0 .. -1]", "[1, 2, 3]")
