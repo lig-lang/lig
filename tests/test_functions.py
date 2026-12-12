@@ -27,6 +27,32 @@ class DefinitionTest(LigTestCase):
         src = "x = 2\nf(1) = x * 10\nx = 3\nprint(tostr(f(1)))"
         self.assertOutput(src, "20\n")
 
+    def test_one_value_definition_matches_by_equality(self):
+        # 整数と実数も == で比べるので、f(1) の定義は f(1.0) にも使う（#58 の判断）
+        src = (
+            'f(1) = "one"\n'
+            "function f(num) as (n)\n"
+            '    return "other"\n'
+            "print(f(1))\n"
+            "print(f(1.0))\n"
+            "print(f(1.5))\n"
+        )
+        self.assertOutput(src, "one\none\nother\n")
+
+    def test_outer_memo_is_shared_by_integer_and_real(self):
+        # outer f(v) で足した定義も == で選ぶ。先に呼んだほうの結果が返る（#58 の判断）
+        src = (
+            "function f(num) as (n)\n"
+            "    answer = n * 2\n"
+            "    outer f(n) = answer\n"
+            "    return answer\n"
+            "print(tostr(f(2)))\n"
+            "print(tostr(f(2.0)))\n"
+            "print(tostr(f(3.0)))\n"
+            "print(tostr(f(3)))\n"
+        )
+        self.assertOutput(src, "4\n4\n6.0\n6.0\n")
+
     def test_overloads_by_set_first_match(self):
         src = (
             'function show(num) as (x)\n    return "num"\n'
