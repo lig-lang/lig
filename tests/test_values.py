@@ -159,6 +159,12 @@ class ToStrTest(LigTestCase):
         self.assertShows("1.5e-7", "1.5e-7")
         self.assertShows("-2.5e20", "-2.5e20")
 
+    def test_nearest_of_the_shortest(self):
+        # いちばん短い並びが複数あるときは、実際の値にいちばん近いもの（#68）
+        self.assertShows("5e-324", "5e-324")
+        self.assertShows("4e-324", "5e-324")
+        self.assertShows("1e23", "1e23")
+
     def test_bool(self):
         self.assertShows("1 == 1", "true")
         self.assertShows("1 == 2", "false")
