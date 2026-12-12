@@ -65,8 +65,8 @@ class WithDefinitionTest(LigTestCase):
         self.assertOutput("1 dot 2 = 3\n" + DOT + "print(tostr([1 dot 2, 5 dot 5]))", "[3, 0]\n")
 
     def test_definition_before_value_definition(self):
-        # 先に定義したものから使うので、operator が先なら operator が使われる
-        self.assertOutput(DOT + "1 dot 2 = 3\nprint(tostr(1 dot 2))", "0\n")
+        # 1つの値だけの定義を先に探すので、operator が先に書いてあっても値の定義が使われる（#45 の1）
+        self.assertOutput(DOT + "1 dot 2 = 3\nprint(tostr(1 dot 2))", "3\n")
 
     def test_prefix_with_brackets_is_prefix(self):
         src = "neg [] = 0\noperator neg (vec) as (v)\n    return 1\nprint(tostr([neg [], neg [5]]))"
