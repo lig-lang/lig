@@ -51,6 +51,7 @@
   - `timeout 300 cargo clippy --all-targets -- -D warnings`
   - `timeout 300 cargo test`
   - `timeout 300 cargo build --release`
+- Rust 版の出力は、差分テスト（`tests/difftest.py`）で Python 版と比べる。まだ違ってよいプログラムは `rust/known-differences.txt` に置き、`rust/known-failures.txt` と同じく段階ごとに減らす。例：`timeout 300 python tests/difftest.py --candidate rust/target/release/lig --known rust/known-differences.txt`。
 - Rust 版で言語に依存しないテストと examples を動かすときは、リポジトリの最上位で `LIG_TEST_COMMAND` に実行ファイルを指す。例：`LIG_TEST_COMMAND=rust/target/release/lig timeout 60 python -m unittest tests/test_cases.py`。
 
 ### 作り直しの間の決まり（#69）
