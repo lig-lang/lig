@@ -1,7 +1,7 @@
 """組み込みの関数。入出力の関数は io_builtins にある。"""
 
 import unicodedata
-from decimal import Context, Decimal
+from decimal import Decimal
 
 from . import numbers
 from .errors import LigError
@@ -48,31 +48,48 @@ def to_str(v, nested=False):
     raise LigError("tostr: a func cannot be converted to str")
 
 
-# 番号を正確に足し引きするための文脈。decimal128 の整数（10^6145 未満）を丸めずに扱える。
-_EXACT = Context(prec=7000, Emax=10000, Emin=-10000)
-
-
-def position_of(target, n, what="index"):
-    """dec の番号を 0 から数えた位置（dec）にする。負の番号は後ろから数える。
-
-    範囲は確かめず、大きな数も丸めずに扱う。範囲での取り出しで、空になるかを
-    大きさの検査より先に決めるために使う（仕様 4、#45 の3）。
-    """
-    if not numbers.is_integer(n):
-        raise LigError(f"{what} must be an integer, got {numbers.dec_to_str(n)}")
-    if n < 0:
-        length = len(target.items) if isinstance(target, Vec) else len(target)
-        return _EXACT.add(n, Decimal(length))
-    return n
-
-
 def resolve_position(target, n, what="index"):
     """dec の番号を 0 から数えた位置にする。負の番号は後ろから数える。範囲の外は Error。"""
-    i = position_of(target, n, what)
+    if not numbers.is_integer(n):
+        raise LigError(f"{what} must be an integer, got {numbers.dec_to_str(n)}")
+    i = numbers.to_int(n)
+    if i is None:
+        raise LigError(f"{what} {numbers.dec_to_str(n)} is out of range")
     length = len(target.items) if isinstance(target, Vec) else len(target)
+    if i < 0:
+        i += length
     if not 0 <= i < length:
         raise LigError(f"{what} {numbers.dec_to_str(n)} is out of range (length {length})")
-    return int(i)
+    return i
+
+
+def slice_is_empty(target, start, end, what="index"):
+    """範囲での取り出しが空か（仕様 4、#45 の3）。
+
+    後ろから数える番号を前からの番号に直した後で、始めが終わりより大きければ空。
+    番号がどれほど大きくても、大きな数の計算はせず、比べるだけで決める。
+    （後ろから数えて先頭より前に出る番号は、どれも「0 より前」として比べる。）
+    """
+    for n in (start, end):
+        if not numbers.is_integer(n):
+            raise LigError(f"{what} must be an integer, got {numbers.dec_to_str(n)}")
+    length = len(target.items) if isinstance(target, Vec) else len(target)
+
+    def position(n):
+        if n >= 0:
+            return n
+        if n >= -length:
+            return numbers.to_int(n) + length
+        return None  # 先頭より前
+
+    i, j = position(start), position(end)
+    if i is None and j is None:
+        return start > end  # どちらも同じだけずらすので、元の番号で比べてよい
+    if i is None:
+        return False  # 始めが先頭より前、終わりは 0 以上
+    if j is None:
+        return True  # 終わりが先頭より前、始めは 0 以上
+    return i > j
 
 
 def _print(interp, args):
