@@ -26,6 +26,7 @@ class Assign(Node):
     name: str
     value: Node
     exported: bool = field(kw_only=True, default=False)
+    outer: bool = field(kw_only=True, default=False)  # outer 名前 = 式（仕様 5、#45）
 
 
 @dataclass(slots=True)
@@ -184,6 +185,7 @@ class ValueDef(Node):
     name: str
     args: Vector
     value: Node
+    outer: bool = field(kw_only=True, default=False)  # outer 関数名(値) = 式（仕様 5、#45）
 
 
 @dataclass(slots=True)

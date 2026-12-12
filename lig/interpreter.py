@@ -285,7 +285,10 @@ class Interpreter:
     def execute(self, stmt):
         try:
             if isinstance(stmt, ast.Assign):
-                self.assign(stmt.name, self.value(stmt.value))
+                if stmt.outer:
+                    self.assign_outer(stmt.name, self.value(stmt.value))
+                else:
+                    self.assign(stmt.name, self.value(stmt.value))
             elif isinstance(stmt, ast.ExprStmt):
                 self.evaluate(stmt.expr)
             elif isinstance(stmt, ast.If):
@@ -303,7 +306,11 @@ class Interpreter:
             elif isinstance(stmt, ast.ValueDef):
                 # 左辺の引数も右辺も、その場で計算する（仕様 5）。
                 args = self.eval_Vector(stmt.args)
-                self.define(stmt.name, ("value", args.items, self.value(stmt.value)))
+                definition = ("value", args.items, self.value(stmt.value))
+                if stmt.outer:
+                    self.define_outer(stmt.name, definition)
+                else:
+                    self.define(stmt.name, definition)
             elif isinstance(stmt, (ast.OperatorDef, ast.OpValueDef)):
                 pass  # 実行前に登録済み
             elif isinstance(stmt, ast.Return):
@@ -369,17 +376,24 @@ class Interpreter:
     def assign(self, name, value):
         if name in RESERVED:
             raise LigError(f"{name!r} is a built-in name and cannot be a variable")
-        # 関数の中から外の変数は書き換えられない（仕様 5、#45 の7）。実行前の検査で
-        # 外の変数への `=` は Error になっているので、名前は必ず今の範囲の変数である。
+        # outer なしの `=` は今の範囲の変数を定める。外の名前への `=` は、実行前の
+        # 検査で Error になっている（仕様 5、#45 の7）。
         self.frame.values[name] = value
 
-    def define(self, name, definition):
-        """関数の定義を足す。定義の文を実行した時点で有効になる（仕様 5）。
+    def assign_outer(self, name, value):
+        """`outer 名前 = 式`：いちばん近い外側の範囲で名前を定め直す（仕様 5、#45 の7）。"""
+        f = self.frame.parent
+        while name not in f.scope.variables or name in f.scope.loop_variables:
+            f = f.parent
+        f.values[name] = value
 
-        その名前の関数を持つ範囲に足す。関数の中の1つの値だけの定義で、同じ名前の
-        関数が外にあれば、外の関数に足す（メモ化、#45）。
-        """
-        f = self.frame
+    def define(self, name, definition):
+        """関数の定義を、今の範囲に足す。定義の文を実行した時点で有効になる（仕様 5）。"""
+        self.frame.definitions.setdefault(name, []).append(definition)
+
+    def define_outer(self, name, definition):
+        """`outer 関数名(値) = 式`：外の関数に定義を足す（メモ化、仕様 5、#45 の7）。"""
+        f = self.frame.parent
         while name not in f.scope.functions:
             f = f.parent
         f.definitions.setdefault(name, []).append(definition)

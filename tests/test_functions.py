@@ -130,8 +130,8 @@ class ScopeTest(LigTestCase):
         )
         self.assertOutput(src, "15\n")
 
-    def test_outer_variable_is_not_writable(self):
-        # 関数の中から外の変数は書き換えられない。実行前の Error（#45 の7）
+    def test_outer_variable_needs_outer_to_write(self):
+        # 外の名前に outer なしで書くと実行前の Error（#45 の7）
         src = (
             'print("a")\n'
             "total = 0\n"
@@ -140,7 +140,17 @@ class ScopeTest(LigTestCase):
         )
         out, err = run_until_error(src)
         self.assertEqual(out, "")
-        self.assertIn("outer variable 'total'", str(err))
+        self.assertIn("outer total", str(err))
+
+    def test_outer_variable_is_written_with_outer(self):
+        src = (
+            "total = 0\n"
+            "function add(dec) as (n)\n"
+            "    outer total = total + n\n"
+            "add(5)\nadd(6)\n"
+            "print(tostr(total))\n"
+        )
+        self.assertOutput(src, "11\n")
 
     def test_outer_means_where_the_function_is_written(self):
         # g の中の y は、g を書いた場所（最上位）の外側から探す。呼んだ f の中の y ではない。

@@ -9,6 +9,7 @@ from .lexer import tokenize
 KEYWORDS = {
     "if", "elif", "else", "while", "for", "in", "break", "next",
     "return", "function", "operator", "comparison", "import", "export", "as",
+    "outer",
 }
 
 # 引数で範囲を示す集合（仕様 3）。
@@ -457,7 +458,27 @@ class Parser:
             self.error("import can be written only at the beginning of the file", t.line)
         if word == "export":
             return self.parse_export()
+        if word == "outer":
+            return self.parse_outer()
         self.error(f"unexpected {word!r}")
+
+    def parse_outer(self):
+        """`outer 名前 = 式` と `outer 関数名(値) = 式`（仕様 5、#45 の7）。"""
+        line = self.advance().line  # outer
+        if self.at_op("=") or self.at("DELIM", "(") or self.at("DELIM", "["):
+            self.error("'outer' is a keyword and cannot be used as a name", line)
+        if self.function_depth == 0:
+            self.error(
+                "outer can be used only inside a function, operator or comparison", line
+            )
+        t = self.tok
+        stmt = None
+        if t.kind == "NAME" and t.value not in KEYWORDS:
+            stmt = self.parse_statement()
+        if not isinstance(stmt, (ast.Assign, ast.ValueDef)):
+            self.error("outer needs name = value or f(values) = value", line)
+        stmt.outer = True
+        return stmt
 
     def parse_export(self):
         """`export` を付けた定義（仕様 11、#36 M7・M8）。"""

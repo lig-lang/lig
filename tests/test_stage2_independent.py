@@ -280,6 +280,23 @@ SUCCESS = [
         print(tostr(g(3)))
         print(tostr(x))
     ''', "3\n30\nx\n"),
+    ("outer_write_with_outer", '''
+        total = 7
+        function add(dec) as (n)
+            outer total = total + n
+            return total
+        print(tostr(add(2)))
+        print(tostr(total))
+    ''', "9\n9\n"),
+    ("outer_memo", '''
+        function fib(dec) as (n)
+            if n < 2
+                return n
+            answer = fib(n - 1) + fib(n - 2)
+            outer fib(n) = answer
+            return answer
+        print(tostr(fib(80)))
+    ''', "23416728348467685\n"),
     ("outer_declared_later", '''
         function f(dec) as (n)
             return x + n
@@ -310,7 +327,7 @@ SUCCESS = [
     ("exact_args_immediate", "x = 1\nf(x) = 9\nx = 2\nprint(tostr(f(1)))", "9\n"),
     ("exact_no_args", "f() = 3\nprint(tostr(f()))", "3\n"),
     ("alias_updates", "function f(dec) as (n)\n    return n\ng = f\nfunction f(str) as (s)\n    return s\nprint(g(\"ok\"))\nprint(tostr(f == g))", "ok\ntrue\n"),
-    ("nested_function", "function outer(dec) as (n)\n    function inner(dec) as (m)\n        return n + m\n    return inner(2)\nprint(tostr(outer(3)))\nprint(tostr(inner))", "5\ninner\n"),
+    ("nested_function", "function wrap(dec) as (n)\n    function inner(dec) as (m)\n        return n + m\n    return inner(2)\nprint(tostr(wrap(3)))\nprint(tostr(inner))", "5\ninner\n"),
     ("deep_recursion", "function f(dec) as (n)\n    if n == 0\n        return 0\n    return f(n - 1)\nprint(tostr(f(10000)))", "0\n"),
 ]
 
@@ -358,6 +375,11 @@ ERRORS = [
     ("outer_write", 'print("a")\ntotal = 7\nfunction add(dec) as (n)\n    total = total + n\n    return total', ""),
     ("outer_write_declared_later", 'print("a")\nfunction f(dec) as (n)\n    x = n\n    return x\nx = 1', ""),
     ("outer_write_nested", 'function f()\n    y = 1\n    function g()\n        y = 2\n    return y', ""),
+    ("outer_missing_name", 'print("a")\nfunction f()\n    outer y = 2', ""),
+    ("outer_top_level", 'print("a")\nx = 1\nouter x = 2', ""),
+    ("outer_for_variable", 'print("a")\nfor i in [1]\n    print("b")\nfunction f()\n    outer i = 2', ""),
+    ("outer_value_without_outer", 'print("a")\nfib(0) = 0\nfunction fib(dec) as (n)\n    fib(n) = 1\n    return 1', ""),
+    ("outer_as_name", 'print("a")\nouter = 1', ""),
     ("reserved_param", "function f(dec) as (true)\n    return true", None),
     ("missing_as", "function f(dec)\n    return 1", None),
     ("param_count", "function f(dec) as (x, y)\n    return x", None),

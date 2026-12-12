@@ -1,5 +1,5 @@
 """Issue #45 の1・5・6・7：定義を探す順番、演算子の後の ( )、演算子の名前への =、
-関数の中から外の変数は書き換えられないこと。"""
+外の名前に書くときの outer（メモ化を含む）。"""
 
 import unittest
 
@@ -53,25 +53,37 @@ class ExactDefinitionFirstTest(LigTestCase):
 
 
 class MemoizationTest(LigTestCase):
-    def test_fib_remembers_answers(self):
-        # 覚えた答えを使うので、fib(80) がすぐに終わる
+    # outer 関数名(値) = 式 で外の関数に1つの値だけの定義を足す（#45 の7）
+    def test_issue_example(self):
         src = (
-            "fib(0) = 0\nfib(1) = 1\n"
             "function fib(dec) as (n)\n"
+            "    if n < 2\n"
+            "        return n\n"
             "    answer = fib(n - 1) + fib(n - 2)\n"
-            "    fib(n) = answer\n"
+            "    outer fib(n) = answer\n"
             "    return answer\n"
             "print(tostr(fib(80)))\n"
         )
+        # 覚えた答えを使うので、fib(80) がすぐに終わる（覚えなければ終わらない）
         self.assertOutput(src, "23416728348467685\n")
 
-    def test_definition_inside_function_is_added_to_outer_function(self):
+    def test_definition_is_added_to_outer_function(self):
         src = (
             "function g(dec) as (m)\n    return 0\n"
-            "function f(dec) as (n)\n    g(n) = 5\n    return g(n)\n"
-            "print(tostr(g(1)))\nprint(tostr(f(1)))\nprint(tostr(g(1)))\n"
+            "function f(dec) as (n)\n    outer g(n) = 5\n    return g(n)\n"
+            "print(tostr(g(1)))\nprint(tostr(f(1)))\nprint(tostr(g(1)))\nprint(tostr(g(2)))\n"
         )
-        self.assertOutput(src, "0\n5\n5\n")
+        self.assertOutput(src, "0\n5\n5\n0\n")
+
+    def test_without_outer_outer_function_is_error(self):
+        src = "fib(0) = 0\nfunction fib(dec) as (n)\n    fib(n) = 1\n    return 1\n"
+        out, err = run_until_error(src)
+        self.assertIn("outer fib(", str(err))
+
+    def test_without_outer_new_name_is_local(self):
+        # 外にない名前の1つの値だけの定義は、その関数の中だけ（呼び出しが終わると消える）
+        src = "function f(dec) as (n)\n    h(1) = 9\n    return h(n)\nprint(tostr(f(1)))\nprint(tostr(h))\n"
+        self.assertOutput(src, "9\nh\n")
 
     def test_local_function_keeps_local_definitions(self):
         src = (
@@ -83,20 +95,27 @@ class MemoizationTest(LigTestCase):
         )
         self.assertOutput(src, "9\n2\n")
 
-    def test_value_only_definition_without_outer_function_is_local(self):
-        src = "function f(dec) as (n)\n    h(1) = 9\n    return h(n)\nprint(tostr(f(1)))\n"
-        self.assertOutput(src, "9\n")
-
+    def test_no_outer_function_is_error(self):
+        self.assertLigError("function f()\n    outer h(1) = 2\n    return 0")
 
 
 class ImportedFunctionTest(ImportTestCase):
-    def test_cannot_add_to_imported_function_inside_function(self):
+    def test_cannot_add_to_imported_function_with_outer(self):
         files = {
             "lib.lig": "export function f(dec) as (x)\n    return 3\n",
-            "main.lig": "import lib.lig\nfunction g()\n    f(1) = 2\n    return 0\n",
+            "main.lig": "import lib.lig\nfunction g()\n    outer f(1) = 2\n    return 0\n",
         }
         message, line, _ = self.error(files)
         self.assertIn("imported function", message)
+        self.assertEqual(line, 3)
+
+    def test_cannot_define_imported_variable_with_outer(self):
+        files = {
+            "lib.lig": "export size = 1\n",
+            "main.lig": "import lib.lig\nfunction g()\n    outer size = 2\n",
+        }
+        message, line, _ = self.error(files)
+        self.assertIn("read-only", message)
         self.assertEqual(line, 3)
 
     def test_imported_one_value_definition_is_tried_first(self):
@@ -119,29 +138,82 @@ class OuterVariableTest(LigTestCase):
     def test_issue_example(self):
         src = (
             "tries = 0\n"
-            "function playround(dec) as (c)\n"
-            "    return c + 1\n"
-            "tries = playround(tries)\n"
+            "function playround()\n"
+            "    outer tries = tries + 1\n"
+            "playround()\nplayround()\n"
             "print(tostr(tries))\n"
         )
-        self.assertOutput(src, "1\n")
+        self.assertOutput(src, "2\n")
 
-    def test_assigning_outer_variable_is_error_before_running(self):
+    def test_writing_outer_name_without_outer_is_error_before_running(self):
         src = 'print("a")\ntries = 0\nfunction f()\n    tries = tries + 1\n'
         out, err = run_until_error(src)
         self.assertEqual(out, "")
-        self.assertIn("outer variable 'tries'", str(err))
+        self.assertIn("outer tries", str(err))
         self.assertEqual(err.line, 4)
 
     def test_outer_variable_assigned_later_is_still_outer(self):
         self.assertLigError("function f()\n    x = 1\n    return x\nx = 2")
+        src = "function f()\n    outer x = 1\nx = 2\nf()\nprint(tostr(x))"
+        self.assertOutput(src, "1\n")
+
+    def test_outer_name_is_not_a_local_variable(self):
+        # outer を付けた名前を読むと、外の名前の値になる
+        src = (
+            "count_ = 0\n"
+            "function f()\n"
+            "    outer count_ = count_ + 1\n"
+            "    return count_\n"
+            "print(tostr(f()))\nprint(tostr(f()))\n"
+        )
+        self.assertOutput(src, "1\n2\n")
+
+    def test_outer_inside_if_and_while(self):
+        src = (
+            "x = 0\n"
+            "function f()\n"
+            "    while x < 3\n"
+            "        outer x = x + 1\n"
+            "    if true\n"
+            "        outer x = x * 10\n"
+            "f()\nprint(tostr(x))\n"
+        )
+        self.assertOutput(src, "30\n")
 
     def test_operator_and_comparison_bodies(self):
         self.assertLigError("n = 0\noperator bump (dec) as (x)\n    n = x\n    return x")
-        self.assertLigError("n = 0\ncomparison (vec) lt (vec) as (a, b)\n    n = 1\n    return true")
+        src = (
+            "total = 100\n"
+            "operator bump (dec) as (n)\n    outer total = total + n\n    return total\n"
+            "comparison (vec) lt (vec) as (a, b)\n    outer total = total + 1\n    return true\n"
+            "x = bump 5\ny = [1] lt [2]\nprint(tostr(total))\n"
+        )
+        self.assertOutput(src, "106\n")
 
-    def test_nested_function_cannot_write_enclosing_function(self):
+    def test_nested_function_writes_enclosing_function_with_outer(self):
+        src = (
+            "function f()\n    y = 1\n"
+            "    function g()\n        outer y = y + 1\n"
+            "    g()\n    g()\n"
+            "    return y\n"
+            "print(tostr(f()))\nprint(tostr(f()))\n"
+        )
+        self.assertOutput(src, "3\n3\n")
+
+    def test_nested_function_without_outer_is_error(self):
         self.assertLigError("function f()\n    y = 1\n    function g()\n        y = 2\n    return y")
+
+    def test_outer_defines_the_nearest_outer_name(self):
+        # 関数 f の中の y と最上位の y があるとき、g の outer y は f の y を定め直す
+        src = (
+            "y = 100\n"
+            "function f()\n"
+            "    function g()\n        outer y = y + 1\n"
+            "    g()\n"
+            "    return y\n"
+            "print(tostr(f()))\nprint(tostr(y))\n"
+        )
+        self.assertOutput(src, "101\n101\n")
 
     def test_nested_function_can_read_enclosing_function(self):
         src = (
@@ -163,6 +235,53 @@ class OuterVariableTest(LigTestCase):
             "for n in [1, 2]\n    print(tostr(f(n)))\n"
         )
         self.assertOutput(src, "2\n3\n")
+
+
+class OuterErrorTest(LigTestCase):
+    # #45 の7：Error になる4つの場合と、outer が構文の語であること
+    def test_name_that_is_not_outside(self):
+        out, err = run_until_error('print("a")\nfunction f()\n    outer y = 2\n')
+        self.assertEqual(out, "")
+        self.assertIn("no outer variable 'y'", str(err))
+
+    def test_top_level(self):
+        out, err = run_until_error("x = 1\nouter x = 2")
+        self.assertIn("only inside a function", str(err))
+
+    def test_outer_for_variable(self):
+        src = 'for i in [1]\n    print("a")\nfunction f()\n    outer i = 2\n'
+        out, err = run_until_error(src)
+        self.assertIn("for variable", str(err))
+
+    def test_enclosing_function_for_variable(self):
+        self.assertLigError("function f()\n    for i in [1]\n        function_ = 1\n    function g()\n        outer i = 2\n    return 0")
+
+    def test_function_name(self):
+        self.assertLigError("function g()\n    return 1\nfunction f()\n    outer g = 2")
+
+    def test_outer_is_a_keyword(self):
+        for src in (
+            "outer = 1",
+            "function f()\n    outer = 1",
+            "function outer()\n    return 1",
+            "x = [outer]",
+            'for outer in [1]\n    print("a")',
+            "function f(dec) as (outer)\n    return 1",
+        ):
+            with self.subTest(src=src):
+                self.assertLigError(src)
+        out, err = run_until_error("outer = 1")
+        self.assertIn("keyword", str(err))
+
+    def test_only_name_or_one_value_definition(self):
+        for src in (
+            'function f()\n    outer print("a")',
+            "function f()\n    outer if true",
+            "operator (dec) ! as (n)\n    return n\nfunction f()\n    outer 0 ! = 1",
+            "a = [1]\nfunction f()\n    outer a[0] = 2",
+        ):
+            with self.subTest(src=src):
+                self.assertLigError(src)
 
 
 class OperatorNameTest(LigTestCase):
