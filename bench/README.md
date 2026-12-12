@@ -13,7 +13,7 @@ python bench/run.py --only fib,memo --json result.json
 ```
 
 - `--command`：処理系を起動するコマンド。後ろにプログラムのパスと大きさが付く。
-- `--repeat`：1つの大きさを実行する回数。時間は中央値を示す。
+- `--repeat`：1つの大きさを実行する回数（1以上）。時間は中央値を示す。
 - `--timeout`：1回の実行の上限（秒）。既定は 15 秒。
 - `--json`：結果を JSON で残す。
 
@@ -23,7 +23,7 @@ python bench/run.py --only fib,memo --json result.json
 - 各プログラムの時間：小さい大きさと大きい大きさの2つで測る。
 - `growth`：起動の時間を引いた上で、大きい大きさの時間を小さい大きさの時間で割った値。大きさを2倍にしたとき、2前後なら大きさに比例し、4前後なら大きさの2乗に比例している。`fib` は呼び出しの回数が約2.6倍になる。
 
-出力が正しいかも確かめる。正しい出力の SHA-256 を `expected.txt` に置き、違えば `wrong output` と示す。この値は、処理系を使わずに Python で同じ計算をして求めた。
+出力が正しいかも確かめる。正しい出力の SHA-256 を `expected.txt` に置き、違えば `wrong output` と示す。`benchmarks.txt` にあって `expected.txt` にない設定は、測らずに `no expected output` と示す。どれか1つでも問題があれば、終了コード 1 で終わる。この値は、処理系を使わずに Python で同じ計算をして求めた。
 
 ## ファイル
 

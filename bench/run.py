@@ -67,13 +67,16 @@ def run_once(command, name, size, timeout):
 
 def measure(command, name, size, repeat, timeout, expected):
     times, problem = [], None
-    for _ in range(repeat):
+    want = expected.get((name, size))
+    if want is None:
+        # 正しい出力が分からない設定は、測っても比べられないので失敗として示す
+        problem = "no expected output"
+    for _ in range(repeat if want is not None else 0):
         elapsed, digest, error = run_once(command, name, size, timeout)
         if error:
             problem = error
             break
-        want = expected.get((name, size))
-        if want is not None and digest != want:
+        if digest != want:
             problem = "wrong output"
             break
         times.append(elapsed)
@@ -106,10 +109,17 @@ def main():
     parser.add_argument("--only", default="", help="測るプログラムの名前（コンマ区切り）")
     parser.add_argument("--json", help="結果を JSON で書くファイル")
     opts = parser.parse_args()
+    if opts.repeat < 1:
+        parser.error("--repeat must be at least 1")
+    if opts.timeout <= 0:
+        parser.error("--timeout must be positive")
 
     command = shlex.split(opts.command)
     expected = read_expected()
     only = {s for s in opts.only.split(",") if s}
+    unknown = only - {name for name, _, _ in read_benchmarks()}
+    if unknown:
+        parser.error("unknown benchmark: " + ", ".join(sorted(unknown)))
     results = []
 
     startup = measure(command, "startup", 0, opts.repeat, opts.timeout, expected)
