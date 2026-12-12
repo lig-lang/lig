@@ -113,20 +113,19 @@ def _put(interp, args):
     _arity("put", args, 1)
     _expect_str("put", args[0])
     interp.stdout.write(args[0])
+    flush(interp.stdout)  # 呼び出すたびにすぐ出す（仕様 9、#36 I13）
     return NOTHING
 
 
 def _warn(interp, args):
     _arity("warn", args, 1)
     _expect_str("warn", args[0])
-    # 書いた順に見えるよう、先に標準出力を出す（#36 I13）。
-    _flush(interp.stdout)
     interp.stderr.write(args[0] + "\n")
-    _flush(interp.stderr)
+    flush(interp.stderr)
     return NOTHING
 
 
-def _flush(stream):
+def flush(stream):
     flush = getattr(stream, "flush", None)
     if flush is not None:
         flush()
@@ -137,7 +136,7 @@ def _input(interp, args):
     if args:
         _expect_str("input", args[0])
         interp.stdout.write(args[0])
-    _flush(interp.stdout)
+    flush(interp.stdout)
     line = interp.stdin.readline()
     if not line:
         return failed("end of input")

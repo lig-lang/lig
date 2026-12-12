@@ -4,7 +4,7 @@ from decimal import Decimal
 
 from . import numbers
 from .errors import LigError
-from .io_builtins import IO_FUNCTIONS
+from .io_builtins import IO_FUNCTIONS, flush
 from .values import NOTHING, Builtin, Sym, Vec, type_name
 
 
@@ -65,6 +65,7 @@ def _print(interp, args):
     _arity("print", args, 1)
     _expect("print", args[0], "str")
     interp.stdout.write(args[0] + "\n")
+    flush(interp.stdout)  # 呼び出すたびにすぐ出す（仕様 9、#36 I13）
     return NOTHING
 
 
