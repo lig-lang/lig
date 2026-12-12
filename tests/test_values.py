@@ -2,7 +2,7 @@
 
 import unittest
 
-from support import LigTestCase
+from support import LigTestCase, run_until_error
 
 
 
@@ -84,6 +84,29 @@ class NumberLiteralTest(LigTestCase):
         self.assertShows('cantonum("1e-400")', "true")
 
 
+class IntegerPlaceTest(LigTestCase):
+    # 整数が要る場所に実数を渡すと、整数の値でも Error。Error の文で floor などを勧める（#58 の N4）
+    PLACES = [
+        "x = [1, 2][1.0]",
+        "x = [1, 2][0 .. 1.0]",
+        "x = [1.0 .. 2]",
+        "x = set([1], 0.0, 2)",
+        'x = "a" * 2.0',
+        "x = randint(1, 2.0)",
+        "seed(1.0)",
+        "exit(1.0)",
+        'x = tostr(1.5, "digits": 2.0)',
+        'x = pad("a", 3.0)',
+    ]
+
+    def test_every_place_suggests_floor(self):
+        for src in self.PLACES:
+            with self.subTest(src=src):
+                _, err = run_until_error(src)
+                self.assertIn("floor, ceil or round", err.message)
+                self.assertEqual(err.line, 1)
+
+
 class SpecialNumberTest(LigTestCase):
     def test_division_by_zero_is_error(self):
         self.assertLigError("x = 1 / 0")
@@ -135,6 +158,12 @@ class ToStrTest(LigTestCase):
         self.assertShows("0.00001", "1e-5")
         self.assertShows("1.5e-7", "1.5e-7")
         self.assertShows("-2.5e20", "-2.5e20")
+
+    def test_nearest_of_the_shortest(self):
+        # いちばん短い並びが複数あるときは、実際の値にいちばん近いもの（#68）
+        self.assertShows("5e-324", "5e-324")
+        self.assertShows("4e-324", "5e-324")
+        self.assertShows("1e23", "1e23")
 
     def test_bool(self):
         self.assertShows("1 == 1", "true")

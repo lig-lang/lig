@@ -15,6 +15,7 @@ import re
 from decimal import ROUND_HALF_UP, Context, Decimal
 
 from .errors import LigError
+from .values import type_name
 
 INT_MIN = -(2**63)
 INT_MAX = 2**63 - 1
@@ -225,3 +226,15 @@ def compare(a, b):
     Python の int と float の比較は、丸めずに値で比べる。
     """
     return (a > b) - (a < b)
+
+
+# 整数が要る場所に実数が来たときに、Error の文で勧めること（#58 の N4）。
+INTEGER_HINT = "use floor, ceil or round to make an integer"
+
+
+def integer_error(what, n, kind="an integer", line=None):
+    """整数が要る場所に整数以外が来たときの Error。実数なら floor などを勧める（#58 の N4）。"""
+    if is_num(n) and not is_int(n):
+        return LigError(f"{what} must be {kind}, got the real {num_to_str(n)}; {INTEGER_HINT}", line)
+    shown = num_to_str(n) if is_num(n) else type_name(n)
+    return LigError(f"{what} must be {kind}, got {shown}", line)

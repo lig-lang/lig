@@ -521,7 +521,7 @@ class Interpreter:
         start, end = self.value(el.start), self.value(el.end)
         for v in (start, end):
             if not numbers.is_int(v):
-                raise LigError("both ends of .. must be integers", el.line)
+                raise numbers.integer_error("both ends of ..", v, "integers", el.line)
         # 小さい方から大きい方へだけ。始めが終わりより大きければ空（仕様 4、#45 の3）。
         if start > end:
             return []
@@ -555,8 +555,8 @@ class Interpreter:
     def slice(self, target, rng):
         start, end = self.value(rng.start), self.value(rng.end)
         for v in (start, end):
-            if type_name(v) != "num":
-                raise LigError(f"both ends of .. must be integers, got {type_name(v)}")
+            if not numbers.is_int(v):
+                raise numbers.integer_error("both ends of ..", v, "integers")
         # 後ろから数える番号を直した後で、始めが終わりより大きければ空。このときは
         # 番号が範囲の外でも、どれほど大きくても Error にしない（仕様 4、#45 の3）。
         if slice_is_empty(target, start, end):
@@ -707,7 +707,7 @@ class Interpreter:
             return a + b
         if op == "*" and ta == "str" and tb == "num":
             if not numbers.is_int(b) or b < 0:
-                raise LigError("a str can be repeated only by a non-negative integer")
+                raise numbers.integer_error("the count of str * n", b, "a non-negative integer")
             if len(a) * b > 10**9:
                 raise LigError("the str would be too long")
             return a * b

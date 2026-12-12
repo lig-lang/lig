@@ -91,6 +91,14 @@ class VectorFunctionTest(LigTestCase):
         self.assertShows("sum([5, 2, 9])", "16")
         self.assertShows("sum([0.1, 0.2])", "0.30000000000000004")
         self.assertShows("sum([1, 2.0])", "3.0")
+
+    def test_sum_adds_from_the_front(self):
+        # 0 から始めて、前から順に + で足す（#68）
+        self.assertShows("sum([1e16, 1.0, -1e16])", "0.0")
+        self.assertShows("sum([1e16, -1e16, 1.0])", "1.0")
+        self.assertShows("sum([9223372036854775807, -1, 0.5])", "9.223372036854776e18")
+        self.assertLigError("x = sum([9223372036854775807, 1, 0.0])")
+        self.assertShows("sum([0.0, 9223372036854775807, 1])", "9.223372036854776e18")
         self.assertShows("sum([])", "0")
         self.assertShows("min([2, 1.5])", "1.5")
         self.assertShows("max([2, 2.0])", "2")

@@ -54,6 +54,8 @@ class NumberRules(unittest.TestCase):
                 'tostr(2.675, "digits": 2), tostr(-0.001, "digits": 2)]',
                 '[-3, 3, "-0.13", "2.67", "0.00"]',
             ),
+            "sum_rounds_in_element_order": ("sum([1e16, 1.0, -1e16])", "0.0"),
+            "shortest_nearest": ("4e-324", "5e-324"),
             "builtin_result_kinds": (
                 "[floor(-2.1), ceil(-2.1), abs(-2.0), sqrt(4), sum([2, 3]), sum([2, 3.0])]",
                 "[-3, -2, 2.0, 2.0, 5, 5.0]",
@@ -90,6 +92,7 @@ class NumberRules(unittest.TestCase):
             "x = -9223372036854775808 - 1",
             "x = abs(-9223372036854775808)",
             "x = 2 ^ 63",
+            "x = sum([9223372036854775807, 1, 0.0])",
             "x = floor(9223372036854775808.0)",
             "x = 1.0 / -0.0",
             "x = 1 % 0.0",
