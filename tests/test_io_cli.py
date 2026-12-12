@@ -88,3 +88,51 @@ print("total: " + tostr(total))
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(hasattr(os, "mkfifo"), "needs a FIFO")
+class FlushTest(unittest.TestCase):
+    """print・put・warn は呼び出すたびにすぐ出す（仕様 9、#36 I13）。
+
+    出力の後で FIFO の読み込みを待たせ、その間に出力が届いているかを確かめる。
+    """
+
+    @staticmethod
+    def env():
+        # PYTHONUNBUFFERED があると、すぐ出さない誤りが隠れる
+        env = {k: v for k, v in os.environ.items() if k != "PYTHONUNBUFFERED"}
+        env["PYTHONPATH"] = ROOT
+        return env
+
+    def check(self, call, stream, expected):
+        import select
+        with tempfile.TemporaryDirectory() as d:
+            os.mkfifo(os.path.join(d, "gate"))
+            with open(os.path.join(d, "main.lig"), "w") as f:
+                f.write(f'{call}\nr = readfile("gate")\nprint(r[value])\n')
+            p = subprocess.Popen(
+                [sys.executable, "-m", "lig", "main.lig"], cwd=d,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=self.env(),
+            )
+            try:
+                pipe = p.stdout if stream == "stdout" else p.stderr
+                ready, _, _ = select.select([pipe], [], [], 10)
+                self.assertTrue(ready, f"{call} was not written before waiting")
+                self.assertEqual(os.read(pipe.fileno(), 100), expected)
+                with open(os.path.join(d, "gate"), "w") as g:
+                    g.write("done")
+                out, _ = p.communicate(timeout=10)
+                self.assertEqual(p.returncode, 0)
+            finally:
+                if p.poll() is None:
+                    p.kill()
+                    p.wait()
+
+    def test_print(self):
+        self.check('print("ready")', "stdout", b"ready\n")
+
+    def test_put(self):
+        self.check('put("ready")', "stdout", b"ready")
+
+    def test_warn(self):
+        self.check('warn("ready")', "stderr", b"ready\n")
