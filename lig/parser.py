@@ -221,8 +221,6 @@ def scan_value_definitions(tokens, found):
         if eq is None or eq - start < 2:
             continue
         # 値 名前 値（中置き）
-        if any(lone_name(k) and tokens[k].value in found for k in range(start, eq)):
-            continue  # operator の定義で読める
         infix = [
             k for k in range(start + 1, eq - 1)
             if lone_name(k) and can_be_operator(tokens[k].value)
@@ -233,6 +231,8 @@ def scan_value_definitions(tokens, found):
             continue
         if eq - start == 2 and lone_name(start) and lone_name(start + 1):
             x, y = tokens[start].value, tokens[start + 1].value
+            if x in found or y in found:
+                continue  # 定義済みの演算子があれば、ふつうの読み方で決まる
             x_ok, y_ok = can_be_operator(x), can_be_operator(y)
             if x_ok and y_ok:
                 text = tokens_text(tokens[start:_line_end(tokens, eq)])
@@ -268,7 +268,7 @@ def scan_value_definitions(tokens, found):
         # neg [] = 0：名前の直後の [ ] は取り出しとして読まれるので、前置きにはならない
         first = tokens[start]
         if (
-            lone_name(start) and can_be_operator(first.value)
+            lone_name(start) and can_be_operator(first.value) and first.value not in found
             and tokens[start + 1].kind == "DELIM" and tokens[start + 1].value == "["
             and one_value(start, eq)
         ):

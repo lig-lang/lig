@@ -23,6 +23,13 @@ class InfixTest(LigTestCase):
     def test_no_match_is_error(self):
         self.assertLigError("1 dot 2 = 3\nx = 1 dot 3")
 
+    def test_shapes_add_fixities_to_known_symbols(self):
+        # 前置きとして見つかった neg も、中置きの形なら中置きとして足す
+        src = "neg 1 = 0\n1 neg 2 = 3\nprint(tostr([neg 1, 1 neg 2]))"
+        self.assertOutput(src, "[0, 3]\n")
+        src = "operator neg (dec) as (n)\n    return 5\n1 neg 2 = 3\nprint(tostr([neg 9, 1 neg 2]))"
+        self.assertOutput(src, "[5, 3]\n")
+
     def test_word_without_comparison_definition_is_operator(self):
         # comparison の定義がなければ、計算の演算子として読む（つながりは使えない）
         self.assertOutput("[] lt [] = true\nprint(tostr([] lt []))", "true\n")
