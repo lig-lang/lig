@@ -183,3 +183,37 @@ class ValueDef(Node):
 @dataclass(slots=True)
 class Return(Node):
     value: Node | None
+
+
+# 演算子（仕様 6）
+
+
+@dataclass(slots=True)
+class OperatorDef(Node):
+    """`operator (vec) dot (vec) as (a, b)` と本体。fixity は infix・prefix・postfix。"""
+
+    symbol: str
+    fixity: str
+    sets: list
+    params: list
+    body: list
+    scope: object = None
+
+
+@dataclass(slots=True)
+class OpValueDef(Node):
+    """1つの値だけの演算子の定義（`[] + [] = []`、`- [] = 0`）。"""
+
+    symbol: str
+    fixity: str
+    operands: list
+    value: Node
+
+
+@dataclass(slots=True)
+class OpCall(Node):
+    """利用者が定義した演算子（組み込みの記号でないもの）の使用。"""
+
+    symbol: str
+    fixity: str
+    operands: list
