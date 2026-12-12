@@ -53,6 +53,12 @@ DEFINITIONS = [
 
 OUTER = [
     (
+        "import_reads_live_value_changed_by_defining_file",
+        "import lib.lig\nprint(tostr(n))\nbump()\nprint(tostr(n))",
+        "0\n1\n",
+        {"lib.lig": "export n = 0\nexport function bump()\n    outer n = n + 1"},
+    ),
+    (
         "outer_assignment",
         "n = 2\nfunction change()\n    outer n = n + 3\nchange()\nprint(tostr(n))",
         "5\n",
@@ -139,6 +145,18 @@ OUTER = [
 ]
 
 RANGES = [
+    (
+        "large_descending_range_is_empty",
+        "print(tostr([1e1000 .. 1]))",
+        "[]\n",
+        {},
+    ),
+    (
+        "large_descending_slice_is_empty",
+        'a = [1, 2, 3]\nprint(tostr(a[1e1000 .. 2]))',
+        "[]\n",
+        {},
+    ),
     (
         "ranges",
         "print(tostr([[3 .. 1], [1 .. 3], [2 .. 2], reverse([1 .. 3]), [0 .. -1]]))",
