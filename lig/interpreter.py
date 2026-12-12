@@ -47,10 +47,16 @@ BUILTIN_HANDLED = {
     ("^", "infix"): {("dec", "dec")},
     ("+", "prefix"): {("dec",)},
     ("-", "prefix"): {("dec",)},
+    ("<", "comparison"): {("dec", "dec"), ("str", "str")},
+    (">", "comparison"): {("dec", "dec"), ("str", "str")},
+    ("<=", "comparison"): {("dec", "dec"), ("str", "str")},
+    (">=", "comparison"): {("dec", "dec"), ("str", "str")},
 }
 
 
 def builtin_handles(symbol, fixity, set_names):
+    if fixity == "comparison" and symbol in ("==", "!="):
+        return True  # == と != はすべての値どうしで組み込みが扱う（仕様 6）
     return tuple(set_names) in BUILTIN_HANDLED.get((symbol, fixity), ())
 
 
@@ -119,8 +125,11 @@ class Interpreter:
                         raise LigError(
                             f"a one-value definition of {stmt.symbol} overlaps the built-in operator"
                         )
+                    result = self.value(stmt.value)
+                    if stmt.fixity == "comparison" and not isinstance(result, bool):
+                        raise LigError(f"a comparison must be bool, got {type_name(result)}")
                     self.operators.setdefault((stmt.symbol, stmt.fixity), []).append(
-                        ("value", operands, self.value(stmt.value))
+                        ("value", operands, result)
                     )
             except LigError as e:
                 if e.line is None:
@@ -530,6 +539,13 @@ class Interpreter:
         if op == "!=":
             return not equal(a, b)
         ta, tb = type_name(a), type_name(b)
+        if not builtin_handles(op, "comparison", (ta, tb)) and self.has_operator(op, "comparison"):
+            # comparison で定義した比較は、必ず bool を返す（仕様 6）
+            result = self.call_operator(op, "comparison", [a, b])
+            if not isinstance(result, bool):
+                got = "nothing" if result is NOTHING else type_name(result)
+                raise LigError(f"the comparison {op} must return bool, got {got}")
+            return result
         if ta == tb == "dec":
             c = numbers.compare(a, b)
             if c is None:
