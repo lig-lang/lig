@@ -12,3 +12,11 @@ class LigError(Exception):
         if self.details:
             text += ":\n" + "\n".join("  " + d for d in self.details)
         return text
+
+
+class LigExit(Exception):
+    """exit(n) で終わるときに投げる。Error ではない（仕様 9）。"""
+
+    def __init__(self, code):
+        super().__init__(code)
+        self.code = code
