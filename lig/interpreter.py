@@ -512,10 +512,13 @@ class Interpreter:
         for v in (start, end):
             if type_name(v) != "dec" or not numbers.is_integer(v):
                 raise LigError("both ends of .. must be integers", el.line)
+        # 小さい方から大きい方へだけ。始めが終わりより大きければ空（仕様 4、#45 の3）。
+        # 空になるかは、大きさの検査より先に決める（[1e1000 .. 1] は []）。
+        if start > end:
+            return []
         a, b = numbers.to_int(start), numbers.to_int(end)
         if a is None or b is None:
             raise LigError("the range is too large", el.line)
-        # 小さい方から大きい方へだけ。始めが終わりより大きければ空（仕様 4、#45 の3）
         return [numbers.CONTEXT.create_decimal(i) for i in range(a, b + 1)]
 
     def eval_Index(self, node):
@@ -547,7 +550,7 @@ class Interpreter:
             if type_name(v) != "dec":
                 raise LigError(f"both ends of .. must be integers, got {type_name(v)}")
         # 後ろから数える番号を直した後で、始めが終わりより大きければ空。このときは
-        # 番号が範囲の外でも Error にしない（仕様 4、#45 の3）。
+        # 番号が範囲の外でも、どれほど大きくても Error にしない（仕様 4、#45 の3）。
         i = position_of(target, start)
         j = position_of(target, end)
         if i > j:

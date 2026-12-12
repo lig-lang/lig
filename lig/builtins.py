@@ -1,7 +1,7 @@
 """組み込みの関数。入出力の関数は io_builtins にある。"""
 
 import unicodedata
-from decimal import Decimal
+from decimal import Context, Decimal
 
 from . import numbers
 from .errors import LigError
@@ -48,16 +48,22 @@ def to_str(v, nested=False):
     raise LigError("tostr: a func cannot be converted to str")
 
 
+# 番号を正確に足し引きするための文脈。decimal128 の整数（10^6145 未満）を丸めずに扱える。
+_EXACT = Context(prec=7000, Emax=10000, Emin=-10000)
+
+
 def position_of(target, n, what="index"):
-    """dec の番号を 0 から数えた位置にする。負の番号は後ろから数える。範囲は確かめない。"""
+    """dec の番号を 0 から数えた位置（dec）にする。負の番号は後ろから数える。
+
+    範囲は確かめず、大きな数も丸めずに扱う。範囲での取り出しで、空になるかを
+    大きさの検査より先に決めるために使う（仕様 4、#45 の3）。
+    """
     if not numbers.is_integer(n):
         raise LigError(f"{what} must be an integer, got {numbers.dec_to_str(n)}")
-    i = numbers.to_int(n)
-    if i is None:
-        raise LigError(f"{what} {numbers.dec_to_str(n)} is out of range")
-    if i < 0:
-        i += len(target.items) if isinstance(target, Vec) else len(target)
-    return i
+    if n < 0:
+        length = len(target.items) if isinstance(target, Vec) else len(target)
+        return _EXACT.add(n, Decimal(length))
+    return n
 
 
 def resolve_position(target, n, what="index"):
@@ -66,7 +72,7 @@ def resolve_position(target, n, what="index"):
     length = len(target.items) if isinstance(target, Vec) else len(target)
     if not 0 <= i < length:
         raise LigError(f"{what} {numbers.dec_to_str(n)} is out of range (length {length})")
-    return i
+    return int(i)
 
 
 def _print(interp, args):
