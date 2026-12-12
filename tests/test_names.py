@@ -38,7 +38,7 @@ class NameResolutionTest(LigTestCase):
         self.assertLigError("tostr = 1")
 
     def test_set_name_cannot_be_variable(self):
-        for name in ["dec", "str", "bool", "func", "vec", "sym"]:
+        for name in ["num", "str", "bool", "func", "vec", "sym"]:
             with self.subTest(name=name):
                 self.assertLigError(f"{name} = 1")
 

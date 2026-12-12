@@ -6,7 +6,7 @@
 // Rows with category "income" are income; every other row is spending.
 
 // prefix operator: yen 1234567 -> "¥1,234,567", yen -500 -> "-¥500"
-export operator yen (dec) as (x)
+export operator yen (num) as (x)
     digits = tostr(abs(round(x)))
     out = ""
     k = 0
@@ -32,9 +32,9 @@ export function parserow(str, str) as (line, place)
     if cat == ""
         return ["ok": false, "reason": at + "empty category"]
     amt = trim(cols[3])
-    if not cantodec(amt)
+    if not cantonum(amt)
         return ["ok": false, "reason": at + "amount is not a number: " + amt]
-    rec = ["date": d, "month": d[0 .. 6], "category": cat, "item": trim(cols[2]), "amount": todec(amt)]
+    rec = ["date": d, "month": d[0 .. 6], "category": cat, "item": trim(cols[2]), "amount": tonum(amt)]
     return ["ok": true, "value": rec]
 
 // read the whole ledger; bad rows are collected in skipped instead of stopping

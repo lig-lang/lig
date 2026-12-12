@@ -49,7 +49,7 @@ class SortKeyTest(LigTestCase):
         self.assertShows('sort([], "key": count)', "[]")
 
     def test_descending_with_negated_key(self):
-        # #46 A4：dec なら f で符号を変えて大きい順に書ける。同じ値の順は保つ
+        # #46 A4：num なら f で符号を変えて大きい順に書ける。同じ値の順は保つ
         src = (
             "function neg(vec) as (p)\n    return 0 - p[1]\n"
             'v = [["a", 1], ["b", 3], ["c", 1], ["d", 2]]\n'
@@ -63,7 +63,7 @@ class SortKeyTest(LigTestCase):
 
     def test_key_is_called_once_per_element(self):
         src = (
-            "function k(dec) as (n)\n    put(tostr(n))\n    return n\n"
+            "function k(num) as (n)\n    put(tostr(n))\n    return n\n"
             'x = sort([3, 1, 2], "key": k)\nprint("")\n'
         )
         self.assertOutput(src, "312\n")
@@ -71,14 +71,14 @@ class SortKeyTest(LigTestCase):
 
 class SortKeyErrorTest(LigTestCase):
     def test_mixed_results(self):
-        # #46 A1：結果がすべて dec か、すべて str でなければ Error
-        src = 'function k(dec) as (n)\n    if n == 1\n        return "a"\n    return n\nx = sort([1, 2], "key": k)'
+        # #46 A1：結果がすべて num か、すべて str でなければ Error
+        src = 'function k(num) as (n)\n    if n == 1\n        return "a"\n    return n\nx = sort([1, 2], "key": k)'
         out, err = run_until_error(src)
-        self.assertIn("all dec or all str", str(err))
-        self.assertLigError('function k(dec) as (n)\n    return [n]\nx = sort([1, 2], "key": k)')
+        self.assertIn("all num or all str", str(err))
+        self.assertLigError('function k(num) as (n)\n    return [n]\nx = sort([1, 2], "key": k)')
 
     def test_nan_result(self):
-        self.assertLigError('function k(dec) as (n)\n    return 0 * Infinity\nx = sort([1, 2], "key": k)')
+        self.assertLigError('function k(num) as (n)\n    return 0 * Infinity\nx = sort([1, 2], "key": k)')
 
     def test_function_without_name_is_error(self):
         # #46 A2：名前なしでは渡せない。"key": を勧める
@@ -93,16 +93,16 @@ class SortKeyErrorTest(LigTestCase):
         self.assertIn('"by"', str(err))
 
     def test_key_returning_nothing(self):
-        self.assertLigError('function k(dec) as (n)\n    put("")\nx = sort([1], "key": k)')
+        self.assertLigError('function k(num) as (n)\n    put("")\nx = sort([1], "key": k)')
 
     def test_error_inside_key_function_is_an_error(self):
         # #46 A4：f の中の Error はそのまま Error
-        out, err = run_until_error("function k(dec) as (n)\n    return 1 / 0\nx = sort([1, 2], \"key\": k)")
+        out, err = run_until_error("function k(num) as (n)\n    return 1 / 0\nx = sort([1, 2], \"key\": k)")
         self.assertIn("division by zero", str(err))
         self.assertEqual(err.line, 2)
 
     def test_key_function_must_take_one_argument(self):
-        self.assertLigError('function k(dec, dec) as (a, b)\n    return a\nx = sort([1, 2], "key": k)')
+        self.assertLigError('function k(num, num) as (a, b)\n    return a\nx = sort([1, 2], "key": k)')
 
     def test_no_descending_option(self):
         # #46 A4：大きい順の指定はない

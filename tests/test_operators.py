@@ -21,16 +21,43 @@ class ArithmeticTest(LigTestCase):
         self.assertShows("7 % 3", "1")
         self.assertShows("7 % -3", "-2")
 
-    def test_decimal_is_exact(self):
-        self.assertShows("0.1 + 0.2", "0.3")
-        self.assertShows("0.1 + 0.2 == 0.3", "true")
+    def test_real_is_double(self):
+        # 丸めの誤差はそのまま（#57）
+        self.assertShows("0.1 + 0.2", "0.30000000000000004")
+        self.assertShows("0.1 + 0.2 == 0.3", "false")
 
-    def test_arithmetic_needs_dec(self):
+    def test_kinds_of_results(self):
+        # #58 の N1・N2・N5
+        self.assertShows("1 + 0.5", "1.5")
+        self.assertShows("2 * 1.0", "2.0")
+        self.assertShows("7 / 2", "3.5")
+        self.assertShows("6 / 2", "3.0")
+        self.assertShows("2 ^ 10", "1024")
+        self.assertShows("2 ^ -1", "0.5")
+        self.assertShows("2.0 ^ 2", "4.0")
+        self.assertShows("4 ^ 0.5", "2.0")
+        self.assertLigError("x = 2 ^ 63")
+        self.assertShows("(-2) ^ 63", "-9223372036854775808")
+        self.assertLigError("x = 0 ^ -1")
+        self.assertLigError("x = (-8) ^ 0.5")
+        self.assertLigError("x = 1 / 0.0")
+
+    def test_integer_compare_with_real(self):
+        self.assertShows("1 < 1.5", "true")
+        self.assertShows("9007199254740993 > 9007199254740992.0", "true")
+
+    def test_arithmetic_needs_num(self):
         self.assertLigError('x = 1 - "a"')
         self.assertLigError("x = [1] + [2]")
 
 
 class StringOperatorTest(LigTestCase):
+    def test_too_large_is_error(self):
+        # 処理系の上限を超える大きさは、行番号付きの Error（#66）
+        self.assertLigError('x = "ab" * 9223372036854775807')
+        self.assertLigError("x = [1 .. 9223372036854775807]")
+        self.assertLigError("x = [-9223372036854775807 - 1 .. 9223372036854775807]")
+
     def test_concat(self):
         self.assertPrints('"ab" + "cd"', "abcd")
 

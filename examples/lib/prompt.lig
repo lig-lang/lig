@@ -3,21 +3,29 @@
 // Both functions return ["ok": true, "value": ...] on success and pass on
 // the failure from input() (reason "end of input") when input runs out.
 
+// true when s is written as an integer; a real such as 5.0 or 1e3 is not.
+// tostr writes a real with "." or "e", and an integer with neither.
+export function iswhole(str) as (s)
+    if not cantonum(s)
+        return false
+    t = tostr(tonum(s))
+    return not (contains(t, ".") or contains(t, "e"))
+
 // ask until the answer is a whole number from lo to hi
-export function askint(str, dec, dec) as (msg, lo, hi)
+export function askint(str, num, num) as (msg, lo, hi)
     while true
         line = input(msg)
         if not line["ok"]
             return line
         s = trim(line["value"])
-        if not cantodec(s)
+        if not cantonum(s)
             print("Please enter a whole number.")
-        elif floor(todec(s)) != todec(s)
+        elif not iswhole(s)
             print("Please enter a whole number, not " + s + ".")
-        elif todec(s) < lo or todec(s) > hi
+        elif tonum(s) < lo or tonum(s) > hi
             print("Please enter a number from " + tostr(lo) + " to " + tostr(hi) + ".")
         else
-            return ["ok": true, "value": todec(s)]
+            return ["ok": true, "value": tonum(s)]
 
 // ask until the answer is yes or no (y / n also work)
 export function askyesno(str) as (msg)

@@ -6,8 +6,8 @@ from support import LigTestCase, run_until_error
 from test_cli import run_file
 
 BOTH = (
-    "operator (dec) ! as (n)\n    return n * 10\n"
-    "operator (dec) ! (dec) as (a, b)\n    return a + b\n"
+    "operator (num) ! as (n)\n    return n * 10\n"
+    "operator (num) ! (num) as (a, b)\n    return a + b\n"
 )
 
 
@@ -17,11 +17,11 @@ class O1PostfixDefinitionTest(LigTestCase):
         self.assertOutput("operator (str) ? as (s)\n    return s + \"?\"\nprint(\"a\" ?)", "a?\n")
 
     def test_one_value_definition(self):
-        self.assertOutput("0 ! = 1\noperator (dec) ! as (n)\n    return n * (n - 1) !\nprint(tostr(4 !))", "24\n")
+        self.assertOutput("0 ! = 1\noperator (num) ! as (n)\n    return n * (n - 1) !\nprint(tostr(4 !))", "24\n")
 
     def test_as_needs_one_name(self):
-        self.assertLigError("operator (dec) ! as (a, b)\n    return 1")
-        self.assertLigError("operator (dec) !\n    return 1")
+        self.assertLigError("operator (num) ! as (a, b)\n    return 1")
+        self.assertLigError("operator (num) !\n    return 1")
 
 
 class O8CandidatesTest(LigTestCase):
@@ -47,7 +47,7 @@ class O8CandidatesTest(LigTestCase):
         self.assertEqual(err.details, ["count([1, 2]) ! (- 0x1F)", "(count([1, 2]) !) - 0x1F"])
 
     def test_three_readings(self):
-        src = BOTH + "operator ! (dec) as (n)\n    return n\nx = 1 ! ! 2"
+        src = BOTH + "operator ! (num) as (n)\n    return n\nx = 1 ! ! 2"
         out, err = run_until_error(src)
         self.assertGreaterEqual(len(err.details), 2)
         self.assertEqual(len(err.details), len(set(err.details)))
@@ -56,7 +56,7 @@ class O8CandidatesTest(LigTestCase):
         # 読み方は構文だけで数える：集合が合わない読み方も数に入る
         src = (
             "operator (vec) ! as (v)\n    return v\n"
-            "operator (dec) ! (dec) as (a, b)\n    return a + b\n"
+            "operator (num) ! (num) as (a, b)\n    return a + b\n"
             "x = 1 ! - 2"
         )
         out, err = run_until_error(src)
@@ -67,8 +67,8 @@ class O12NoIndexOrCallAfterPostfixTest(LigTestCase):
     def test_parenthesized_right_side_is_infix(self):
         self.assertOutput(BOTH + "print(tostr(1 ! (- 2)))", "-1\n")
         self.assertOutput(
-            "operator (dec) ! as (n)\n    return n\n"
-            "operator (dec) ! (vec) as (a, v)\n    return a + count(v)\n"
+            "operator (num) ! as (n)\n    return n\n"
+            "operator (num) ! (vec) as (a, v)\n    return a + count(v)\n"
             "print(tostr(1 ! [5, 6]))",
             "3\n",
         )

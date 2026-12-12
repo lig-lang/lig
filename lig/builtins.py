@@ -1,7 +1,7 @@
 """組み込みの関数。入出力の関数は io_builtins にある。"""
 
+import math
 import unicodedata
-from decimal import Decimal
 
 from . import numbers
 from .errors import LigError
@@ -29,8 +29,8 @@ def quote_str(s):
 def to_str(v, nested=False):
     """tostr(x)。func は Error（仕様 3）。"""
     t = type_name(v)
-    if t == "dec":
-        return numbers.dec_to_str(v)
+    if t == "num":
+        return numbers.num_to_str(v)
     if t == "str":
         # ベクトルの中の str は "..." で囲む（仕様 3）。
         return quote_str(v) if nested else v
@@ -48,18 +48,21 @@ def to_str(v, nested=False):
     raise LigError("tostr: a func cannot be converted to str")
 
 
+def expect_integer(what, n):
+    """整数が要る場所に整数以外（実数を含む）が来たら Error（#58 の N4）。"""
+    if not numbers.is_int(n):
+        raise numbers.integer_error(what, n)
+    return n
+
+
 def resolve_position(target, n, what="index"):
-    """dec の番号を 0 から数えた位置にする。負の番号は後ろから数える。範囲の外は Error。"""
-    if not numbers.is_integer(n):
-        raise LigError(f"{what} must be an integer, got {numbers.dec_to_str(n)}")
-    i = numbers.to_int(n)
-    if i is None:
-        raise LigError(f"{what} {numbers.dec_to_str(n)} is out of range")
+    """整数の番号を 0 から数えた位置にする。負の番号は後ろから数える。範囲の外は Error。"""
+    i = expect_integer(what, n)
     length = len(target.items) if isinstance(target, Vec) else len(target)
     if i < 0:
         i += length
     if not 0 <= i < length:
-        raise LigError(f"{what} {numbers.dec_to_str(n)} is out of range (length {length})")
+        raise LigError(f"{what} {n} is out of range (length {length})")
     return i
 
 
@@ -71,15 +74,14 @@ def slice_is_empty(target, start, end, what="index"):
     （後ろから数えて先頭より前に出る番号は、どれも「0 より前」として比べる。）
     """
     for n in (start, end):
-        if not numbers.is_integer(n):
-            raise LigError(f"{what} must be an integer, got {numbers.dec_to_str(n)}")
+        expect_integer(what, n)
     length = len(target.items) if isinstance(target, Vec) else len(target)
 
     def position(n):
         if n >= 0:
             return n
         if n >= -length:
-            return numbers.to_int(n) + length
+            return n + length
         return None  # 先頭より前
 
     i, j = position(start), position(end)
@@ -102,13 +104,9 @@ def _print(interp, args):
 
 def _whole_number(name, what, v):
     """0 以上の整数の引数。what は Error の文で引数を指す言葉。"""
-    if type_name(v) != "dec" or not numbers.is_integer(v) or v < 0:
-        shown = numbers.dec_to_str(v) if type_name(v) == "dec" else type_name(v)
-        raise LigError(f"{name}: {what} must be a non-negative integer, got {shown}")
-    n = numbers.to_int(v)
-    if n is None:
-        raise LigError(f"{name}: {what} is too large")
-    return n
+    if not numbers.is_int(v) or v < 0:
+        raise numbers.integer_error(f"{name}: {what}", v, "a non-negative integer")
+    return v
 
 
 def _tostr(interp, args, named=None):
@@ -117,8 +115,8 @@ def _tostr(interp, args, named=None):
     if not named:
         return to_str(v)
     # 数の表示をそろえる（#45 の4）。細部は #46 B の推奨案。
-    if type_name(v) != "dec":
-        raise LigError(f'tostr: "digits" and "sep" can be used only with dec, got {type_name(v)}')
+    if type_name(v) != "num":
+        raise LigError(f'tostr: "digits" and "sep" can be used only with num, got {type_name(v)}')
     places = None
     if "digits" in named:
         places = _whole_number("tostr", '"digits"', named["digits"])
@@ -127,9 +125,7 @@ def _tostr(interp, args, named=None):
         sep = named["sep"]
         if type_name(sep) != "str" or sep == "":
             raise LigError('tostr: "sep" must be a non-empty str')
-    if not v.is_finite():
-        return numbers.dec_to_str(v)  # NaN・Infinity はそのまま
-    text = numbers.dec_to_str(v) if places is None else numbers.fixed_to_str(v, places)
+    text = numbers.num_to_str(v) if places is None else numbers.fixed_to_str(v, places)
     return text if sep is None else numbers.group_digits(text, sep)
 
 
@@ -171,26 +167,29 @@ def _cantostr(interp, args):
     return True
 
 
-def _todec(interp, args):
-    _arity("todec", args, 1)
-    _expect("todec", args[0], "str")
+def _tonum(interp, args):
+    _arity("tonum", args, 1)
+    _expect("tonum", args[0], "str")
     value = numbers.parse_number(args[0])
     if value is None:
-        raise LigError(f"todec: cannot read {quote_str(args[0])} as a number")
+        raise LigError(f"tonum: cannot read {quote_str(args[0])} as a number")
     return value
 
 
-def _cantodec(interp, args):
-    _arity("cantodec", args, 1)
-    _expect("cantodec", args[0], "str")
-    return numbers.parse_number(args[0]) is not None
+def _cantonum(interp, args):
+    _arity("cantonum", args, 1)
+    _expect("cantonum", args[0], "str")
+    try:
+        return numbers.parse_number(args[0]) is not None
+    except LigError:
+        return False  # 書き方は合っているが範囲を超える
 
 
 def _count(interp, args):
     _arity("count", args, 1)
     _expect("count", args[0], "vec", "str")
     v = args[0]
-    return Decimal(len(v.items) if isinstance(v, Vec) else len(v))
+    return len(v.items) if isinstance(v, Vec) else len(v)
 
 
 def _one_char(name, value):
@@ -203,7 +202,7 @@ def _set(interp, args):
     target, n, value = args
     _expect("set", target, "vec", "str")
     if isinstance(target, str):
-        _expect("set", n, "dec")
+        _expect("set", n, "num")
         _one_char("set", value)
         i = resolve_position(target, n)
         return target[:i] + value + target[i + 1:]
@@ -213,7 +212,7 @@ def _set(interp, args):
         if i is None:
             raise LigError(f"set: no element named {quote_str(n)}")
     else:
-        _expect("set", n, "dec", "str")
+        _expect("set", n, "num", "str")
         i = resolve_position(target, n)
     items = list(target.items)
     items[i] = value
@@ -250,7 +249,7 @@ def _find(interp, args):
     i = s.find(t)
     if i < 0:
         raise LigError(f"find: {quote_str(t)} is not in the str; check with contains first")
-    return Decimal(i)
+    return i
 
 
 def _replace(interp, args):
@@ -306,71 +305,57 @@ def _endswith(interp, args):
 # 仕様 10：数
 
 
-def _dec_arg(name, args):
+def _num_arg(name, args):
     _arity(name, args, 1)
-    _expect(name, args[0], "dec")
+    _expect(name, args[0], "num")
     return args[0]
 
 
 def _abs(interp, args):
-    return numbers.CONTEXT.abs(_dec_arg("abs", args))
+    x = _num_arg("abs", args)
+    # 種類を保つ（#58 の N11）。整数の最小値の abs は範囲を超えるので Error。
+    return numbers.check_int(abs(x)) if numbers.is_int(x) else abs(x)
 
 
 def _floor(interp, args):
-    return numbers.to_integer(_dec_arg("floor", args), numbers.ROUND_FLOOR)
+    return numbers.floor(_num_arg("floor", args))
 
 
 def _ceil(interp, args):
-    return numbers.to_integer(_dec_arg("ceil", args), numbers.ROUND_CEILING)
+    return numbers.ceil(_num_arg("ceil", args))
 
 
 def _round(interp, args):
-    return numbers.to_integer(_dec_arg("round", args), numbers.ROUND_HALF_EVEN)
+    # 四捨五入（0から遠いほうへ）で、整数を返す（#58 の N7）
+    return numbers.round_half_away(_num_arg("round", args))
 
 
 def _sqrt(interp, args):
-    x = _dec_arg("sqrt", args)
-    # 負の数（-Infinity を含む）は Error（仕様 10）。NaN・Infinity・-0 は標準どおり。
-    if x.is_signed() and not x.is_nan() and not x.is_zero():
-        raise LigError(f"sqrt: cannot take the square root of a negative number {numbers.dec_to_str(x)}")
-    return numbers.CONTEXT.sqrt(x)
+    x = _num_arg("sqrt", args)
+    if x < 0:
+        raise LigError(f"sqrt: cannot take the square root of a negative number {numbers.num_to_str(x)}")
+    return numbers.check_real(math.sqrt(x))  # いつも実数（#58 の N11）
 
 
 def _random(interp, args):
     _arity("random", args, 0)
-    return numbers.random_unit(interp.random)
-
-
-# randint の引数の範囲：絶対値が 10^34 未満の整数（decimal128 で正確に表せる。仕様 10）。
-_RANDINT_LIMIT = Decimal("1E+34")
+    return interp.random.random()  # 0.0 以上 1.0 未満の実数
 
 
 def _randint(interp, args):
     _arity("randint", args, 2)
-    for a in args:
-        _expect("randint", a, "dec")
-        if not numbers.is_integer(a):
-            raise LigError(f"randint: arguments must be integers, got {numbers.dec_to_str(a)}")
-        if not a.copy_abs() < _RANDINT_LIMIT:  # abs() は既定の Context で丸めるので使わない
-            raise LigError(
-                f"randint: arguments must be less than 10^34 in absolute value, got {numbers.dec_to_str(a)}"
-            )
-    lo, hi = int(args[0]), int(args[1])  # 34桁以下なので int にしてよい
+    lo = expect_integer("randint: an argument", args[0])
+    hi = expect_integer("randint: an argument", args[1])
     if lo > hi:
         raise LigError("randint: a must not be greater than b")
-    return numbers.CONTEXT.create_decimal(interp.random.randint(lo, hi))
+    return interp.random.randint(lo, hi)
 
 
 def _seed(interp, args):
     """乱数の種を決める。同じ n なら random と randint の並びは毎回同じ（仕様 10）。"""
     _arity("seed", args, 1)
-    n = args[0]
-    _expect("seed", n, "dec")
-    if not numbers.is_integer(n):
-        raise LigError(f"seed: the argument must be an integer, got {numbers.dec_to_str(n)}")
-    # 値で決める（0 と -0、1 と 1.0 は同じ種）。桁の多い数も扱えるよう文字列にする。
-    key = "0" if n.is_zero() else numbers.dec_to_str(n)
-    interp.random.seed("lig-seed:" + key)
+    n = expect_integer("seed: the argument", args[0])
+    interp.random.seed("lig-seed:" + str(n))
     return NOTHING
 
 
@@ -384,12 +369,10 @@ def _elements(name, v):
 
 
 def _orderable(name, items):
-    """min・max・sort に渡す要素は、すべて dec か、すべて str とする。"""
+    """min・max・sort に渡す要素は、すべて num か、すべて str とする（整数と実数は混ざってよい）。"""
     kinds = {type_name(x) for x in items}
-    if len(kinds) > 1 or not kinds <= {"dec", "str"}:
-        raise LigError(f"{name}: elements must be all dec or all str")
-    if any(type_name(x) == "dec" and x.is_nan() for x in items):
-        raise LigError(f"{name}: NaN cannot be ordered")
+    if len(kinds) > 1 or not kinds <= {"num", "str"}:
+        raise LigError(f"{name}: elements must be all num or all str")
 
 
 def _key_arity(name, args):
@@ -414,10 +397,8 @@ def _keys(interp, name, named, items):
             raise LigError(f'{name}: the "key" function returned nothing')
         keys.append(k)
     kinds = {type_name(k) for k in keys}
-    if len(kinds) > 1 or not kinds <= {"dec", "str"}:
-        raise LigError(f'{name}: the "key" function must return all dec or all str')
-    if any(type_name(k) == "dec" and k.is_nan() for k in keys):
-        raise LigError(f'{name}: the "key" function returned NaN, which cannot be ordered')
+    if len(kinds) > 1 or not kinds <= {"num", "str"}:
+        raise LigError(f'{name}: the "key" function must return all num or all str')
     return keys
 
 
@@ -446,10 +427,10 @@ def _max(interp, args, named=None):
 def _sum(interp, args):
     _arity("sum", args, 1)
     _expect("sum", args[0], "vec")
-    total = Decimal(0)
+    total = 0  # すべて整数なら整数、実数が1つでもあれば実数（#58 の N11）
     for x in args[0].items:
-        if type_name(x) != "dec":
-            raise LigError(f"sum: every element must be dec, got {type_name(x)}")
+        if type_name(x) != "num":
+            raise LigError(f"sum: every element must be num, got {type_name(x)}")
         total = numbers.add(total, x)
     return total
 
@@ -482,8 +463,8 @@ BUILTIN_FUNCTIONS = {
         Builtin("print", _print),
         Builtin("tostr", _tostr, named=("digits", "sep")),
         Builtin("cantostr", _cantostr),
-        Builtin("todec", _todec),
-        Builtin("cantodec", _cantodec),
+        Builtin("tonum", _tonum),
+        Builtin("cantonum", _cantonum),
         Builtin("count", _count),
         Builtin("set", _set),
         Builtin("append", _append),
@@ -516,7 +497,7 @@ BUILTIN_FUNCTIONS = {
 BUILTIN_FUNCTIONS.update((name, Builtin(name, fn)) for name, fn in IO_FUNCTIONS)
 
 # 集合の名前は値ではなく、式に書くと Error（仕様 2）。
-SET_NAMES = {"dec", "str", "bool", "func", "vec", "sym"}
+SET_NAMES = {"num", "str", "bool", "func", "vec", "sym"}
 
 # 真偽値は true / false と書く（仕様 2）。
 BUILTIN_CONSTANTS = {"true": True, "false": False}

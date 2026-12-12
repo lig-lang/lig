@@ -149,7 +149,7 @@ class BomTest(FileTestCase):
 
     def test_first_value_converts_after_bom(self):
         p = self.put_bytes("n.txt", b"\xef\xbb\xbf12\n")
-        self.assertOutput(f"print(tostr(todec(readlines({p})[\"value\"][0]) + 1))", "13\n")
+        self.assertOutput(f"print(tostr(tonum(readlines({p})[\"value\"][0]) + 1))", "13\n")
 
     def test_only_one_leading_bom_is_removed(self):
         p = self.put_bytes("a.txt", b"\xef\xbb\xbf\xef\xbb\xbfa")
@@ -311,7 +311,7 @@ class ArgsAndExitTest(LigTestCase):
         self.assertEqual(run_io("exit(0)\nprint(1 / 0)"), ("", "", 0))
 
     def test_exit_inside_function(self):
-        src = "function stop(dec) as (n)\n    exit(n)\n    return 1\nstop(7)\nprint(\"no\")"
+        src = "function stop(num) as (n)\n    exit(n)\n    return 1\nstop(7)\nprint(\"no\")"
         self.assertEqual(run_io(src), ("", "", 7))
 
     def test_spec_example_chapter9_failure(self):

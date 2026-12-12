@@ -35,7 +35,7 @@ class A1ForVariableTest(LigTestCase):
 
     def test_builtin_names_cannot_be_for_variables(self):
         # #22 のレビュー：for true in [1] が通っていた（仕様 2 の名前の順番に反する）。
-        for name in ["true", "false", "count", "print", "tostr", "dec", "str", "put", "exit", "and", "in"]:
+        for name in ["true", "false", "count", "print", "tostr", "num", "str", "put", "exit", "and", "in"]:
             with self.subTest(name=name):
                 out, err = run_until_error(f'print("a")\nfor {name} in [1]\n    print("ok")')
                 self.assertEqual(out, "")

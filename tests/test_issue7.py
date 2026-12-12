@@ -90,25 +90,18 @@ class Item6NamedElementsTest(LigTestCase):
 
 
 class Item7SqrtAndSpecialNumbersTest(LigTestCase):
-    INF = "(10 ^ 6144 * 10)"
-    NAN = f"({INF} - {INF})"
-
     def test_sqrt_of_negative_is_error(self):
         self.assertLigError("x = sqrt(-1)")
         self.assertLigError("x = sqrt(-0.0001)")
 
     def test_sqrt_of_zero(self):
-        self.assertShows("sqrt(0)", "0")
-        self.assertShows("sqrt(-0)", "-0")
+        self.assertShows("sqrt(0)", "0.0")
+        self.assertShows("sqrt(-0)", "0.0")
+        self.assertShows("sqrt(-0.0)", "0.0")
 
-    def test_special_numbers_follow_standard(self):
-        self.assertShows(f"floor({self.NAN})", "NaN")
-        self.assertShows(f"ceil({self.INF})", "Infinity")
-        self.assertShows(f"sqrt({self.INF})", "Infinity")
-        self.assertShows(f"sqrt({self.NAN})", "NaN")
-
-    def test_round_negative_to_negative_zero(self):
-        self.assertShows("round(-0.4)", "-0")
+    def test_round_negative_gives_zero(self):
+        # -0 はない（#58 の N6）
+        self.assertShows("round(-0.4)", "0")
 
 
 class Item8RandomTest(LigTestCase):
@@ -131,12 +124,16 @@ class Item8RandomTest(LigTestCase):
 
     def test_seed_by_value(self):
         a = run("seed(1)\nprint(tostr(random()))")
-        self.assertEqual(run("seed(1.0)\nprint(tostr(random()))"), a)
+        self.assertEqual(run("seed(1)\nprint(tostr(random()))"), a)
         self.assertEqual(run("seed(0)\nprint(tostr(random()))"),
                          run("seed(-0)\nprint(tostr(random()))"))
 
-    def test_seed_accepts_large_integers(self):
-        self.assertEqual(run("seed(1e5000)\nprint(tostr(randint(1, 9)))").strip() in set("123456789"), True)
+    def test_seed_needs_an_integer(self):
+        # 実数は整数の値でも Error（#58 の N4）
+        self.assertLigError("seed(1.0)")
+
+    def test_seed_accepts_int64(self):
+        self.assertEqual(run("seed(-9223372036854775807 - 1)\nprint(tostr(randint(1, 9)))").strip() in set("123456789"), True)
 
     def test_seed_argument_errors(self):
         self.assertLigError("seed(1.5)")

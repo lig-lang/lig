@@ -140,12 +140,12 @@ SUCCESS = [
                 print(tostr(n))
     ''', "1\n2\nFizz\n4\nBuzz\nFizz\n7\n8\nFizz\nBuzz\n11\nFizz\n13\n14\nFizzBuzz\n"),
     ("function_typed", '''
-        function scale(dec, str) as (n, s)
+        function scale(num, str) as (n, s)
             return s * n
         print(scale(3, "ab"))
     ''', "ababab\n"),
     ("function_overload", '''
-        function show(dec) as (n)
+        function show(num) as (n)
             return tostr(n + 1)
         function show(str) as (s)
             return s + "!"
@@ -153,7 +153,7 @@ SUCCESS = [
         print(show("ok"))
     ''', "5\nok!\n"),
     ("all_six_types", '''
-        function id(dec) as (n)
+        function id(num) as (n)
             return n
         function id(str) as (s)
             return s
@@ -174,49 +174,49 @@ SUCCESS = [
         print(tostr(g([1, 2, 3])))
     ''', "2\na\ntrue\n[1, 2]\ntag\n3\n"),
     ("function_first_definition", '''
-        function f(dec) as (n)
+        function f(num) as (n)
             return 1
-        function f(dec) as (m)
+        function f(num) as (m)
             return 2
         print(tostr(f(10)))
     ''', "1\n"),
     ("named_args_reorder", '''
-        function area(dec, dec) as (w, h)
+        function area(num, num) as (w, h)
             return w * 10 + h
         print(tostr(area("h": 2, "w": 3)))
         print(tostr(area(4, "h": 5)))
     ''', "32\n45\n"),
     ("named_args_calculated", '''
-        function f(dec, dec) as (width, height)
+        function f(num, num) as (width, height)
             return width * 10 + height
         key = "height"
         print(tostr(f(key: 2, "width": 7)))
     ''', "72\n"),
     ("function_vector_call", '''
-        function f(dec, dec) as (a, b)
+        function f(num, num) as (a, b)
             return a * 10 + b
         print(tostr(f * [2, 3]))
         print(tostr(f(2, 3)))
         print(tostr(f * ["b": 5, "a": 4]))
     ''', "23\n23\n45\n"),
     ("function_is_value", '''
-        function double(dec) as (n)
+        function double(num) as (n)
             return n * 2
         copy = double
         print(tostr(copy(7)))
-        function apply(func, dec) as (f, v)
+        function apply(func, num) as (f, v)
             return f(v)
         print(tostr(apply(double, 9)))
     ''', "14\n18\n"),
     ("function_return_vec", '''
-        function pair(dec) as (n)
+        function pair(num) as (n)
             return [n, n + 1]
         p = pair(4)
         print(tostr(p[0]))
         print(tostr(p[1]))
     ''', "4\n5\n"),
     ("return_early", '''
-        function pick(dec) as (n)
+        function pick(num) as (n)
             if n == 1
                 return "one"
             return "other"
@@ -224,7 +224,7 @@ SUCCESS = [
         print(pick(2))
     ''', "one\nother\n"),
     ("return_from_loop", '''
-        function first(dec) as (n)
+        function first(num) as (n)
             for elem in [1 .. n]
                 if elem == 2
                     return elem
@@ -239,7 +239,7 @@ SUCCESS = [
     ''', "ok\nend\n"),
     ("factorial_exact_definition", '''
         fact(0) = 1
-        function fact(dec) as (n)
+        function fact(num) as (n)
             return n * fact(n - 1)
         print(tostr(fact(0)))
         print(tostr(fact(5)))
@@ -251,7 +251,7 @@ SUCCESS = [
         print(tostr(f(0)))
     ''', "2\n"),
     ("recursive_locals", '''
-        function total(dec) as (n)
+        function total(num) as (n)
             if n == 0
                 return 0
             saved = n
@@ -261,7 +261,7 @@ SUCCESS = [
     ''', "15\n"),
     ("outer_read", '''
         total = 7
-        function add(dec) as (n)
+        function add(num) as (n)
             return total + n
         print(tostr(add(2)))
         print(tostr(total))
@@ -269,7 +269,7 @@ SUCCESS = [
         print(tostr(total))
     ''', "9\n7\n10\n"),
     ("local_symbol_outside", '''
-        function f(dec) as (n)
+        function f(num) as (n)
             x = n
             return x
         p = [x]
@@ -278,10 +278,10 @@ SUCCESS = [
         print(tostr(x))
     ''', "7\nx\nx\n"),
     ("separate_function_scopes", '''
-        function f(dec) as (n)
+        function f(num) as (n)
             x = n
             return x
-        function g(dec) as (n)
+        function g(num) as (n)
             x = n * 10
             return x
         print(tostr(f(3)))
@@ -290,14 +290,14 @@ SUCCESS = [
     ''', "3\n30\nx\n"),
     ("outer_write_with_outer", '''
         total = 7
-        function add(dec) as (n)
+        function add(num) as (n)
             outer total = total + n
             return total
         print(tostr(add(2)))
         print(tostr(total))
     ''', "9\n9\n"),
     ("outer_memo", '''
-        function fib(dec) as (n)
+        function fib(num) as (n)
             if n < 2
                 return n
             answer = fib(n - 1) + fib(n - 2)
@@ -306,14 +306,14 @@ SUCCESS = [
         print(tostr(fib(80)))
     ''', "23416728348467685\n"),
     ("outer_declared_later", '''
-        function f(dec) as (n)
+        function f(num) as (n)
             return x + n
         x = 1
         print(tostr(f(7)))
         print(tostr(x))
     ''', "8\n1\n"),
     ("local_values_not_retained", '''
-        function f(dec) as (n)
+        function f(num) as (n)
             x = n
             return x
         print(tostr(f(7)))
@@ -334,9 +334,9 @@ SUCCESS = [
     ("unused_return", "function f()\n    return 7\nf()\nprint(\"ok\")", "ok\n"),
     ("exact_args_immediate", "x = 1\nf(x) = 9\nx = 2\nprint(tostr(f(1)))", "9\n"),
     ("exact_no_args", "f() = 3\nprint(tostr(f()))", "3\n"),
-    ("alias_updates", "function f(dec) as (n)\n    return n\ng = f\nfunction f(str) as (s)\n    return s\nprint(g(\"ok\"))\nprint(tostr(f == g))", "ok\ntrue\n"),
-    ("nested_function", "function wrap(dec) as (n)\n    function inner(dec) as (m)\n        return n + m\n    return inner(2)\nprint(tostr(wrap(3)))\nprint(tostr(inner))", "5\ninner\n"),
-    ("deep_recursion", "function f(dec) as (n)\n    if n == 0\n        return 0\n    return f(n - 1)\nprint(tostr(f(10000)))", "0\n"),
+    ("alias_updates", "function f(num) as (n)\n    return n\ng = f\nfunction f(str) as (s)\n    return s\nprint(g(\"ok\"))\nprint(tostr(f == g))", "ok\ntrue\n"),
+    ("nested_function", "function wrap(num) as (n)\n    function inner(num) as (m)\n        return n + m\n    return inner(2)\nprint(tostr(wrap(3)))\nprint(tostr(inner))", "5\ninner\n"),
+    ("deep_recursion", "function f(num) as (n)\n    if n == 0\n        return 0\n    return f(n - 1)\nprint(tostr(f(10000)))", "0\n"),
 ]
 
 # (case, source, preceding stdout where the specification determines it, else None)
@@ -355,17 +355,17 @@ ERRORS = [
     ("expired_named_value", 'for k:v in ["a": 1]\n    print(tostr(v))\nprint(tostr(v))', None),
     ("non_iterable_dec", 'for n in 1\n    print(tostr(n))', ""),
     ("non_iterable_bool", 'for n in true\n    print(tostr(n))', ""),
-    ("wrong_argument_type", 'function f(dec) as (n)\n    return n\nprint(tostr(f("a")))', ""),
-    ("wrong_argument_count", 'function f(dec) as (n)\n    return n\nf(1, 2)', ""),
-    ("missing_argument", 'function f(dec) as (n)\n    return n\nf()', ""),
-    ("unknown_named_arg", 'function f(dec) as (n)\n    return n\nf("other": 1)', ""),
-    ("named_then_positional", 'function f(dec, dec) as (a, b)\n    return a + b\nf("b": 2, 1)', ""),
-    ("duplicate_named_argument", 'function f(dec, dec) as (a, b)\n    return a + b\nf("a": 1, "a": 2)', ""),
-    ("named_argument_not_str", 'function f(dec) as (n)\n    return n\nf(n: 1)', ""),
+    ("wrong_argument_type", 'function f(num) as (n)\n    return n\nprint(tostr(f("a")))', ""),
+    ("wrong_argument_count", 'function f(num) as (n)\n    return n\nf(1, 2)', ""),
+    ("missing_argument", 'function f(num) as (n)\n    return n\nf()', ""),
+    ("unknown_named_arg", 'function f(num) as (n)\n    return n\nf("other": 1)', ""),
+    ("named_then_positional", 'function f(num, num) as (a, b)\n    return a + b\nf("b": 2, 1)', ""),
+    ("duplicate_named_argument", 'function f(num, num) as (a, b)\n    return a + b\nf("a": 1, "a": 2)', ""),
+    ("named_argument_not_str", 'function f(num) as (n)\n    return n\nf(n: 1)', ""),
     ("exact_definition_named_arg", 'f(0) = 1\nf("n": 0)', ""),
     ("no_return_as_value", 'function emit(str) as (s)\n    print(s)\nx = emit("before")', "before\n"),
-    ("local_unassigned", 'function f(dec) as (n)\n    print("before")\n    print(tostr(x))\n    x = n\nf(7)', "before\n"),
-    ("outer_unassigned", 'function f(dec) as (n)\n    return x\nprint("before")\nf(7)\nx = 1', "before\n"),
+    ("local_unassigned", 'function f(num) as (n)\n    print("before")\n    print(tostr(x))\n    x = n\nf(7)', "before\n"),
+    ("outer_unassigned", 'function f(num) as (n)\n    return x\nprint("before")\nf(7)\nx = 1', "before\n"),
     ("no_matching_exact", 'f(0) = 1\nf(1)', ""),
     ("bad_indentation", 'if true\nprint("wrong")', ""),
     ("for_assign", "for i in [1]\n    i = 2", None),
@@ -379,19 +379,19 @@ ERRORS = [
     ("empty_block", "if true\n    // comment", None),
     ("before_definition", "f()\nfunction f()\n    return 1", None),
     ("conditional_definition", "if true\n    function f()\n        return 1", None),
-    ("outer_param", "x = 1\nfunction f(dec) as (x)\n    return x", None),
-    ("outer_write", 'print("a")\ntotal = 7\nfunction add(dec) as (n)\n    total = total + n\n    return total', ""),
-    ("outer_write_declared_later", 'print("a")\nfunction f(dec) as (n)\n    x = n\n    return x\nx = 1', ""),
+    ("outer_param", "x = 1\nfunction f(num) as (x)\n    return x", None),
+    ("outer_write", 'print("a")\ntotal = 7\nfunction add(num) as (n)\n    total = total + n\n    return total', ""),
+    ("outer_write_declared_later", 'print("a")\nfunction f(num) as (n)\n    x = n\n    return x\nx = 1', ""),
     ("outer_write_nested", 'function f()\n    y = 1\n    function g()\n        y = 2\n    return y', ""),
     ("outer_missing_name", 'print("a")\nfunction f()\n    outer y = 2', ""),
     ("outer_top_level", 'print("a")\nx = 1\nouter x = 2', ""),
     ("outer_for_variable", 'print("a")\nfor i in [1]\n    print("b")\nfunction f()\n    outer i = 2', ""),
-    ("outer_value_without_outer", 'print("a")\nfib(0) = 0\nfunction fib(dec) as (n)\n    fib(n) = 1\n    return 1', ""),
+    ("outer_value_without_outer", 'print("a")\nfib(0) = 0\nfunction fib(num) as (n)\n    fib(n) = 1\n    return 1', ""),
     ("outer_as_name", 'print("a")\nouter = 1', ""),
-    ("reserved_param", "function f(dec) as (true)\n    return true", None),
-    ("missing_as", "function f(dec)\n    return 1", None),
-    ("param_count", "function f(dec) as (x, y)\n    return x", None),
-    ("duplicate_param", "function f(dec, dec) as (x, x)\n    return x", None),
+    ("reserved_param", "function f(num) as (true)\n    return true", None),
+    ("missing_as", "function f(num)\n    return 1", None),
+    ("param_count", "function f(num) as (x, y)\n    return x", None),
+    ("duplicate_param", "function f(num, num) as (x, x)\n    return x", None),
     ("return_outside", "return 1", None),
     ("return_comma", "function f()\n    return 1, 2", None),
     ("destructure", "function f()\n    return [1, 2]\na, b = f()", None),

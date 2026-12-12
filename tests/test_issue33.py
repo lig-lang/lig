@@ -9,7 +9,7 @@ import unittest
 from support import LigTestCase, run_until_error
 from test_cli import run_file
 
-DOT = "operator (dec) dot (dec) as (a, b)\n    return 0\n"
+DOT = "operator (num) dot (num) as (a, b)\n    return 0\n"
 
 
 class NeedsDefinitionTest(LigTestCase):
@@ -19,7 +19,7 @@ class NeedsDefinitionTest(LigTestCase):
         self.assertEqual(
             err.message,
             "'dot' is not defined as an operator; define it first, "
-            "e.g. operator (dec) dot (dec) as (a, b)",
+            "e.g. operator (num) dot (num) as (a, b)",
         )
         self.assertEqual(err.line, 2)
 
@@ -29,12 +29,12 @@ class NeedsDefinitionTest(LigTestCase):
         self.assertEqual(
             r.stderr,
             "Error: 'dot' is not defined as an operator; define it first, "
-            "e.g. operator (dec) dot (dec) as (a, b) (line 1)\n",
+            "e.g. operator (num) dot (num) as (a, b) (line 1)\n",
         )
 
     def test_prefix_needs_definition(self):
         out, err = run_until_error("neg 1 = 0")
-        self.assertEqual(err.message, "'neg' is not defined as an operator; define it first, e.g. operator neg (dec) as (x)")
+        self.assertEqual(err.message, "'neg' is not defined as an operator; define it first, e.g. operator neg (num) as (x)")
         out, err = run_until_error("neg [] = 0")
         self.assertEqual(err.message, "'neg' is not defined as an operator; define it first, e.g. operator neg (vec) as (x)")
 
@@ -50,12 +50,12 @@ class NeedsDefinitionTest(LigTestCase):
         self.assertIn("'b' is not defined as an operator", err.message)
 
     def test_wrong_fixity(self):
-        src = "operator neg (dec) as (n)\n    return 5\n1 neg 2 = 3"
+        src = "operator neg (num) as (n)\n    return 5\n1 neg 2 = 3"
         out, err = run_until_error(src)
         self.assertEqual(
             err.message,
             "'neg' is not defined as an infix operator; define it first, "
-            "e.g. operator (dec) neg (dec) as (a, b)",
+            "e.g. operator (num) neg (num) as (a, b)",
         )
 
 
@@ -91,7 +91,7 @@ class BuiltinSymbolsTest(LigTestCase):
 class UnchangedTest(LigTestCase):
     def test_ordinary_statements(self):
         self.assertOutput("x = 1\ny = x + 1\nprint(tostr(y))", "2\n")
-        self.assertOutput("f(0) = 1\nfunction f(dec) as (n)\n    return 2\nprint(tostr([f(0), f(1)]))", "[1, 2]\n")
+        self.assertOutput("f(0) = 1\nfunction f(num) as (n)\n    return 2\nprint(tostr([f(0), f(1)]))", "[1, 2]\n")
 
     def test_element_assignment_keeps_set_message(self):
         out, err = run_until_error("x = [1]\nx[0] = 3")

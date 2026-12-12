@@ -13,7 +13,7 @@ KEYWORDS = {
 }
 
 # 引数で範囲を示す集合（仕様 3）。
-SETS = {"dec", "str", "bool", "func", "vec", "sym"}
+SETS = {"num", "str", "bool", "func", "vec", "sym"}
 
 COMPARE_OPS = {"==", "!=", "<", ">", "<=", ">="}
 
@@ -180,14 +180,14 @@ def _skip_group(tokens, i, end):
 def _guess_set(token):
     """Error の文に出す定義の例のために、値の書き方から集合を選ぶ。"""
     if token.kind == "NUMBER":
-        return "dec"
+        return "num"
     if token.kind == "STRING":
         return "str"
     if token.kind == "DELIM" and token.value == "[":
         return "vec"
     if token.kind == "NAME":
         return "bool" if token.value in BUILTIN_CONSTANTS else "sym"
-    return "dec"
+    return "num"
 
 
 def _top_level_equals(tokens, start):
@@ -519,10 +519,10 @@ class Parser:
         self.check_definition_place(line)
         self.check_plain_name(self.tok, "a function name")
         name = self.advance().value
-        sets = self.parse_name_list("a set name (dec, str, bool, func, vec, sym)")
+        sets = self.parse_name_list("a set name (num, str, bool, func, vec, sym)")
         for s in sets:
             if s not in SETS:
-                self.error(f"{s!r} is not a set; use dec, str, bool, func, vec or sym", line)
+                self.error(f"{s!r} is not a set; use num, str, bool, func, vec or sym", line)
         params = []
         if self.at("NAME", "as"):
             self.advance()
@@ -630,7 +630,7 @@ class Parser:
         self.expect("DELIM", "(")
         t = self.tok
         if t.kind != "NAME" or t.value not in SETS:
-            self.error(f"expected a set (dec, str, bool, func, vec, sym), found {self.describe(t)}")
+            self.error(f"expected a set (num, str, bool, func, vec, sym), found {self.describe(t)}")
         self.advance()
         self.expect("DELIM", ")")
         return t.value

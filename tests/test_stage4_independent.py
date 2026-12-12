@@ -181,7 +181,7 @@ MODULE_CASES = [
     (
         "cross_file_variable_hides_operator",
         "import a.lig\nimport b.lig\nprint(tostr(1 name 2))",
-        {"files":{"a.lig":"export name = 1","b.lig":"export operator (dec) name (dec) as (x, y)\n    return x + y"},"error":3,"out":""},
+        {"files":{"a.lig":"export name = 1","b.lig":"export operator (num) name (num) as (x, y)\n    return x + y"},"error":3,"out":""},
     ),
     (
         "for_cannot_shadow_imported_variable",
@@ -190,7 +190,7 @@ MODULE_CASES = [
     ),
     (
         "as_cannot_shadow_imported_variable",
-        "import lib.lig\nfunction f(dec) as (size)\n    return size",
+        "import lib.lig\nfunction f(num) as (size)\n    return size",
         {"files":{"lib.lig":"export size = 9"},"error":2,"out":""},
     ),
     (
@@ -201,7 +201,7 @@ MODULE_CASES = [
     (
         "cannot_extend_imported_exact_function",
         "import lib.lig\nf(1) = 2",
-        {"files":{"lib.lig":"export function f(dec) as (x)\n    return 3"},"error":2,"out":""},
+        {"files":{"lib.lig":"export function f(num) as (x)\n    return 3"},"error":2,"out":""},
     ),
     (
         "relative_depth_first",
@@ -216,7 +216,7 @@ MODULE_CASES = [
     (
         "export_whitelist",
         "import lib.lig\nprint(tostr(size))\nprint(tostr(hidden))\nprint(tostr(area(2)))\nprint(tostr([2] dot [3]))\nprint(tostr([] same []))",
-        {"files":{"lib.lig":"export size = 10\nsize = 11\nhidden = 90\nexport function area(dec) as (w)\n    return w * size\nexport operator (vec) dot (vec) as (a, b)\n    return a[0] * b[0]\nexport comparison (vec) same (vec) as (a, b)\n    return a == b"}, "out":"11\nhidden\n22\n6\ntrue\n"},
+        {"files":{"lib.lig":"export size = 10\nsize = 11\nhidden = 90\nexport function area(num) as (w)\n    return w * size\nexport operator (vec) dot (vec) as (a, b)\n    return a[0] * b[0]\nexport comparison (vec) same (vec) as (a, b)\n    return a == b"}, "out":"11\nhidden\n22\n6\ntrue\n"},
     ),
     (
         "direct_visibility",
@@ -226,7 +226,7 @@ MODULE_CASES = [
     (
         "import_order",
         "import a.lig\nimport b.lig\nprint(tostr(size))\nprint(tostr(f(1)))\nprint(tostr(f(\"x\")))\nprint(tostr(1 dot 2))",
-        {"files":{"a.lig":"export size = 1\nexport function f(dec) as (x)\n    return 11\nexport operator (dec) dot (dec) as (a, b)\n    return 111", "b.lig":"export size = 2\nexport function f(dec) as (x)\n    return 22\nexport function f(str) as (x)\n    return 23\nexport operator (dec) dot (dec) as (a, b)\n    return 222"}, "out":"1\n11\n23\n111\n"},
+        {"files":{"a.lig":"export size = 1\nexport function f(num) as (x)\n    return 11\nexport operator (num) dot (num) as (a, b)\n    return 111", "b.lig":"export size = 2\nexport function f(num) as (x)\n    return 22\nexport function f(str) as (x)\n    return 23\nexport operator (num) dot (num) as (a, b)\n    return 222"}, "out":"1\n11\n23\n111\n"},
     ),
     (
         "local_precedence",
@@ -240,23 +240,23 @@ MODULE_CASES = [
     ),
     (
         "function_as_and_for",
-        "import lib.lig\nfunction f(dec) as (size)\n    return size\nfunction g()\n    for size in [2]\n        print(tostr(size))\nprint(tostr(f(1)))\ng()\nprint(tostr(size()))",
+        "import lib.lig\nfunction f(num) as (size)\n    return size\nfunction g()\n    for size in [2]\n        print(tostr(size))\nprint(tostr(f(1)))\ng()\nprint(tostr(size()))",
         {"files":{"lib.lig":"export function size()\n    return 9"}, "out":"1\n2\n9\n"},
     ),
     (
         "operator_hidden_entire_file",
         "import lib.lig\nx = 4\nprint(tostr(x))\nprint(tostr(use_op()))",
-        {"files":{"lib.lig":"export operator (dec) x (dec) as (a, b)\n    return a + b\nexport function use_op()\n    return 7 x 8"}, "out":"4\n15\n"},
+        {"files":{"lib.lig":"export operator (num) x (num) as (a, b)\n    return a + b\nexport function use_op()\n    return 7 x 8"}, "out":"4\n15\n"},
     ),
     (
         "operator_hidden_cannot_parse",
         "import lib.lig\nname = 4\nprint(tostr(1 name 2))",
-        {"files":{"lib.lig":"export operator (dec) name (dec) as (a, b)\n    return a + b"}, "error":3, "out":""},
+        {"files":{"lib.lig":"export operator (num) name (num) as (a, b)\n    return a + b"}, "error":3, "out":""},
     ),
     (
         "exact_via_export",
         "import lib.lig\nprint(tostr(f(0)))\nprint(tostr(0 !))",
-        {"files":{"lib.lig":"f(0) = 7\nexport function f(dec) as (n)\n    return 8\n0 ! = 9\nexport operator (dec) ! as (n)\n    return 10"}, "out":"7\n9\n"},
+        {"files":{"lib.lig":"f(0) = 7\nexport function f(num) as (n)\n    return 8\n0 ! = 9\nexport operator (num) ! as (n)\n    return 10"}, "out":"7\n9\n"},
     ),
     (
         "private_function_error",

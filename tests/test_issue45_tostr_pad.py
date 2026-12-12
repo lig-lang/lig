@@ -10,23 +10,32 @@ class DigitsTest(LigTestCase):
         self.assertPrints('tostr(0.5, "digits": 2)', "0.50")
         self.assertPrints('tostr(1234567, "sep": ",")', "1,234,567")
 
-    def test_rounds_half_to_even_like_round(self):
-        # #46 B1
-        self.assertPrints('tostr(0.125, "digits": 2)', "0.12")
-        self.assertPrints('tostr(0.135, "digits": 2)', "0.14")
-        self.assertPrints('tostr(2.5, "digits": 0)', "2")
+    def test_rounds_half_away_from_zero_like_round(self):
+        # #58 の N7：四捨五入。実数は二進数で持った実際の値を丸める
+        self.assertPrints('tostr(0.125, "digits": 2)', "0.13")
+        self.assertPrints('tostr(-0.125, "digits": 2)', "-0.13")
+        self.assertPrints('tostr(2.675, "digits": 2)', "2.67")  # 実際の値は 2.67499…
+        self.assertPrints('tostr(2.5, "digits": 0)', "3")
         self.assertPrints('tostr(3.7, "digits": 0)', "4")
+
+    def test_digits_on_integers(self):
+        self.assertPrints('tostr(5, "digits": 0)', "5")
+        self.assertPrints('tostr(-5, "digits": 1)', "-5.0")
+        self.assertLigError('x = tostr(1.5, "digits": 2.0)')
 
     def test_fills_with_zeros(self):
         self.assertPrints('tostr(3, "digits": 2)', "3.00")
         self.assertPrints('tostr(1e-40, "digits": 3)', "0.000")
+        self.assertPrints('tostr(0.0001, "digits": 4)', "0.0001")
 
     def test_negative_zero_after_rounding_has_no_sign(self):
         self.assertPrints('tostr(-0.001, "digits": 2)', "0.00")
         self.assertPrints('tostr(-0.006, "digits": 2)', "-0.01")
 
     def test_large_numbers_keep_all_digits(self):
-        self.assertPrints('tostr(1e30, "digits": 1)', "1" + "0" * 30 + ".0")
+        # 実数の実際の値の桁をすべて書く（1e30 の double は 1000000000000000019884624838656）
+        self.assertPrints('tostr(1e30, "digits": 1)', "1000000000000000019884624838656.0")
+        self.assertPrints('tostr(9223372036854775807, "digits": 1, "sep": ",")', "9,223,372,036,854,775,807.0")
 
 
 class SepTest(LigTestCase):
@@ -42,15 +51,9 @@ class SepTest(LigTestCase):
 
 
 class TostrErrorTest(LigTestCase):
-    def test_special_numbers_are_unchanged(self):
-        src = 'inf = 1e6144 * 10\nprint(tostr(inf, "digits": 2, "sep": ","))\nprint(tostr(0 - inf, "digits": 2))'
-        self.assertOutput(src, "Infinity\n-Infinity\n")
-        src = 'inf = 1e6144 * 10\nprint(tostr(inf - inf, "digits": 2, "sep": ","))'
-        self.assertOutput(src, "NaN\n")
-
     def test_digits_zero_has_no_point(self):
-        self.assertPrints('tostr(12.5, "digits": 0, "sep": ",")', "12")
-        self.assertPrints('tostr(1234.5, "digits": 0, "sep": ",")', "1,234")
+        self.assertPrints('tostr(12.5, "digits": 0, "sep": ",")', "13")
+        self.assertPrints('tostr(1234.5, "digits": 0, "sep": ",")', "1,235")
 
     def test_any_non_empty_sep(self):
         self.assertPrints('tostr(1234567, "sep": " ")', "1 234 567")
@@ -59,7 +62,7 @@ class TostrErrorTest(LigTestCase):
 
     def test_only_dec(self):
         out, err = run_until_error('x = tostr([1.5], "digits": 2)')
-        self.assertIn("only with dec", str(err))
+        self.assertIn("only with num", str(err))
 
     def test_bad_values(self):
         for src in (

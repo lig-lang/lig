@@ -43,18 +43,18 @@ RECURSION_LIMIT = 500_000
 
 # 組み込みが扱う集合の組み合わせ（仕様 6）。ここに当たる利用者の定義は Error。
 BUILTIN_HANDLED = {
-    ("+", "infix"): {("dec", "dec"), ("str", "str")},
-    ("-", "infix"): {("dec", "dec")},
-    ("*", "infix"): {("dec", "dec"), ("str", "dec"), ("func", "vec")},
-    ("/", "infix"): {("dec", "dec")},
-    ("%", "infix"): {("dec", "dec")},
-    ("^", "infix"): {("dec", "dec")},
-    ("+", "prefix"): {("dec",)},
-    ("-", "prefix"): {("dec",)},
-    ("<", "comparison"): {("dec", "dec"), ("str", "str")},
-    (">", "comparison"): {("dec", "dec"), ("str", "str")},
-    ("<=", "comparison"): {("dec", "dec"), ("str", "str")},
-    (">=", "comparison"): {("dec", "dec"), ("str", "str")},
+    ("+", "infix"): {("num", "num"), ("str", "str")},
+    ("-", "infix"): {("num", "num")},
+    ("*", "infix"): {("num", "num"), ("str", "num"), ("func", "vec")},
+    ("/", "infix"): {("num", "num")},
+    ("%", "infix"): {("num", "num")},
+    ("^", "infix"): {("num", "num")},
+    ("+", "prefix"): {("num",)},
+    ("-", "prefix"): {("num",)},
+    ("<", "comparison"): {("num", "num"), ("str", "str")},
+    (">", "comparison"): {("num", "num"), ("str", "str")},
+    ("<=", "comparison"): {("num", "num"), ("str", "str")},
+    (">=", "comparison"): {("num", "num"), ("str", "str")},
 }
 
 
@@ -359,7 +359,7 @@ class Interpreter:
             for index, (name, item) in enumerate(pairs):
                 if stmt.key is not None:
                     # 名前があれば名前の str、なければ番号（仕様 7、#41）
-                    key = name if name is not None else numbers.CONTEXT.create_decimal(index)
+                    key = name if name is not None else index
                     self.frame.values[stmt.key] = key
                 self.frame.values[stmt.name] = item
                 try:
@@ -510,16 +510,14 @@ class Interpreter:
     def range_values(self, el):
         start, end = self.value(el.start), self.value(el.end)
         for v in (start, end):
-            if type_name(v) != "dec" or not numbers.is_integer(v):
-                raise LigError("both ends of .. must be integers", el.line)
+            if not numbers.is_int(v):
+                raise numbers.integer_error("both ends of ..", v, "integers", el.line)
         # 小さい方から大きい方へだけ。始めが終わりより大きければ空（仕様 4、#45 の3）。
-        # 空になるかは、大きさの検査より先に決める（[1e1000 .. 1] は []）。
         if start > end:
             return []
-        a, b = numbers.to_int(start), numbers.to_int(end)
-        if a is None or b is None:
+        if end - start >= 10**9:  # 作れない大きさは、処理系の限界として Error にする
             raise LigError("the range is too large", el.line)
-        return [numbers.CONTEXT.create_decimal(i) for i in range(a, b + 1)]
+        return list(range(start, end + 1))
 
     def eval_Index(self, node):
         target = self.value(node.target)
@@ -536,19 +534,19 @@ class Interpreter:
             if i is None:
                 raise LigError(f"no element named {quote_str(key)}")
             return target.items[i]
-        if type_name(key) != "dec":
+        if type_name(key) != "num":
             hint = ""
             if isinstance(key, Sym):
                 hint = f'; write ["{key.name}"] to take an element by name'
-            raise LigError(f"an index must be dec or str, got {type_name(key)}{hint}")
+            raise LigError(f"an index must be num or str, got {type_name(key)}{hint}")
         i = resolve_position(target, key)
         return target.items[i] if isinstance(target, Vec) else target[i]
 
     def slice(self, target, rng):
         start, end = self.value(rng.start), self.value(rng.end)
         for v in (start, end):
-            if type_name(v) != "dec":
-                raise LigError(f"both ends of .. must be integers, got {type_name(v)}")
+            if not numbers.is_int(v):
+                raise numbers.integer_error("both ends of ..", v, "integers")
         # 後ろから数える番号を直した後で、始めが終わりより大きければ空。このときは
         # 番号が範囲の外でも、どれほど大きくても Error にしない（仕様 4、#45 の3）。
         if slice_is_empty(target, start, end):
@@ -664,10 +662,10 @@ class Interpreter:
 
     def eval_Unary(self, node):
         v = self.value(node.operand)
-        if type_name(v) != "dec" and self.has_operator(node.op, "prefix"):
+        if type_name(v) != "num" and self.has_operator(node.op, "prefix"):
             return self.call_operator(node.op, "prefix", [v])
-        if type_name(v) != "dec":
-            raise LigError(f"prefix {node.op} needs dec, got {type_name(v)}")
+        if type_name(v) != "num":
+            raise LigError(f"prefix {node.op} needs num, got {type_name(v)}")
         return numbers.negate(v) if node.op == "-" else v
 
     def eval_Binary(self, node):
@@ -679,7 +677,7 @@ class Interpreter:
         ta, tb = type_name(a), type_name(b)
         if not builtin_handles(op, "infix", (ta, tb)) and self.has_operator(op, "infix"):
             return self.call_operator(op, "infix", [a, b])
-        if ta == "dec" and tb == "dec":
+        if ta == "num" and tb == "num":
             if op == "+":
                 return numbers.add(a, b)
             if op == "-":
@@ -697,13 +695,12 @@ class Interpreter:
             return result
         if op == "+" and ta == "str" and tb == "str":
             return a + b
-        if op == "*" and ta == "str" and tb == "dec":
-            if not numbers.is_integer(b) or b < 0:
-                raise LigError("a str can be repeated only by a non-negative integer")
-            n = numbers.to_int(b)
-            if n is None:
-                raise LigError("the value is too large")
-            return a * n
+        if op == "*" and ta == "str" and tb == "num":
+            if not numbers.is_int(b) or b < 0:
+                raise numbers.integer_error("the count of str * n", b, "a non-negative integer")
+            if len(a) * b > 10**9:
+                raise LigError("the str would be too long")
+            return a * b
         if op == "*" and ta == "func":
             if tb != "vec":
                 raise LigError(f"a func can be multiplied only by vec, got {tb}")
@@ -732,10 +729,8 @@ class Interpreter:
                 got = "nothing" if result is NOTHING else type_name(result)
                 raise LigError(f"the comparison {op} must return bool, got {got}")
             return result
-        if ta == tb == "dec":
+        if ta == tb == "num":
             c = numbers.compare(a, b)
-            if c is None:
-                return False
         elif ta == tb == "str":
             c = (a > b) - (a < b)
         else:
@@ -746,7 +741,7 @@ class Interpreter:
         """条件に使える値は bool と、0・1 だけ（仕様 7）。"""
         if isinstance(v, bool):
             return v
-        if type_name(v) == "dec" and v.is_finite():
+        if numbers.is_int(v):  # 実数の 0.0・1.0 は使えない（#57）
             if v == 0:
                 return False
             if v == 1:

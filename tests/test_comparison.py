@@ -35,7 +35,7 @@ class DefinitionTest(LigTestCase):
         self.assertOutput(SUM_LT + 'print(tostr(1 < 2))\nprint(tostr("b" < "a"))', "true\nfalse\n")
 
     def test_other_sets(self):
-        src = 'comparison (str) < (dec) as (s, n)\n    return count(s) < n\nprint(tostr("ab" < 3))'
+        src = 'comparison (str) < (num) as (s, n)\n    return count(s) < n\nprint(tostr("ab" < 3))'
         self.assertOutput(src, "true\n")
 
 
@@ -97,7 +97,7 @@ class RestrictionTest(LigTestCase):
         self.assertLigError("[] != [] = true")
 
     def test_builtin_combinations_cannot_be_defined(self):
-        self.assertLigError("comparison (dec) < (dec) as (a, b)\n    return true")
+        self.assertLigError("comparison (num) < (num) as (a, b)\n    return true")
         self.assertLigError("comparison (str) >= (str) as (a, b)\n    return true")
         self.assertLigError("1 < 2 = false")
 
@@ -176,7 +176,7 @@ class OneValueDefinitionKindTest(LigTestCase):
         )
 
     def test_operator_and_comparison_on_same_symbol_is_error(self):
-        self.assertLigError("operator neg (dec) as (n)\n    return 1\ncomparison (vec) neg (vec) as (a, b)\n    return true")
+        self.assertLigError("operator neg (num) as (n)\n    return 1\ncomparison (vec) neg (vec) as (a, b)\n    return true")
 
 
 if __name__ == "__main__":

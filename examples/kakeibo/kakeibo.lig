@@ -22,16 +22,16 @@ function usage()
 function bigger(vec, vec) as (a, b)
     return a["total"] > b["total"]
 
-// percentage with one decimal place, e.g. 33.3; tostr drops a trailing .0
+// percentage with one decimal place, e.g. 33.3 or 50.0
 // "-" when there is no positive total to compare against
-function percent(dec, dec) as (part, whole)
+function percent(num, num) as (part, whole)
     if whole <= 0
         return "-"
     return tostr(round(part / whole * 1000) / 10) + "%"
 
 // bar of up to about 40 #s; empty when there is nothing to compare against
 // (no spending yet, or refunds that make an amount zero or negative)
-function barof(dec, dec) as (part, whole)
+function barof(num, num) as (part, whole)
     if whole <= 0 or part <= 0
         return ""
     return "#" * round(part / whole * 40)

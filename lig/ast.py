@@ -168,7 +168,7 @@ class Next(Node):
 
 @dataclass(slots=True)
 class FunctionDef(Node):
-    """`function f(dec, str) as (x, y)` と本体。scope は実行前の検査で入れる。"""
+    """`function f(num, str) as (x, y)` と本体。scope は実行前の検査で入れる。"""
 
     name: str
     sets: list

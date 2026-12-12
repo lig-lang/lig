@@ -7,10 +7,10 @@ import unittest
 
 from support import LigTestCase, run_until_error
 
-FACT = "0 ! = 1\noperator (dec) ! as (n)\n    return n * (n - 1) !\n"
+FACT = "0 ! = 1\noperator (num) ! as (n)\n    return n * (n - 1) !\n"
 BOTH = (
-    "operator (dec) ! as (n)\n    return n * 10\n"
-    "operator (dec) ! (dec) as (a, b)\n    return a + b\n"
+    "operator (num) ! as (n)\n    return n * 10\n"
+    "operator (num) ! (num) as (a, b)\n    return a + b\n"
 )
 
 
@@ -55,7 +55,7 @@ class SpecExampleTest(LigTestCase):
     def test_whole_example(self):
         src = (
             "fact(0) = 1\n"
-            "function fact(dec) as (n)\n"
+            "function fact(num) as (n)\n"
             "    return n * fact(n - 1)\n"
             "\n"
             "operator (vec) dot (vec) as (a, b)\n"

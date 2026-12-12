@@ -150,15 +150,15 @@ class Item8SetTest(LigTestCase):
 
 class Item9NumberFormatTest(LigTestCase):
     def test_upper_case(self):
-        self.assertShows("1E5", "100000")
+        self.assertShows("1E5", "100000.0")
         self.assertShows("0X1F", "31")
         self.assertShows("0B11", "3")
         self.assertShows("0O17", "15")
 
     def test_fraction_with_exponent(self):
-        self.assertShows("1.5e3", "1500")
-        self.assertShows("1e-5", "0.00001")
-        self.assertShows("2.5E+2", "250")
+        self.assertShows("1.5e3", "1500.0")
+        self.assertShows("1e-5", "1e-5")
+        self.assertShows("2.5E+2", "250.0")
 
     def test_underscore_placement(self):
         self.assertShows("1_0", "10")
@@ -177,23 +177,33 @@ class Item9NumberFormatTest(LigTestCase):
 
 class Item10ToDecTest(LigTestCase):
     def test_accepted_forms(self):
-        self.assertShows('todec("-5")', "-5")
-        self.assertShows('todec("+3")', "3")
-        self.assertShows('todec("0x1F")', "31")
-        self.assertShows('todec("1_000")', "1000")
-        self.assertShows('todec("1.5e3")', "1500")
-        self.assertShows('todec("-0")', "-0")
+        self.assertShows('tonum("-5")', "-5")
+        self.assertShows('tonum("+3")', "3")
+        self.assertShows('tonum("0x1F")', "31")
+        self.assertShows('tonum("1_000")', "1000")
+        self.assertShows('tonum("1.5e3")', "1500.0")
+        self.assertShows('tonum("-0")', "0")
+        self.assertShows('tonum("1")', "1")
+        self.assertShows('tonum("1.0")', "1.0")
+
+    def test_out_of_range(self):
+        # 書き方は合っているが範囲を超える：tonum は Error、cantonum は false
+        for text in ["9223372036854775808", "1e400", "0x10000000000000000"]:
+            with self.subTest(text=text):
+                self.assertLigError(f'x = tonum("{text}")')
+                self.assertShows(f'cantonum("{text}")', "false")
+        self.assertShows('tonum("-9223372036854775808")', "-9223372036854775808")
 
     def test_rejected_forms(self):
         for text in [" 5", "5 ", "NaN", "Infinity", "-Infinity", ".5", "5.", "", "1__0"]:
             with self.subTest(text=text):
-                self.assertLigError(f'x = todec("{text}")')
-                self.assertShows(f'cantodec("{text}")', "false")
+                self.assertLigError(f'x = tonum("{text}")')
+                self.assertShows(f'cantonum("{text}")', "false")
 
     def test_non_str_is_error(self):
-        self.assertLigError("x = todec(5)")
-        self.assertLigError("x = cantodec(5)")
-        self.assertLigError("x = cantodec([1])")
+        self.assertLigError("x = tonum(5)")
+        self.assertLigError("x = cantonum(5)")
+        self.assertLigError("x = cantonum([1])")
 
 
 class Item11StrRepeatTest(LigTestCase):
@@ -243,7 +253,7 @@ class Item13PowerTest(LigTestCase):
 
 class Item14SetNameTest(LigTestCase):
     def test_set_name_as_value_is_error(self):
-        for name in ["dec", "str", "bool", "func", "vec", "sym"]:
+        for name in ["num", "str", "bool", "func", "vec", "sym"]:
             with self.subTest(name=name):
                 self.assertLigError(f"x = {name}")
 
