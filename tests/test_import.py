@@ -240,8 +240,8 @@ class VariableTest(ImportTestCase):
         self.assertRuns({"lib.lig": lib, "main.lig": main}, "2\n")
 
     def test_imported_name_is_not_a_symbol(self):
-        main = "import config.lig\np = [size: 1]\n"
-        self.error({"config.lig": CONFIG, "main.lig": main})
+        main = "import config.lig\np = [size]\nprint(tostr(p))\n"
+        self.assertRuns({"config.lig": CONFIG, "main.lig": main}, "[10]\n")
 
     def test_parameter_with_imported_variable_name_is_an_error(self):
         # 読み込んだ変数は、関数の中では外の変数と同じ（仕様 11、5 章）

@@ -61,14 +61,14 @@ class CallTest(LigTestCase):
         self.assertOutput(self.AREA + "print(tostr(area * [3, 2] == area(3, 2)))", "true\n")
 
     def test_named_arguments(self):
-        self.assertOutput(self.AREA + "print(tostr(area(h: 2, w: 3)))", "6\n")
-        self.assertOutput(self.AREA + "print(tostr(area(3, h: 4)))", "12\n")
+        self.assertOutput(self.AREA + 'print(tostr(area("h": 2, "w": 3)))', "6\n")
+        self.assertOutput(self.AREA + 'print(tostr(area(3, "h": 4)))', "12\n")
 
     def test_positional_after_named_is_error(self):
-        self.assertLigError(self.AREA + "x = area(w: 3, 4)")
+        self.assertLigError(self.AREA + 'x = area("w": 3, 4)')
 
     def test_named_argument_to_one_value_definition_is_error(self):
-        self.assertLigError("f(0) = 1\nx = f(n: 0)")
+        self.assertLigError('f(0) = 1\nx = f("n": 0)')
 
     def test_function_is_a_value(self):
         self.assertOutput(self.AREA + "g = area\nprint(tostr(g(2, 5)))", "10\n")
@@ -114,12 +114,12 @@ class ScopeTest(LigTestCase):
             "    x = n\n"
             "    return x\n"
             "\n"
-            "p = [x: 1]\n"
+            "p = [x]\n"
             "print(tostr(p))\n"
             "print(tostr(f(5)))\n"
             "print(tostr(x))\n"
         )
-        self.assertOutput(src, "[x: 1]\n5\nx\n")
+        self.assertOutput(src, "[x]\n5\nx\n")
 
     def test_outer_variable_is_visible_and_writable(self):
         src = (

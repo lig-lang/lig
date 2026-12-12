@@ -146,7 +146,7 @@ class B6OneValueDefinitionTest(LigTestCase):
         self.assertLigError("f(0) = 1\nx = f(0, 0)")
 
     def test_named_argument_on_left_is_error(self):
-        self.assertLigError("f(x: 1) = 2")
+        self.assertLigError('f("x": 1) = 2')
 
 
 class B7FunctionValueTest(LigTestCase):
@@ -172,7 +172,7 @@ class B7FunctionValueTest(LigTestCase):
 class B8NoMatchTest(LigTestCase):
     def test_errors(self):
         area = "function area(dec, dec) as (w, h)\n    return w * h\n"
-        for call in ['area("a", 1)', "area(1)", "area(1, 2, 3)", "area(w: 1, x: 2)", "area(1, w: 2)"]:
+        for call in ['area("a", 1)', "area(1)", "area(1, 2, 3)", 'area("w": 1, "x": 2)', 'area(1, "w": 2)']:
             with self.subTest(call=call):
                 self.assertLigError(area + f"x = {call}")
 

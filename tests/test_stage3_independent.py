@@ -214,6 +214,11 @@ SUCCESS = [
     "outer_for_function_local",
     "function f(dec) as (a)\n    n = a + 1\n    return n\nfor n in [1, 2]\n    print(tostr(f(n)))\n    print(tostr(n))",
     "2\n1\n3\n2\n"
+  ],
+  [
+    "element_name_same_as_operator",
+    "operator (dec) dot (dec) as (a, b)\n    return a - b\np = [\"dot\": 1]\nprint(tostr(p[\"dot\"] dot 1))\nprint(tostr(p))",
+    "0\n[\"dot\": 1]\n"
   ]
 ]
 ERRORS = [
@@ -425,11 +430,6 @@ ERRORS = [
   [
     "as_collision",
     "print(tostr(9))\noperator (dec) dot (dec) as (a, b)\n    return a - b\nfunction f(dec) as (dot)\n    return 1",
-    ""
-  ],
-  [
-    "element_collision",
-    "print(tostr(9))\noperator (dec) dot (dec) as (a, b)\n    return a - b\nprint(tostr([dot: 1]))",
     ""
   ],
   [

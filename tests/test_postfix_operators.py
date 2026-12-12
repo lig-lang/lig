@@ -65,13 +65,13 @@ class SpecExampleTest(LigTestCase):
             "    return total\n"
             "\n"
             "students = [\n"
-            '    [name: "Tanaka", score: 80],\n'
-            '    [name: "Sato", score: 92],\n'
+            '    ["name": "Tanaka", "score": 80],\n'
+            '    ["name": "Sato", "score": 92],\n'
             "]\n"
-            'students = append(students, [name: "Suzuki", score: 74])\n'
+            'students = append(students, ["name": "Suzuki", "score": 74])\n'
             "\n"
             "for s in students\n"
-            '    print(s[name] + ": " + tostr(s[score]))\n'
+            '    print(s["name"] + ": " + tostr(s["score"]))\n'
             "\n"
             "for n in [1 .. 15]\n"
             "    if n % 15 == 0\n"

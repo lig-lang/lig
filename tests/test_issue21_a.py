@@ -50,11 +50,12 @@ class A1ForVariableTest(LigTestCase):
 
 class A2KeyOfUnnamedElementTest(LigTestCase):
     def test_unnamed_elements_give_numbers(self):
-        src = 'for k:v in [5, x: 6, 7]\n    print(tostr(k) + "=" + tostr(v))'
+        src = 'for k:v in [5, "x": 6, 7]\n    print(tostr(k) + "=" + tostr(v))'
         self.assertOutput(src, "0=5\nx=6\n2=7\n")
 
     def test_key_types(self):
-        src = 'for k:v in [5, x: 6]\n    print(tostr(k == 0) + " " + tostr(k == x))'
+        # 名前があれば str、なければ番号（#41）
+        src = 'for k:v in [5, "x": 6]\n    print(tostr(k == 0) + " " + tostr(k == "x"))'
         self.assertOutput(src, "true false\nfalse true\n")
 
     def test_str_gives_numbers(self):
