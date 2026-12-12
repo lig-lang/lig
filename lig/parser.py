@@ -18,7 +18,7 @@ SETS = {"dec", "str", "bool", "func", "vec", "sym"}
 
 COMPARE_OPS = {"==", "!=", "<", ">", "<=", ">="}
 
-# 利用者が定義できる組み込みの記号と置き方（Issue #26 の O2、仮）。強さは組み込みのまま。
+# 利用者が定義できる組み込みの記号と置き方（仕様 6）。強さは組み込みのまま。
 DEFINABLE_BUILTIN = {
     "infix": {"+", "-", "*", "/", "%", "^"},
     "prefix": {"+", "-"},
@@ -501,7 +501,7 @@ class Parser:
         return t.kind == "NAME" and fixity in self.user_ops.get(t.value, ())
 
     def parse_user_infix(self):
-        """強さ6：利用者が定義した中置きの演算子。すべて同じ強さで左から結合する（#26 の O7、仮）。"""
+        """強さ6：利用者が定義した中置きの演算子。すべて同じ強さで左から結合する（仕様 6）。"""
         left = self.parse_additive()
         while self.at_user_op("infix"):
             t = self.advance()
@@ -596,7 +596,7 @@ class Parser:
             if t.value in KEYWORDS:
                 self.error(f"unexpected {t.value!r}")
             if t.value in self.user_ops:
-                # 演算子は値ではない（#26 の O6、仮）
+                # 演算子は値ではない（仕様 6）
                 self.error(f"the operator {t.value!r} cannot be used as a value")
             self.advance()
             return ast.Name(t.value, line=t.line)

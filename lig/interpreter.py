@@ -37,7 +37,7 @@ class _ReturnSignal(Exception):
 RECURSION_LIMIT = 500_000
 
 
-# 組み込みが扱う集合の組み合わせ（#26 の O3、仮）。ここに当たる利用者の定義は Error。
+# 組み込みが扱う集合の組み合わせ（仕様 6）。ここに当たる利用者の定義は Error。
 BUILTIN_HANDLED = {
     ("+", "infix"): {("dec", "dec"), ("str", "str")},
     ("-", "infix"): {("dec", "dec")},
@@ -100,7 +100,7 @@ class Interpreter:
     def register_operators(self, body):
         """演算子の定義を、実行前に書いた順にまとめて登録する（仕様 6）。
 
-        1つの値だけの定義の左辺の引数と右辺も、ここで計算する（#26 の O5、仮）。
+        1つの値だけの定義の左辺の引数と右辺も、ここで計算する（仕様 6）。
         """
         for stmt in body:
             try:
@@ -297,6 +297,10 @@ class Interpreter:
             raise LigError(f"{name!r} is not implemented yet")
         f = self.frame
         while f is not None:
+            if f is not self.frame and name in f.scope.loop_variables:
+                # 外の for の変数は、関数や演算子の中からは見えない（仕様 5、#28）
+                f = f.parent
+                continue
             if name in f.scope.functions:
                 ref = FuncRef(f, name)
                 if not self.definitions_of(ref):
