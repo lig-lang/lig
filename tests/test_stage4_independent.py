@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import re
+import select
 import shlex
 import subprocess
 import sys
@@ -178,6 +179,31 @@ IO_CASES = [
 
 MODULE_CASES = [
     (
+        "cross_file_variable_hides_operator",
+        "import a.lig\nimport b.lig\nprint(tostr(1 name 2))",
+        {"files":{"a.lig":"export name = 1","b.lig":"export operator (dec) name (dec) as (x, y)\n    return x + y"},"error":3,"out":""},
+    ),
+    (
+        "for_cannot_shadow_imported_variable",
+        "import lib.lig\nfunction f()\n    for size in [2]\n        print(tostr(size))",
+        {"files":{"lib.lig":"export size = 9"},"error":3,"out":""},
+    ),
+    (
+        "as_cannot_shadow_imported_variable",
+        "import lib.lig\nfunction f(dec) as (size)\n    return size",
+        {"files":{"lib.lig":"export size = 9"},"error":2,"out":""},
+    ),
+    (
+        "imported_value_is_live",
+        "import lib.lig\nprint(tostr(size))\nbump()\nprint(tostr(size))",
+        {"files":{"lib.lig":"export size = 1\nexport function bump()\n    size = size + 1"},"out":"1\n2\n"},
+    ),
+    (
+        "cannot_extend_imported_exact_function",
+        "import lib.lig\nf(1) = 2",
+        {"files":{"lib.lig":"export function f(dec) as (x)\n    return 3"},"error":2,"out":""},
+    ),
+    (
         "relative_depth_first",
         "// header\n\nimport sub/-first.lig // comment\nimport shared.lig\nprint(\"main\")",
         {"entry":"src/main.lig", "files":{"src/sub/-first.lig":"import ../shared.lig\nprint(\"first\")", "src/shared.lig":"print(\"shared\")", "shared.lig":"print(\"wrong\")"}, "out":"shared\nfirst\nmain\n"},
@@ -214,8 +240,8 @@ MODULE_CASES = [
     ),
     (
         "function_as_and_for",
-        "import lib.lig\nfunction f(dec) as (size)\n    return size\nfunction g()\n    for size in [2]\n        print(tostr(size))\nprint(tostr(f(1)))\ng()\nprint(tostr(size))",
-        {"files":{"lib.lig":"export size = 9"}, "out":"1\n2\n9\n"},
+        "import lib.lig\nfunction f(dec) as (size)\n    return size\nfunction g()\n    for size in [2]\n        print(tostr(size))\nprint(tostr(f(1)))\ng()\nprint(tostr(size()))",
+        {"files":{"lib.lig":"export function size()\n    return 9"}, "out":"1\n2\n9\n"},
     ),
     (
         "operator_hidden_entire_file",
@@ -394,3 +420,29 @@ class Stage4IndependentTests(unittest.TestCase):
         for name, source, case in MODULE_CASES:
             with self.subTest(case=name):
                 self.check_case(source, case)
+
+    @unittest.skipUnless(os.name == "posix", "requires POSIX FIFO and select")
+    def test_output_is_flushed_on_each_call(self):
+        # I13. Block at a file read, where neither input nor exit can flush stdout.
+        for name, expected in (("print", b"ready\n"), ("put", b"ready")):
+            with self.subTest(case=name), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                os.mkfifo(root / "gate")
+                entry = root / "main.lig"
+                entry.write_text(f'{name}("ready")\nreadfile("gate")\n', encoding="utf-8")
+                env = dict(os.environ)
+                env.pop("PYTHONUNBUFFERED", None)
+                env["PYTHONPATH"] = os.pathsep.join(
+                    [str(ROOT), *filter(None, [env.get("PYTHONPATH")])]
+                )
+                with subprocess.Popen(
+                    [*COMMAND, str(entry)], cwd=root, env=env,
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                ) as process:
+                    try:
+                        readable, _, _ = select.select([process.stdout], [], [], 3)
+                        self.assertTrue(readable, f"{name} buffered its output")
+                        self.assertEqual(os.read(process.stdout.fileno(), 64), expected)
+                    finally:
+                        if process.poll() is None:
+                            process.kill()
