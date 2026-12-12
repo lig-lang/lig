@@ -1,0 +1,13 @@
+file: examples/wordcount/sample.txt
+words: 133, distinct: 58
+
+  1. the        28  ############################
+  2. and         7  #######
+  3. train       7  #######
+  4. in          5  #####
+  5. notebook    4  ####
+  6. station     4  ####
+  7. wrote       4  ####
+  8. a           3  ###
+  9. day         3  ###
+ 10. he          3  ###
