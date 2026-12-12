@@ -8,7 +8,7 @@ from support import LigTestCase, run_until_error
 class OuterForVariableTest(LigTestCase):
     def test_argument_name_may_match_outer_for_variable(self):
         src = (
-            "function f(dec) as (n)\n"
+            "function f(num) as (n)\n"
             "    return n * 2\n"
             "for n in [1, 2]\n"
             "    print(tostr(f(n + 10)))\n"
@@ -44,7 +44,7 @@ class OuterForVariableTest(LigTestCase):
 
     def test_assigned_outer_variable_still_counts(self):
         # = で代入する外の変数は、今までどおり「外の変数」
-        self.assertLigError("n = 1\nfunction f(dec) as (n)\n    return n")
+        self.assertLigError("n = 1\nfunction f(num) as (n)\n    return n")
         self.assertLigError("x = 1\nfunction f()\n    for x in [2]\n        print(\"x\")")
 
     def test_same_scope_rules_unchanged(self):

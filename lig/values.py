@@ -1,6 +1,6 @@
 """lig の値。
 
-- dec  : decimal.Decimal
+- num  : int（64ビットの範囲）か float（有限、-0.0 なし）
 - str  : Python の str（1文字の str も同じ str で持つ）
 - bool : Python の bool
 - sym  : Sym
@@ -9,7 +9,6 @@
 """
 
 from dataclasses import dataclass
-from decimal import Decimal
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,8 +67,8 @@ NOTHING = _Nothing()
 def type_name(v):
     if isinstance(v, bool):
         return "bool"
-    if isinstance(v, Decimal):
-        return "dec"
+    if isinstance(v, (int, float)):
+        return "num"  # bool は先に調べている
     if isinstance(v, str):
         return "str"
     if isinstance(v, Sym):
@@ -81,8 +80,8 @@ def type_name(v):
     raise TypeError(f"not a lig value: {v!r}")
 
 
-def is_dec(v):
-    return isinstance(v, Decimal)
+def is_num(v):
+    return (isinstance(v, int) and not isinstance(v, bool)) or isinstance(v, float)
 
 
 def equal(a, b):
@@ -90,8 +89,8 @@ def equal(a, b):
     ta, tb = type_name(a), type_name(b)
     if ta != tb:
         return False
-    if ta == "dec":
-        return a == b  # NaN == NaN は false、0 == -0 は true
+    if ta == "num":
+        return a == b  # 整数と実数は値で比べる（1 == 1.0。#58 の N3）
     if ta == "vec":
         return (
             len(a.items) == len(b.items)

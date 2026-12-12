@@ -16,8 +16,8 @@ if count(argv) < 1 or count(argv) > 2
 
 limit = 10
 if count(argv) == 2
-    if cantodec(argv[1]) and floor(todec(argv[1])) == todec(argv[1])
-        limit = todec(argv[1])
+    if cantonum(argv[1]) and floor(tonum(argv[1])) == tonum(argv[1])
+        limit = tonum(argv[1])
     else
         warn("LIMIT must be a whole number: " + argv[1])
         exit(2)

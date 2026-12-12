@@ -7,7 +7,7 @@ from support import LigTestCase, run_until_error
 
 class DefinitionTest(LigTestCase):
     def test_function_and_return(self):
-        src = "function add(dec, dec) as (x, y)\n    return x + y\nprint(tostr(add(2, 3)))"
+        src = "function add(num, num) as (x, y)\n    return x + y\nprint(tostr(add(2, 3)))"
         self.assertOutput(src, "5\n")
 
     def test_str_argument(self):
@@ -17,7 +17,7 @@ class DefinitionTest(LigTestCase):
     def test_one_value_definition(self):
         src = (
             "fact(0) = 1\n"
-            "function fact(dec) as (n)\n"
+            "function fact(num) as (n)\n"
             "    return n * fact(n - 1)\n"
             "print(tostr(fact(5)))\n"
         )
@@ -29,17 +29,17 @@ class DefinitionTest(LigTestCase):
 
     def test_overloads_by_set_first_match(self):
         src = (
-            'function show(dec) as (x)\n    return "dec"\n'
+            'function show(num) as (x)\n    return "num"\n'
             'function show(str) as (x)\n    return "str"\n'
             'function show(vec) as (x)\n    return "vec"\n'
             'print(show(1))\nprint(show("a"))\nprint(show([1]))\n'
         )
-        self.assertOutput(src, "dec\nstr\nvec\n")
+        self.assertOutput(src, "num\nstr\nvec\n")
 
     def test_earlier_definition_wins(self):
         src = (
             "f(1) = 100\n"
-            "function f(dec) as (n)\n    return n\n"
+            "function f(num) as (n)\n    return n\n"
             "print(tostr(f(1)))\nprint(tostr(f(2)))\n"
         )
         self.assertOutput(src, "100\n2\n")
@@ -55,7 +55,7 @@ class DefinitionTest(LigTestCase):
 
 
 class CallTest(LigTestCase):
-    AREA = "function area(dec, dec) as (w, h)\n    return w * h\n"
+    AREA = "function area(num, num) as (w, h)\n    return w * h\n"
 
     def test_call_is_func_times_vec(self):
         self.assertOutput(self.AREA + "print(tostr(area * [3, 2] == area(3, 2)))", "true\n")
@@ -81,7 +81,7 @@ class CallTest(LigTestCase):
 
 class ReturnTest(LigTestCase):
     def test_multiple_values_as_vector(self):
-        src = "function swap(dec, dec) as (a, b)\n    return [b, a]\nprint(tostr(swap(1, 2)))"
+        src = "function swap(num, num) as (a, b)\n    return [b, a]\nprint(tostr(swap(1, 2)))"
         self.assertOutput(src, "[2, 1]\n")
 
     def test_no_return_returns_nothing(self):
@@ -110,7 +110,7 @@ class ScopeTest(LigTestCase):
     def test_inner_names_are_not_visible_outside(self):
         # #19 の 1 の例：x は関数の中では変数、外では記号
         src = (
-            "function f(dec) as (n)\n"
+            "function f(num) as (n)\n"
             "    x = n\n"
             "    return x\n"
             "\n"
@@ -124,7 +124,7 @@ class ScopeTest(LigTestCase):
     def test_outer_variable_is_visible(self):
         src = (
             "total = 10\n"
-            "function add(dec) as (n)\n"
+            "function add(num) as (n)\n"
             "    return total + n\n"
             "print(tostr(add(5)))\n"
         )
@@ -135,7 +135,7 @@ class ScopeTest(LigTestCase):
         src = (
             'print("a")\n'
             "total = 0\n"
-            "function add(dec) as (n)\n"
+            "function add(num) as (n)\n"
             "    total = total + n\n"
         )
         out, err = run_until_error(src)
@@ -145,7 +145,7 @@ class ScopeTest(LigTestCase):
     def test_outer_variable_is_written_with_outer(self):
         src = (
             "total = 0\n"
-            "function add(dec) as (n)\n"
+            "function add(num) as (n)\n"
             "    outer total = total + n\n"
             "add(5)\nadd(6)\n"
             "print(tostr(total))\n"
@@ -166,7 +166,7 @@ class ScopeTest(LigTestCase):
 
     def test_each_call_has_its_own_variables(self):
         src = (
-            "function count_down(dec) as (n)\n"
+            "function count_down(num) as (n)\n"
             "    m = n\n"
             "    if m > 0\n"
             "        count_down(m - 1)\n"
@@ -180,7 +180,7 @@ class ScopeTest(LigTestCase):
 
     def test_recursion(self):
         src = (
-            "function depth(dec) as (n)\n"
+            "function depth(num) as (n)\n"
             "    if n == 0\n"
             "        return 0\n"
             "    return 1 + depth(n - 1)\n"
@@ -193,7 +193,7 @@ class SpecExampleTest(LigTestCase):
     def test_fact_from_example(self):
         src = (
             "fact(0) = 1\n"
-            "function fact(dec) as (n)\n"
+            "function fact(num) as (n)\n"
             "    return n * fact(n - 1)\n"
             "print(tostr(fact(5)))\n"
         )

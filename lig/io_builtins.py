@@ -156,12 +156,12 @@ def _args(interp, args):
 def _exit(interp, args):
     _arity("exit", args, 1)
     n = args[0]
-    if type_name(n) != "dec":
-        raise LigError(f"exit: expected dec, got {type_name(n)}")
-    code = numbers.to_int(n) if numbers.is_integer(n) else None
+    if type_name(n) != "num":
+        raise LigError(f"exit: expected num, got {type_name(n)}")
+    code = n if numbers.is_int(n) else None
     if code is None or not 0 <= code <= 255:
         raise LigError(
-            f"exit code must be an integer from 0 to 255, got {numbers.dec_to_str(n)}"
+            f"exit code must be an integer from 0 to 255, got {numbers.num_to_str(n)}"
         )
     raise LigExit(code)
 

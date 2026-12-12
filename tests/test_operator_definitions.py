@@ -32,10 +32,10 @@ class InfixTest(LigTestCase):
     def test_overloads_by_set(self):
         src = (
             'operator (vec) mix (vec) as (a, b)\n    return "vec vec"\n'
-            'operator (str) mix (dec) as (a, b)\n    return "str dec"\n'
+            'operator (str) mix (num) as (a, b)\n    return "str num"\n'
             'print([] mix [])\nprint("a" mix 1)\n'
         )
-        self.assertOutput(src, "vec vec\nstr dec\n")
+        self.assertOutput(src, "vec vec\nstr num\n")
 
     def test_earlier_definition_wins(self):
         src = (
@@ -60,7 +60,7 @@ class PrefixTest(LigTestCase):
         self.assertOutput(src, "[-1, -2]\n-3\n")
 
     def test_word_prefix(self):
-        src = "operator twice (dec) as (n)\n    return n * 2\nprint(tostr(twice 4))\nprint(tostr(twice twice 4))"
+        src = "operator twice (num) as (n)\n    return n * 2\nprint(tostr(twice 4))\nprint(tostr(twice twice 4))"
         self.assertOutput(src, "8\n16\n")
 
 
@@ -74,7 +74,7 @@ class PrecedenceTest(LigTestCase):
         self.assertOutput(DOT + "print(tostr([1, 2] dot [3, 4] == 11))", "true\n")
 
     def test_user_prefix_has_prefix_strength(self):
-        twice = "operator twice (dec) as (n)\n    return n * 2\n"
+        twice = "operator twice (num) as (n)\n    return n * 2\n"
         self.assertOutput(twice + "print(tostr(twice 3 ^ 2))", "18\n")  # ^ が前置きより強い
         self.assertOutput(twice + "print(tostr(twice 3 * 2))", "12\n")  # 前置きが * より強い
         self.assertOutput(twice + "print(tostr(2 ^ twice 1))", "4\n")  # ^ の右側の前置き
@@ -94,7 +94,7 @@ class RegistrationTest(LigTestCase):
 
 class BuiltinOverlapTest(LigTestCase):
     def test_redefining_builtin_combination_is_error(self):
-        out, err = run_until_error('print("a")\noperator (dec) + (dec) as (a, b)\n    return 0')
+        out, err = run_until_error('print("a")\noperator (num) + (num) as (a, b)\n    return 0')
         self.assertEqual(out, "")
 
     def test_one_value_definition_overlapping_builtin_is_error(self):

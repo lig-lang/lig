@@ -246,7 +246,10 @@ class _Lexer:
             first in "+-" and len(word) > 1 and word[1].isdigit()
         )
         if starts_like_number:
-            value = parse_number(word)
+            try:
+                value = parse_number(word)
+            except LigError as e:
+                self.error(e.message)
             if value is None:
                 self.error(f"invalid number {word!r}")
             self.add("NUMBER", value, text=word)

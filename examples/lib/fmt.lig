@@ -1,13 +1,13 @@
 // fmt.lig : small helpers for lining up text in columns
 
 // pad s on the left with spaces until it is width characters long
-export function padleft(str, dec) as (s, width)
+export function padleft(str, num) as (s, width)
     if count(s) >= width
         return s
     return " " * (width - count(s)) + s
 
 // pad s on the right with spaces until it is width characters long
-export function padright(str, dec) as (s, width)
+export function padright(str, num) as (s, width)
     if count(s) >= width
         return s
     return s + " " * (width - count(s))

@@ -61,7 +61,7 @@ class IndexTest(LigTestCase):
 
     def test_symbol_index_is_error(self):
         out, err = run_until_error('p = ["x": 3]\nv = p[x]')
-        self.assertIn("dec or str", str(err))
+        self.assertIn("num or str", str(err))
 
     def test_missing_name_is_error(self):
         self.assertLigError('v = ["x": 3]["z"]')
@@ -85,7 +85,7 @@ class ForTest(LigTestCase):
 
 
 class NamedArgumentTest(LigTestCase):
-    AREA = "function area(dec, dec) as (h, w)\n    return h * 10 + w\n"
+    AREA = "function area(num, num) as (h, w)\n    return h * 10 + w\n"
 
     def test_str_names_match_as_names(self):
         self.assertOutput(self.AREA + 'print(tostr(area("w": 2, "h": 3)))', "32\n")

@@ -4,10 +4,6 @@ import unittest
 
 from support import LigTestCase
 
-# decimal128 で Infinity と NaN を作る式（lig には NaN を直接書く方法がない）。
-BIG = "(10 ^ 6144 * 10)"
-INF = f"{BIG}"
-NAN = f"({BIG} - {BIG})"
 
 
 class StringTest(LigTestCase):
@@ -47,18 +43,35 @@ class NumberLiteralTest(LigTestCase):
         self.assertLigError("print(tostr(.5 + 1))")
 
     def test_other_forms(self):
-        self.assertShows("1e5", "100000")
+        self.assertShows("1e5", "100000.0")
         self.assertShows("0x1F", "31")
         self.assertShows("0b1010", "10")
         self.assertShows("0o17", "15")
         self.assertShows("1_000_000", "1000000")
 
-    def test_decimal128_precision(self):
-        # 有効数字34桁で、偶数への丸め。
-        self.assertShows("1 / 3", "0.3333333333333333333333333333333333")
-        self.assertShows("2 / 3", "0.6666666666666666666666666666666667")
-        self.assertShows("12345678901234567890123456789012345", "12345678901234567890123456789012340")
-        self.assertShows("12345678901234567890123456789012335", "12345678901234567890123456789012340")
+    def test_integer_or_real_by_literal(self):
+        # 小数点か指数があれば実数、なければ整数（#57、#58）
+        self.assertShows("1", "1")
+        self.assertShows("1.0", "1.0")
+        self.assertShows("1e0", "1.0")
+        self.assertShows("0x10", "16")
+
+    def test_real_is_double(self):
+        self.assertShows("1 / 3", "0.3333333333333333")
+        self.assertShows("2 / 3", "0.6666666666666666")
+        self.assertShows("0.1 + 0.2", "0.30000000000000004")
+
+    def test_integer_range(self):
+        self.assertShows("9223372036854775807", "9223372036854775807")
+        self.assertShows("-9223372036854775807 - 1", "-9223372036854775808")
+        self.assertLigError("x = 9223372036854775808")
+        self.assertLigError("x = 9223372036854775807 + 1")
+        self.assertLigError("x = -9223372036854775807 - 2")
+        self.assertLigError("x = 4294967296 * 4294967296")
+
+    def test_real_range(self):
+        self.assertLigError("x = 1e400")
+        self.assertLigError("x = 1e300 * 1e300")
 
 
 class SpecialNumberTest(LigTestCase):
@@ -67,17 +80,20 @@ class SpecialNumberTest(LigTestCase):
         self.assertLigError("x = 0 / 0")
         self.assertLigError("x = 1 % 0")
 
-    def test_nan_is_not_equal_to_itself(self):
-        self.assertShows(f"{NAN} == {NAN}", "false")
-
     def test_zero_equals_negative_zero(self):
         self.assertShows("0 == -0", "true")
 
-    def test_special_numbers_tostr(self):
-        self.assertShows(NAN, "NaN")
-        self.assertShows(INF, "Infinity")
-        self.assertShows(f"- {INF}", "-Infinity")
-        self.assertShows("-0", "-0")
+    def test_no_negative_zero(self):
+        # -0 はない（#58 の N6）
+        self.assertShows("-0", "0")
+        self.assertShows("-0.0", "0.0")
+        self.assertShows("- 0.0", "0.0")
+        self.assertShows("-1.0 * 0", "0.0")
+
+    def test_integer_and_real_are_equal_by_value(self):
+        self.assertShows("1 == 1.0", "true")
+        self.assertShows("[1, 2] == [1.0, 2.0]", "true")
+        self.assertShows("9007199254740993 == 9007199254740992.0", "false")
 
 
 class PrintTest(LigTestCase):
@@ -95,15 +111,20 @@ class PrintTest(LigTestCase):
 
 
 class ToStrTest(LigTestCase):
-    def test_dec_strips_extra_zeros(self):
+    def test_real_is_shortest(self):
         self.assertShows("0050.500", "50.5")
         self.assertShows("0.5", "0.5")
         self.assertShows("100", "100")
-        self.assertShows("1.000", "1")
+        self.assertShows("1.000", "1.0")
 
-    def test_dec_writes_all_digits(self):
-        self.assertShows("1e40", "1" + "0" * 40)
-        self.assertShows("1e-20", "0." + "0" * 19 + "1")
+    def test_real_exponent_form(self):
+        # 絶対値が 10^-4 以上 10^16 未満なら指数を使わない（#58 の N8）
+        self.assertShows("1e15", "1000000000000000.0")
+        self.assertShows("1e16", "1e16")
+        self.assertShows("0.0001", "0.0001")
+        self.assertShows("0.00001", "1e-5")
+        self.assertShows("1.5e-7", "1.5e-7")
+        self.assertShows("-2.5e20", "-2.5e20")
 
     def test_bool(self):
         self.assertShows("1 == 1", "true")
@@ -131,15 +152,15 @@ class ToStrTest(LigTestCase):
 
 class ToDecTest(LigTestCase):
     def test_todec(self):
-        self.assertShows('todec("12.50")', "12.5")
-        self.assertShows('todec("12") + 1', "13")
+        self.assertShows('tonum("12.50")', "12.5")
+        self.assertShows('tonum("12") + 1', "13")
 
     def test_todec_error(self):
-        self.assertLigError('x = todec("abc")')
+        self.assertLigError('x = tonum("abc")')
 
     def test_cantodec(self):
-        self.assertShows('cantodec("12")', "true")
-        self.assertShows('cantodec("abc")', "false")
+        self.assertShows('cantonum("12")', "true")
+        self.assertShows('cantonum("abc")', "false")
 
 
 if __name__ == "__main__":

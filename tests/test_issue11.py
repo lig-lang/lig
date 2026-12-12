@@ -70,32 +70,31 @@ class CCanToStrNestedTest(LigTestCase):
 
 
 class DExactModuloTest(LigTestCase):
+    # #57 で数は64ビットの整数と double になった。余りの符号は割る数に合わせる。
     def test_large_quotient(self):
-        self.assertShows("1e35 % 3", "1")
-        self.assertShows("1e100 % 7", "4")  # 10^100 mod 7 = 4
-        self.assertShows("12345678901234567890123456789012345678 % 10", "0")
+        self.assertShows("9223372036854775807 % 10", "7")
+        self.assertShows("(-9223372036854775807 - 1) % 7", "6")
 
     def test_sign_follows_divisor(self):
-        self.assertShows("-1e35 % 3", "2")
-        self.assertShows("1e35 % -3", "-2")
         self.assertShows("-7 % 3", "2")
         self.assertShows("7 % -3", "-2")
+        self.assertShows("7.5 % -2", "-0.5")
 
-    def test_zero_result_has_divisor_sign(self):
+    def test_zero_result_has_no_sign(self):
+        # -0 はない（#58 の N6）
         self.assertShows("-6 % 3", "0")
-        self.assertShows("6 % -3", "-0")
+        self.assertShows("6 % -3", "0")
+        self.assertShows("6.0 % -3", "0.0")
 
     def test_fractions(self):
+        # 実数を含めば実数の余り（double の計算そのまま）
         self.assertShows("5.5 % 2", "1.5")
-        self.assertShows("1.234 % 0.1", "0.034")
-        self.assertShows("-0.5 % 0.3", "0.1")
-
-    def test_result_is_rounded_to_decimal128(self):
-        # 正しい余り 1e6000 - 1e-6000 を34桁に丸めると 1e6000。
-        self.assertShows("-1e-6000 % 1e6000 == 1e6000", "true")
+        self.assertShows("-0.5 % 0.25", "0.0")
+        self.assertShows("7 % 2.0", "1.0")
 
     def test_division_by_zero_still_error(self):
-        self.assertLigError("x = 1e35 % 0")
+        self.assertLigError("x = 1 % 0")
+        self.assertLigError("x = 1.5 % 0.0")
 
 
 class EWhitespaceTest(LigTestCase):
@@ -152,10 +151,14 @@ class NoHostExceptionTest(unittest.TestCase):
         self.assertEqual(outcome("x = [1 .. 1e6000]"), "error")
         self.assertEqual(outcome('x = set("ab", 1e6000, "c")'), "error")
 
-    def test_long_hex_literal(self):
-        # Python の int の桁数の上限（4300桁）を超える長さでも、丸めて読める。
-        self.assertEqual(outcome("x = 0x" + "F" * 6000), "ok")
-        self.assertEqual(outcome("x = 0b" + "1" * 20000), "ok")
+    def test_long_literals(self):
+        # 64ビットを超える書き方は、どれほど長くても lig の Error になる（#58 の N9）。
+        self.assertEqual(outcome("x = 0x" + "F" * 6000), "error")
+        self.assertEqual(outcome("x = 0b" + "1" * 20000), "error")
+        self.assertEqual(outcome("x = 0x" + "0" * 6000 + "1"), "ok")
+        self.assertEqual(outcome("x = 1" + "0" * 6000), "error")
+        self.assertEqual(outcome("x = 1" + "0" * 6000 + ".0"), "error")
+        self.assertEqual(outcome("x = 0." + "0" * 6000 + "1"), "ok")
 
     def test_random_inputs_only_raise_lig_errors(self):
         # どんな入力でも、Python の例外を出さず lig の Error として報告する。
@@ -163,7 +166,7 @@ class NoHostExceptionTest(unittest.TestCase):
             "x", "y", " ", "\t", "\n", "    ", "=", "+", "-", "*", "/", "%", "^",
             "==", "<", "..", "...", "and", "not", "(", ")", "[", "]", "{", ",", ":",
             '"', "\\", "\\u{", "}", "1", "0", "-5", "1e5", "0x1F", "1_0", ".5", "5.",
-            "print", "tostr", "todec", "set", "append", "count", "true", "dec",
+            "print", "tostr", "tonum", "set", "append", "count", "true", "num",
             "//", "/*", "*/", "\u00a0", "\u000b", "\r", "\x00", "あ", '"a"', "1e6144",
             # Python の int の桁数の上限（4300桁）に関わる大きな数
             "1e5000", "-1e5000", "1e-6000", "0x" + "F" * 5000, "0b" + "1" * 20000,

@@ -54,7 +54,7 @@ class ExportTest(ImportTestCase):
     def test_spec_example(self):
         shapes = (
             "export size = 10\n"
-            "export function area(dec, dec) as (w, h)\n"
+            "export function area(num, num) as (w, h)\n"
             "    return w * h\n"
             "export operator (vec) dot (vec) as (a, b)\n"
             "    total = 0\n"
@@ -130,7 +130,7 @@ class ExportTest(ImportTestCase):
         # #36 M8
         lib = (
             "fact(0) = 1\n"
-            "export function fact(dec) as (n)\n"
+            "export function fact(num) as (n)\n"
             "    return n * fact(n - 1)\n"
             "[] dot [] = 0\n"
             "export operator (vec) dot (vec) as (a, b)\n"
@@ -143,16 +143,16 @@ class ExportTest(ImportTestCase):
 
     def test_functions_as_values_across_files(self):
         lib = (
-            "function inner(dec) as (n)\n"
+            "function inner(num) as (n)\n"
             "    return n + 100\n"
-            "export function apply(func, dec) as (f, x)\n"
+            "export function apply(func, num) as (f, x)\n"
             "    return f * [x]\n"
             "export function getinner() as ()\n"
             "    return inner\n"
         )
         main = (
             "import lib.lig\n"
-            "function sq(dec) as (n)\n"
+            "function sq(num) as (n)\n"
             "    return n * n\n"
             "print(tostr(apply(sq, 7)))\n"
             "g = getinner()\n"
@@ -163,7 +163,7 @@ class ExportTest(ImportTestCase):
 
 class LookupOrderTest(ImportTestCase):
     def test_own_file_first_then_imports_in_order(self):
-        a = "export function f(dec) as (n)\n    return \"a\"\nexport function g() as ()\n    return \"a\"\n"
+        a = "export function f(num) as (n)\n    return \"a\"\nexport function g() as ()\n    return \"a\"\n"
         b = "export function f(str) as (s)\n    return \"b\"\nexport function g() as ()\n    return \"b\"\n"
         main = (
             "import a.lig\nimport b.lig\n"
@@ -190,8 +190,8 @@ class LookupOrderTest(ImportTestCase):
 
     def test_indirect_imports_are_not_visible(self):
         files = {
-            "deep.lig": "export function double(dec) as (n)\n    return n * 2\nexport y = 5\n",
-            "mid.lig": "import deep.lig\nexport function twice(dec) as (n)\n    return double(n)\n",
+            "deep.lig": "export function double(num) as (n)\n    return n * 2\nexport y = 5\n",
+            "mid.lig": "import deep.lig\nexport function twice(num) as (n)\n    return double(n)\n",
             "main.lig": "import mid.lig\nprint(tostr(twice(4)))\nprint(tostr(y))\nprint(tostr(double))\n",
         }
         self.assertRuns(files, "8\ny\ndouble\n")
@@ -252,7 +252,7 @@ class VariableTest(ImportTestCase):
     def test_parameter_with_imported_variable_name_is_an_error(self):
         # 読み込んだ変数は、関数の中では外の変数と同じ（仕様 11、5 章）
         for main in (
-            "import config.lig\nfunction f(dec) as (size)\n    return size\n",
+            "import config.lig\nfunction f(num) as (size)\n    return size\n",
             "import config.lig\nfunction f() as ()\n    for size in [1]\n        print(\"a\")\n    return 1\n",
         ):
             with self.subTest(main=main):
@@ -262,7 +262,7 @@ class VariableTest(ImportTestCase):
 class CrossFileNameTest(ImportTestCase):
     """名前の段はファイルの中で当てはめ、ファイルをまたぐ重なりは自分のファイルを優先する（#36 M9）。"""
 
-    AREA = "export function area(dec, dec) as (w, h)\n    return w * h\n"
+    AREA = "export function area(num, num) as (w, h)\n    return w * h\n"
 
     def test_variable_hides_imported_function(self):
         main = "import lib.lig\narea = 1\nprint(tostr(area))\n"
@@ -280,7 +280,7 @@ class CrossFileNameTest(ImportTestCase):
     def test_names_inside_function_hide_imported_function(self):
         main = (
             "import lib.lig\n"
-            "function f(dec) as (area)\n    return area + 1\n"
+            "function f(num) as (area)\n    return area + 1\n"
             "function g() as ()\n    area = 5\n    return area\n"
             "function h() as ()\n    for area in [9]\n        return area\n"
             "print(tostr(f(1)))\nprint(tostr(g()))\nprint(tostr(h()))\n"
@@ -293,11 +293,11 @@ class CrossFileNameTest(ImportTestCase):
         self.assertRuns({"config.lig": CONFIG, "main.lig": main}, "99\n")
 
     def test_own_names_hide_imported_operator(self):
-        lib = "export operator (dec) dot (dec) as (a, b)\n    return a * b\n"
+        lib = "export operator (num) dot (num) as (a, b)\n    return a * b\n"
         cases = [
             ("import lib.lig\ndot = 3\nprint(tostr(dot))\n", "3\n"),
             ("import lib.lig\nfunction dot() as ()\n    return 4\nprint(tostr(dot()))\n", "4\n"),
-            ("import lib.lig\nfunction f(dec) as (dot)\n    return dot\nprint(tostr(f(5)))\n", "5\n"),
+            ("import lib.lig\nfunction f(num) as (dot)\n    return dot\nprint(tostr(f(5)))\n", "5\n"),
             ("import lib.lig\nfor dot in [6]\n    print(tostr(dot))\n", "6\n"),
         ]
         for main, expected in cases:
@@ -307,11 +307,11 @@ class CrossFileNameTest(ImportTestCase):
 
     def test_operator_hidden_in_whole_file(self):
         # 演算子は式を読む前にファイルごとに決まるので、関数の中の名前でもファイル全体で隠れる
-        lib = "export operator (dec) dot (dec) as (a, b)\n    return a * b\n"
+        lib = "export operator (num) dot (num) as (a, b)\n    return a * b\n"
         main = "import lib.lig\nfunction f() as ()\n    dot = 1\n    return dot\nprint(tostr(f()))\nprint(tostr(dot))\n"
         self.assertRuns({"lib.lig": lib, "main.lig": main}, "1\ndot\n")
 
-    OP = "export operator (dec) name (dec) as (x, y)\n    return x + y\n"
+    OP = "export operator (num) name (num) as (x, y)\n    return x + y\n"
 
     def test_earlier_variable_hides_later_operator(self):
         # ChatGPT Work のレビュー（#38）の再現：先の変数が後の演算子を隠し、実行前に Error
@@ -341,8 +341,8 @@ class CrossFileNameTest(ImportTestCase):
                 self.error({**files, "main.lig": "import a.lig\nimport b.lig\nx = name\n"})
 
     def test_operators_from_several_files_are_used_in_import_order(self):
-        a = "export operator (dec) name (dec) as (x, y)\n    return \"a\"\n"
-        b = ("export operator (dec) name (dec) as (x, y)\n    return \"b\"\n"
+        a = "export operator (num) name (num) as (x, y)\n    return \"a\"\n"
+        b = ("export operator (num) name (num) as (x, y)\n    return \"b\"\n"
              "export operator (str) name (str) as (x, y)\n    return \"b-str\"\n")
         self.assertRuns(
             {"a.lig": a, "b.lig": b,
@@ -362,7 +362,7 @@ class CrossFileNameTest(ImportTestCase):
 
     def test_one_value_definition_for_imported_function(self):
         # #36 M8
-        lib = "export function area(dec, dec) as (w, h)\n    return w * h\n"
+        lib = "export function area(num, num) as (w, h)\n    return w * h\n"
         msg, line, _ = self.error({"lib.lig": lib, "main.lig": "import lib.lig\narea(0, 0) = 5\n"})
         self.assertEqual(line, 2)
         op = "export operator (vec) dot (vec) as (a, b)\n    return 1\n"

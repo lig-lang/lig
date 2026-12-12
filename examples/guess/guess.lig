@@ -16,16 +16,16 @@ import ../lib/prompt.lig
 suffix(1) = "st"
 suffix(2) = "nd"
 suffix(3) = "rd"
-function suffix(dec) as (d)
+function suffix(num) as (d)
     return "th"
 
-operator (dec) th as (n)
+operator (num) th as (n)
     if 11 <= n % 100 <= 13
         return tostr(n) + "th"
     return tostr(n) + suffix(n % 10)
 
 // how many guesses halving the range always needs
-function needed(dec) as (size)
+function needed(num) as (size)
     steps = 0
     left = size
     while left > 0
@@ -34,7 +34,7 @@ function needed(dec) as (size)
     return steps
 
 // play one round; returns the number of tries, or -1 if input ran out
-function playround(dec, dec) as (low, high)
+function playround(num, num) as (low, high)
     secret = randint(low, high)
     tries = 0
     while true
@@ -56,14 +56,14 @@ if count(argv) > 2
     warn("usage: guess.lig [SEED] [MAX]")
     exit(2)
 for a in argv
-    if not cantodec(a) or floor(todec(a)) != todec(a)
+    if not iswhole(a)
         warn("SEED and MAX must be whole numbers: " + a)
         exit(2)
 if count(argv) >= 1
-    seed(todec(argv[0]))
+    seed(tonum(argv[0]))
 top = 100
 if count(argv) == 2
-    top = todec(argv[1])
+    top = tonum(argv[1])
     if top < 2
         warn("MAX must be at least 2")
         exit(2)

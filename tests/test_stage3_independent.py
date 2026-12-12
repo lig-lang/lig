@@ -32,67 +32,67 @@ SUCCESS = [
   ],
   [
     "postfix",
-    "operator (dec) ! as (n)\n    return n + 10\nprint(tostr(2 !))",
+    "operator (num) ! as (n)\n    return n + 10\nprint(tostr(2 !))",
     "12\n"
   ],
   [
     "postfix_chain",
-    "operator (dec) ! as (n)\n    return n + 10\nprint(tostr(2 ! !))",
+    "operator (num) ! as (n)\n    return n + 10\nprint(tostr(2 ! !))",
     "22\n"
   ],
   [
     "postfix_precedence",
-    "operator (dec) ! as (n)\n    return n + 10\nprint(tostr(2 ^ 1 !))",
+    "operator (num) ! as (n)\n    return n + 10\nprint(tostr(2 ^ 1 !))",
     "2048\n"
   ],
   [
     "prefix",
-    "operator neg (dec) as (a)\n    return a + 1\nprint(tostr(neg neg 2))",
+    "operator neg (num) as (a)\n    return a + 1\nprint(tostr(neg neg 2))",
     "4\n"
   ],
   [
     "prefix_power",
-    "operator neg (dec) as (a)\n    return a + 1\nprint(tostr(neg 2 ^ 3))",
+    "operator neg (num) as (a)\n    return a + 1\nprint(tostr(neg 2 ^ 3))",
     "9\n"
   ],
   [
     "custom_infix_left",
-    "operator (dec) dot (dec) as (a, b)\n    return a - b\nprint(tostr(10 dot 3 dot 2))",
+    "operator (num) dot (num) as (a, b)\n    return a - b\nprint(tostr(10 dot 3 dot 2))",
     "5\n"
   ],
   [
     "custom_infix_mixed",
-    "operator (dec) dot (dec) as (a, b)\n    return a - b\noperator (dec) cross (dec) as (a, b)\n    return a * b\nprint(tostr(10 dot 3 cross 2))",
+    "operator (num) dot (num) as (a, b)\n    return a - b\noperator (num) cross (num) as (a, b)\n    return a * b\nprint(tostr(10 dot 3 cross 2))",
     "14\n"
   ],
   [
     "custom_infix_low",
-    "operator (dec) dot (dec) as (a, b)\n    return a - b\nprint(tostr(10 dot 2 + 3))",
+    "operator (num) dot (num) as (a, b)\n    return a - b\nprint(tostr(10 dot 2 + 3))",
     "5\n"
   ],
   [
     "symbol_name",
-    "operator (dec) <+> (dec) as (a, b)\n    return a + b\nprint(tostr(2 <+> 3))",
+    "operator (num) <+> (num) as (a, b)\n    return a + b\nprint(tostr(2 <+> 3))",
     "5\n"
   ],
   [
     "str_dec_add",
-    "operator (str) + (dec) as (a, b)\n    return b + 1\nprint(tostr(\"a\" + 2))",
+    "operator (str) + (num) as (a, b)\n    return b + 1\nprint(tostr(\"a\" + 2))",
     "3\n"
   ],
   [
     "dec_str_mul",
-    "operator (dec) * (str) as (a, b)\n    return a + 1\nprint(tostr(2 * \"a\"))",
+    "operator (num) * (str) as (a, b)\n    return a + 1\nprint(tostr(2 * \"a\"))",
     "3\n"
   ],
   [
     "first_overload",
-    "operator (dec) dot (dec) as (a, b)\n    return a - b\noperator (dec) dot (dec) as (a, b)\n    return 99\nprint(tostr(8 dot 3))",
+    "operator (num) dot (num) as (a, b)\n    return a - b\noperator (num) dot (num) as (a, b)\n    return 99\nprint(tostr(8 dot 3))",
     "5\n"
   ],
   [
     "different_overload",
-    "operator (dec) dot (dec) as (a, b)\n    return a - b\noperator (str) dot (str) as (a, b)\n    return a + b\nprint(tostr(\"a\" dot \"b\"))",
+    "operator (num) dot (num) as (a, b)\n    return a - b\noperator (str) dot (str) as (a, b)\n    return a + b\nprint(tostr(\"a\" dot \"b\"))",
     "ab\n"
   ],
   [
@@ -102,12 +102,12 @@ SUCCESS = [
   ],
   [
     "exact_after_general",
-    "operator (dec) dot (dec) as (a, b)\n    return a - b\n3 dot 2 = 99\nprint(tostr(3 dot 2))\nprint(tostr(5 dot 2))",
+    "operator (num) dot (num) as (a, b)\n    return a - b\n3 dot 2 = 99\nprint(tostr(3 dot 2))\nprint(tostr(5 dot 2))",
     "99\n3\n"
   ],
   [
     "exact_postfix",
-    "0 ! = 1\noperator (dec) ! as (n)\n    return n + 10\nprint(tostr(0 !))\nprint(tostr(2 !))",
+    "0 ! = 1\noperator (num) ! as (n)\n    return n + 10\nprint(tostr(0 !))\nprint(tostr(2 !))",
     "1\n12\n"
   ],
   [
@@ -117,47 +117,47 @@ SUCCESS = [
   ],
   [
     "exact_computed",
-    "operator (dec) dot (dec) as (a, b)\n    return a - b\n(3 dot 1) cross 4 = 8\noperator (dec) cross (dec) as (a, b)\n    return 0\nprint(tostr(2 cross 4))",
+    "operator (num) dot (num) as (a, b)\n    return a - b\n(3 dot 1) cross 4 = 8\noperator (num) cross (num) as (a, b)\n    return 0\nprint(tostr(2 cross 4))",
     "8\n"
   ],
   [
     "exact_builtin",
-    "0 ! = count([1, 2])\noperator (dec) ! as (x)\n    return 99\nprint(tostr(0 !))",
+    "0 ! = count([1, 2])\noperator (num) ! as (x)\n    return 99\nprint(tostr(0 !))",
     "2\n"
   ],
   [
     "unambiguous_infix",
-    "operator (dec) ! as (n)\n    return n + 10\noperator (dec) ! (dec) as (a, b)\n    return a * 10 + b\nprint(tostr(2 ! 3))\nprint(tostr(2 ! (- 3)))",
+    "operator (num) ! as (n)\n    return n + 10\noperator (num) ! (num) as (a, b)\n    return a * 10 + b\nprint(tostr(2 ! 3))\nprint(tostr(2 ! (- 3)))",
     "23\n17\n"
   ],
   [
     "unambiguous_postfix",
-    "operator (dec) ! as (n)\n    return n + 10\noperator (dec) ! (dec) as (a, b)\n    return a * 10 + b\nprint(tostr((2 !) - 3))\nprint(tostr(2 ! !))",
+    "operator (num) ! as (n)\n    return n + 10\noperator (num) ! (num) as (a, b)\n    return a * 10 + b\nprint(tostr((2 !) - 3))\nprint(tostr(2 ! !))",
     "9\n22\n"
   ],
   [
     "postfix_index",
-    "operator (dec) ! as (n)\n    return [n, n + 1]\nprint(tostr((2 !)[0]))",
+    "operator (num) ! as (n)\n    return [n, n + 1]\nprint(tostr((2 !)[0]))",
     "2\n"
   ],
   [
     "infix_vector_rhs",
-    "operator (dec) ! as (n)\n    return n + 10\noperator (dec) ! (vec) as (a, b)\n    return a + b[0]\nprint(tostr(2 ! [3]))",
+    "operator (num) ! as (n)\n    return n + 10\noperator (num) ! (vec) as (a, b)\n    return a + b[0]\nprint(tostr(2 ! [3]))",
     "5\n"
   ],
   [
     "operator_function_body",
-    "operator (dec) dot (dec) as (a, b)\n    return helper(a, b)\nfunction helper(dec, dec) as (x, y)\n    return x + y\nprint(tostr(2 dot 3))",
+    "operator (num) dot (num) as (a, b)\n    return helper(a, b)\nfunction helper(num, num) as (x, y)\n    return x + y\nprint(tostr(2 dot 3))",
     "5\n"
   ],
   [
     "operator_nested_function",
-    "operator (dec) dot (dec) as (a, b)\n    function helper(dec) as (x)\n        return x + 1\n    return helper(a) + b\nprint(tostr(2 dot 3))",
+    "operator (num) dot (num) as (a, b)\n    function helper(num) as (x)\n        return x + 1\n    return helper(a) + b\nprint(tostr(2 dot 3))",
     "6\n"
   ],
   [
     "operator_recursion",
-    "operator (dec) dot (dec) as (a, b)\n    if a == 0\n        return b\n    return (a - 1) dot (b + 1)\nprint(tostr(3 dot 4))",
+    "operator (num) dot (num) as (a, b)\n    if a == 0\n        return b\n    return (a - 1) dot (b + 1)\nprint(tostr(3 dot 4))",
     "7\n"
   ],
   [
@@ -167,12 +167,12 @@ SUCCESS = [
   ],
   [
     "comparison_word",
-    "comparison (dec) smaller (dec) as (a, b)\n    return a < b\nprint(tostr(1 + 2 smaller 4 and true))",
+    "comparison (num) smaller (num) as (a, b)\n    return a < b\nprint(tostr(1 + 2 smaller 4 and true))",
     "true\n"
   ],
   [
     "comparison_mixed_chain",
-    "comparison (vec) < (vec) as (a, b)\n    return a[0] < b[0]\ncomparison (vec) smaller (dec) as (a, b)\n    return a[0] < b\nprint(tostr([1] < [2] smaller 3 < 4))",
+    "comparison (vec) < (vec) as (a, b)\n    return a[0] < b[0]\ncomparison (vec) smaller (num) as (a, b)\n    return a[0] < b\nprint(tostr([1] < [2] smaller 3 < 4))",
     "true\n"
   ],
   [
@@ -187,44 +187,44 @@ SUCCESS = [
   ],
   [
     "comparison_exact",
-    "1 smaller 2 = true\ncomparison (dec) smaller (dec) as (a, b)\n    return false\nprint(tostr(1 smaller 2))\nprint(tostr(2 smaller 1))",
+    "1 smaller 2 = true\ncomparison (num) smaller (num) as (a, b)\n    return false\nprint(tostr(1 smaller 2))\nprint(tostr(2 smaller 1))",
     "true\nfalse\n"
   ],
   [
     "outer_for_param",
-    "operator (dec) dot (dec) as (n, b)\n    return n + b\nfor n in [1, 2]\n    print(tostr(n dot 3))",
+    "operator (num) dot (num) as (n, b)\n    return n + b\nfor n in [1, 2]\n    print(tostr(n dot 3))",
     "4\n5\n"
   ],
   [
     "outer_for_local",
-    "operator (dec) dot (dec) as (a, b)\n    n = a + b\n    return n\nfor n in [1, 2]\n    print(tostr(n dot 3))\n    print(tostr(n))",
+    "operator (num) dot (num) as (a, b)\n    n = a + b\n    return n\nfor n in [1, 2]\n    print(tostr(n dot 3))\n    print(tostr(n))",
     "4\n1\n5\n2\n"
   ],
   [
     "outer_for_inner_loop",
-    "operator (dec) dot (dec) as (a, b)\n    total = 0\n    for n in [a, b]\n        total = total + n\n    return total\nfor n in [1, 2]\n    print(tostr(n dot 3))",
+    "operator (num) dot (num) as (a, b)\n    total = 0\n    for n in [a, b]\n        total = total + n\n    return total\nfor n in [1, 2]\n    print(tostr(n dot 3))",
     "4\n5\n"
   ],
   [
     "outer_for_function_param",
-    "function f(dec) as (n)\n    return n + 1\nfor n in [1, 2]\n    print(tostr(f(n)))",
+    "function f(num) as (n)\n    return n + 1\nfor n in [1, 2]\n    print(tostr(f(n)))",
     "2\n3\n"
   ],
   [
     "outer_for_function_local",
-    "function f(dec) as (a)\n    n = a + 1\n    return n\nfor n in [1, 2]\n    print(tostr(f(n)))\n    print(tostr(n))",
+    "function f(num) as (a)\n    n = a + 1\n    return n\nfor n in [1, 2]\n    print(tostr(f(n)))\n    print(tostr(n))",
     "2\n1\n3\n2\n"
   ],
   [
     "element_name_same_as_operator",
-    "operator (dec) dot (dec) as (a, b)\n    return a - b\np = [\"dot\": 1]\nprint(tostr(p[\"dot\"] dot 1))\nprint(tostr(p))",
+    "operator (num) dot (num) as (a, b)\n    return a - b\np = [\"dot\": 1]\nprint(tostr(p[\"dot\"] dot 1))\nprint(tostr(p))",
     "0\n[\"dot\": 1]\n"
   ]
 ]
 ERRORS = [
   [
     "builtin_dec_add",
-    "print(tostr(9))\noperator (dec) + (dec) as (a, b)\n    return 0\n",
+    "print(tostr(9))\noperator (num) + (num) as (a, b)\n    return 0\n",
     ""
   ],
   [
@@ -234,32 +234,32 @@ ERRORS = [
   ],
   [
     "builtin_dec_sub",
-    "print(tostr(9))\noperator (dec) - (dec) as (a, b)\n    return 0\n",
+    "print(tostr(9))\noperator (num) - (num) as (a, b)\n    return 0\n",
     ""
   ],
   [
     "builtin_dec_div",
-    "print(tostr(9))\noperator (dec) / (dec) as (a, b)\n    return 0\n",
+    "print(tostr(9))\noperator (num) / (num) as (a, b)\n    return 0\n",
     ""
   ],
   [
     "builtin_dec_mod",
-    "print(tostr(9))\noperator (dec) % (dec) as (a, b)\n    return 0\n",
+    "print(tostr(9))\noperator (num) % (num) as (a, b)\n    return 0\n",
     ""
   ],
   [
     "builtin_dec_pow",
-    "print(tostr(9))\noperator (dec) ^ (dec) as (a, b)\n    return 0\n",
+    "print(tostr(9))\noperator (num) ^ (num) as (a, b)\n    return 0\n",
     ""
   ],
   [
     "builtin_dec_mul",
-    "print(tostr(9))\noperator (dec) * (dec) as (a, b)\n    return 0\n",
+    "print(tostr(9))\noperator (num) * (num) as (a, b)\n    return 0\n",
     ""
   ],
   [
     "builtin_str_mul",
-    "print(tostr(9))\noperator (str) * (dec) as (a, b)\n    return 0\n",
+    "print(tostr(9))\noperator (str) * (num) as (a, b)\n    return 0\n",
     ""
   ],
   [
@@ -269,12 +269,12 @@ ERRORS = [
   ],
   [
     "builtin_prefix_+",
-    "operator + (dec) as (a)\n    return 0\n",
+    "operator + (num) as (a)\n    return 0\n",
     ""
   ],
   [
     "builtin_prefix_-",
-    "operator - (dec) as (a)\n    return 0\n",
+    "operator - (num) as (a)\n    return 0\n",
     ""
   ],
   [
@@ -344,47 +344,47 @@ ERRORS = [
   ],
   [
     "plus_start",
-    "print(tostr(9))\noperator (dec) ++ (dec) as (a, b)\n    return 0\n",
+    "print(tostr(9))\noperator (num) ++ (num) as (a, b)\n    return 0\n",
     ""
   ],
   [
     "minus_start",
-    "print(tostr(9))\noperator (dec) -- (dec) as (a, b)\n    return 0\n",
+    "print(tostr(9))\noperator (num) -- (num) as (a, b)\n    return 0\n",
     ""
   ],
   [
     "reserved",
-    "print(tostr(9))\noperator (dec) print (dec) as (a, b)\n    return 0\n",
+    "print(tostr(9))\noperator (num) print (num) as (a, b)\n    return 0\n",
     ""
   ],
   [
     "set_name",
-    "print(tostr(9))\noperator (dec) dec (dec) as (a, b)\n    return 0\n",
+    "print(tostr(9))\noperator (num) num (num) as (a, b)\n    return 0\n",
     ""
   ],
   [
     "missing_as",
-    "print(tostr(9))\noperator (dec) dot (dec)\n    return 0",
+    "print(tostr(9))\noperator (num) dot (num)\n    return 0",
     ""
   ],
   [
     "wrong_as",
-    "print(tostr(9))\noperator (dec) dot (dec) as (a)\n    return 0\n",
+    "print(tostr(9))\noperator (num) dot (num) as (a)\n    return 0\n",
     ""
   ],
   [
     "duplicate_as",
-    "print(tostr(9))\noperator (dec) dot (dec) as (a, a)\n    return 0\n",
+    "print(tostr(9))\noperator (num) dot (num) as (a, a)\n    return 0\n",
     ""
   ],
   [
     "if_definition",
-    "print(tostr(9))\nif true\n    operator (dec) dot (dec) as (a, b)\n        return 0",
+    "print(tostr(9))\nif true\n    operator (num) dot (num) as (a, b)\n        return 0",
     ""
   ],
   [
     "function_definition",
-    "print(tostr(9))\nfunction f()\n    operator (dec) dot (dec) as (a, b)\n        return 0",
+    "print(tostr(9))\nfunction f()\n    operator (num) dot (num) as (a, b)\n        return 0",
     ""
   ],
   [
@@ -394,7 +394,7 @@ ERRORS = [
   ],
   [
     "comparison_builtin",
-    "print(tostr(9))\ncomparison (dec) < (dec) as (a, b)\n    return true\n",
+    "print(tostr(9))\ncomparison (num) < (num) as (a, b)\n    return true\n",
     ""
   ],
   [
@@ -409,27 +409,27 @@ ERRORS = [
   ],
   [
     "comparison_both",
-    "print(tostr(9))\noperator (dec) dot (dec) as (a, b)\n    return a - b\ncomparison (dec) dot (dec) as (a, b)\n    return true\n",
+    "print(tostr(9))\noperator (num) dot (num) as (a, b)\n    return a - b\ncomparison (num) dot (num) as (a, b)\n    return true\n",
     ""
   ],
   [
     "variable_collision",
-    "print(tostr(9))\noperator (dec) dot (dec) as (a, b)\n    return a - b\ndot = 3",
+    "print(tostr(9))\noperator (num) dot (num) as (a, b)\n    return a - b\ndot = 3",
     ""
   ],
   [
     "function_collision",
-    "print(tostr(9))\noperator (dec) dot (dec) as (a, b)\n    return a - b\nfunction dot()\n    return 1",
+    "print(tostr(9))\noperator (num) dot (num) as (a, b)\n    return a - b\nfunction dot()\n    return 1",
     ""
   ],
   [
     "for_collision",
-    "print(tostr(9))\noperator (dec) dot (dec) as (a, b)\n    return a - b\nfor dot in [1]\n    print(tostr(1))",
+    "print(tostr(9))\noperator (num) dot (num) as (a, b)\n    return a - b\nfor dot in [1]\n    print(tostr(1))",
     ""
   ],
   [
     "as_collision",
-    "print(tostr(9))\noperator (dec) dot (dec) as (a, b)\n    return a - b\nfunction f(dec) as (dot)\n    return 1",
+    "print(tostr(9))\noperator (num) dot (num) as (a, b)\n    return a - b\nfunction f(num) as (dot)\n    return 1",
     ""
   ],
   [
@@ -449,22 +449,22 @@ ERRORS = [
   ],
   [
     "exact_late_operator",
-    "print(tostr(9))\n[] + [] = 2 dot 1\noperator (dec) dot (dec) as (a, b)\n    return a - b\n",
+    "print(tostr(9))\n[] + [] = 2 dot 1\noperator (num) dot (num) as (a, b)\n    return a - b\n",
     ""
   ],
   [
     "outer_regular_param",
-    "print(tostr(9))\nn = 1\noperator (dec) dot (dec) as (n, b)\n    return n + b\n",
+    "print(tostr(9))\nn = 1\noperator (num) dot (num) as (n, b)\n    return n + b\n",
     ""
   ],
   [
     "operator_not_value",
-    "operator (dec) dot (dec) as (a, b)\n    return a - b\nprint(tostr(dot))",
+    "operator (num) dot (num) as (a, b)\n    return a - b\nprint(tostr(dot))",
     None
   ],
   [
     "no_match",
-    "operator (dec) dot (dec) as (a, b)\n    return a - b\nprint(tostr(\"a\" dot \"b\"))",
+    "operator (num) dot (num) as (a, b)\n    return a - b\nprint(tostr(\"a\" dot \"b\"))",
     None
   ],
   [
@@ -484,17 +484,17 @@ ERRORS = [
   ],
   [
     "comparison_exact_nonbool",
-    "1 smaller 2 = 1\ncomparison (dec) smaller (dec) as (a, b)\n    return false\nprint(tostr(1 smaller 2))",
+    "1 smaller 2 = 1\ncomparison (num) smaller (num) as (a, b)\n    return false\nprint(tostr(1 smaller 2))",
     None
   ],
   [
     "postfix_unparenthesized_index",
-    "operator (dec) ! as (n)\n    return [n]\nprint(tostr(2 ! [0]))",
+    "operator (num) ! as (n)\n    return [n]\nprint(tostr(2 ! [0]))",
     None
   ],
   [
     "ambiguous",
-    "operator (dec) ! as (n)\n    return n + 10\noperator (dec) ! (dec) as (a, b)\n    return a * 10 + b\nprint(tostr(2 ! - 3))",
+    "operator (num) ! as (n)\n    return n + 10\noperator (num) ! (num) as (a, b)\n    return a * 10 + b\nprint(tostr(2 ! - 3))",
     ""
   ]
 ]
@@ -502,13 +502,13 @@ ERRORS = [
 
 # §6 / #33. Use observable CLI output to distinguish the three fixities.
 EXACT_DEFINITION_CASES = [
-    ("infix", "1 dot 2 = 3\noperator (dec) dot (dec) as (a, b)\n    return 99\nprint(tostr(1 dot 2))", "3\n"),
+    ("infix", "1 dot 2 = 3\noperator (num) dot (num) as (a, b)\n    return 99\nprint(tostr(1 dot 2))", "3\n"),
     ("infix_vec", "[] dot [] = 5\noperator (vec) dot (vec) as (a, b)\n    return 99\nprint(tostr([] dot []))", "5\n"),
-    ("prefix_dec", "neg 1 = 0\noperator neg (dec) as (x)\n    return 99\nprint(tostr(neg 1))", "0\n"),
+    ("prefix_dec", "neg 1 = 0\noperator neg (num) as (x)\n    return 99\nprint(tostr(neg 1))", "0\n"),
     ("prefix_str", 'neg "a" = 9\noperator neg (str) as (x)\n    return 99\nprint(tostr(neg "a"))', "9\n"),
-    ("postfix_dec", "0 ! = 1\noperator (dec) ! as (x)\n    return 99\nprint(tostr(0 !))", "1\n"),
+    ("postfix_dec", "0 ! = 1\noperator (num) ! as (x)\n    return 99\nprint(tostr(0 !))", "1\n"),
     ("postfix_vec", "[] last = 0\noperator (vec) last as (x)\n    return 99\nprint(tostr([] last))", "0\n"),
-    ("postfix_call", "count([1]) ! = 2\noperator (dec) ! as (x)\n    return 99\nprint(tostr(1 !))", "2\n"),
+    ("postfix_call", "count([1]) ! = 2\noperator (num) ! as (x)\n    return 99\nprint(tostr(1 !))", "2\n"),
     (
         "declared_prefix_vector",
         "neg [] = 0\noperator neg (vec) as (x)\n"
@@ -534,13 +534,13 @@ EXACT_DEFINITION_CASES = [
     ),
     (
         "outer_for_is_symbol_in_operator",
-        "operator (dec) dot (dec) as (a, b)\n    return n\n"
+        "operator (num) dot (num) as (a, b)\n    return n\n"
         "for n in [42]\n    print(tostr(1 dot 2))",
         "n\n",
     ),
     (
         "outer_for_reused_by_function_loop",
-        "function f(dec) as (a)\n    total = 0\n    for n in [a, 2]\n"
+        "function f(num) as (a)\n    total = 0\n    for n in [a, 2]\n"
         "        total = total + n\n    return total\n"
         "for n in [1, 3]\n    print(tostr(f(n)))\n    print(tostr(n))",
         "3\n1\n5\n3\n",
@@ -548,8 +548,8 @@ EXACT_DEFINITION_CASES = [
     (
         "mixed_chain_side_effects",
         "function middle()\n    print(\"m\")\n    return [2]\n"
-        "comparison (dec) lt (vec) as (a, b)\n    return a < b[0]\n"
-        "comparison (vec) lt (dec) as (a, b)\n    return a[0] < b\n"
+        "comparison (num) lt (vec) as (a, b)\n    return a < b[0]\n"
+        "comparison (vec) lt (num) as (a, b)\n    return a[0] < b\n"
         "print(tostr(1 lt middle() lt 3 < 4))\n"
         "print(tostr(5 lt middle() lt 3 < 1 / 0))",
         "m\ntrue\nm\nfalse\n",
@@ -557,19 +557,19 @@ EXACT_DEFINITION_CASES = [
 ]
 
 AMBIGUOUS_OPERATOR_DECLARATIONS = (
-    'operator (dec) ! as (n)\n    return n\n'
-    'operator (dec) ! (dec) as (a, b)\n    return a + b\n'
+    'operator (num) ! as (n)\n    return n\n'
+    'operator (num) ! (num) as (a, b)\n    return a + b\n'
     'print("before")\n'
 )
 
 # Error cases carry the offending source line and the output before that line.
 NUMBERED_ERRORS = [
-    ("missing_infix", "print(\"before\")\n1 dot 2 = 3", 2, "", ("dot", "operator (dec) dot (dec)")),
-    ("missing_prefix", "print(\"before\")\nneg 1 = 0", 2, "", ("neg", "operator neg (dec)")),
-    ("missing_postfix", "print(\"before\")\n0 ! = 1", 2, "", ("!", "operator (dec) !")),
+    ("missing_infix", "print(\"before\")\n1 dot 2 = 3", 2, "", ("dot", "operator (num) dot (num)")),
+    ("missing_prefix", "print(\"before\")\nneg 1 = 0", 2, "", ("neg", "operator neg (num)")),
+    ("missing_postfix", "print(\"before\")\n0 ! = 1", 2, "", ("!", "operator (num) !")),
     ("missing_calculation_or_comparison", "print(\"before\")\n[] lt [] = true", 2, "", ("lt", "operator", "define")),
-    ("wrong_infix_fixity", "print(\"before\")\noperator neg (dec) as (x)\n    return x\n1 neg 2 = 0", 4, "", ("neg", "infix", "operator")),
-    ("wrong_postfix_fixity", "print(\"before\")\noperator (dec) ! (dec) as (a, b)\n    return a\n0 ! = 1", 4, "", ("!", "postfix", "operator")),
+    ("wrong_infix_fixity", "print(\"before\")\noperator neg (num) as (x)\n    return x\n1 neg 2 = 0", 4, "", ("neg", "infix", "operator")),
+    ("wrong_postfix_fixity", "print(\"before\")\noperator (num) ! (num) as (a, b)\n    return a\n0 ! = 1", 4, "", ("!", "postfix", "operator")),
     ("bare_prefix_vector", 'print("before")\nneg [] = 0', 2, "", ("operator", "neg")),
     ("index_assignment", 'print("before")\nx = [0]\nx[0] = 1', 3, "", ("set",)),
     (
@@ -597,12 +597,12 @@ NUMBERED_ERRORS = [
     ),
     (
         "malformed_postfix_header",
-        'print("before")\noperator (dec) ! as (x, y)\n    return x',
+        'print("before")\noperator (num) ! as (x, y)\n    return x',
         2, "", (),
     ),
     (
         "malformed_exact_rhs",
-        'print("before")\noperator (dec) ! as (x)\n    return x\ncount([1]) ! = )',
+        'print("before")\noperator (num) ! as (x)\n    return x\ncount([1]) ! = )',
         4, "", (),
     ),
     (
@@ -612,14 +612,14 @@ NUMBERED_ERRORS = [
     ),
     (
         "operator_missing_rhs",
-        'operator (dec) dot (dec) as (a, b)\n    return a\n'
+        'operator (num) dot (num) as (a, b)\n    return a\n'
         'print("before")\nprint(tostr(1 dot ))',
         4, "", (),
     ),
     (
         "operator_inside_loop",
         'print("before")\nfor n in [1]\n'
-        '    operator (dec) ! as (x)\n        return x',
+        '    operator (num) ! as (x)\n        return x',
         3, "", (),
     ),
 ]

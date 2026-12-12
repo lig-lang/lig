@@ -52,15 +52,33 @@ class NumberFunctionTest(LigTestCase):
         self.assertShows("ceil(2.1)", "3")
         self.assertShows("ceil(-2.7)", "-2")
 
-    def test_round_half_even(self):
-        self.assertShows("round(2.5)", "2")
+    def test_round_half_away_from_zero(self):
+        # 四捨五入で、整数を返す（#58 の N7）
+        self.assertShows("round(2.5)", "3")
         self.assertShows("round(3.5)", "4")
-        self.assertShows("round(2.6)", "3")
-        self.assertShows("round(-2.5)", "-2")
+        self.assertShows("round(2.4)", "2")
+        self.assertShows("round(-2.5)", "-3")
+        self.assertShows("round(-0.4)", "0")
+        self.assertShows("round(7)", "7")
+
+    def test_floor_ceil_return_integers(self):
+        self.assertShows("floor(2.7)", "2")
+        self.assertShows("floor(-2.1)", "-3")
+        self.assertShows("ceil(2.1)", "3")
+        self.assertShows("ceil(-2.7)", "-2")
+        self.assertShows("floor(5)", "5")
+        self.assertLigError("x = floor(1e300)")
+
+    def test_abs_keeps_kind(self):
+        self.assertShows("abs(-2)", "2")
+        self.assertShows("abs(-2.0)", "2.0")
+        self.assertLigError("x = abs(-9223372036854775807 - 1)")
 
     def test_sqrt(self):
-        self.assertShows("sqrt(16)", "4")
-        self.assertShows("sqrt(2)", "1.414213562373095048801688724209698")
+        self.assertShows("sqrt(16)", "4.0")
+        self.assertShows("sqrt(2)", "1.4142135623730951")
+        self.assertShows("sqrt(0)", "0.0")
+        self.assertLigError("x = sqrt(-1)")
 
     def test_number_functions_need_dec(self):
         self.assertLigError('x = abs("1")')
@@ -71,7 +89,11 @@ class VectorFunctionTest(LigTestCase):
         self.assertShows("min([5, 2, 9])", "2")
         self.assertShows("max([5, 2, 9])", "9")
         self.assertShows("sum([5, 2, 9])", "16")
-        self.assertShows("sum([0.1, 0.2])", "0.3")
+        self.assertShows("sum([0.1, 0.2])", "0.30000000000000004")
+        self.assertShows("sum([1, 2.0])", "3.0")
+        self.assertShows("sum([])", "0")
+        self.assertShows("min([2, 1.5])", "1.5")
+        self.assertShows("max([2, 2.0])", "2")
 
     def test_sort_reverse(self):
         self.assertShows("sort([5, 2, 9])", "[2, 5, 9]")

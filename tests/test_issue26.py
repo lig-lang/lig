@@ -32,7 +32,7 @@ class O2BuiltinSymbolsTest(LigTestCase):
     def test_new_fixity_for_builtin_symbol_is_error(self):
         self.assertLigError("operator * (vec) as (a)\n    return 1")
         self.assertLigError("operator / (vec) as (a)\n    return 1")
-        self.assertLigError("operator (dec) + as (a)\n    return 1")
+        self.assertLigError("operator (num) + as (a)\n    return 1")
 
     def test_undefinable_builtin_operators(self):
         for sym in ["==", "!=", "<", ">", "<=", ">=", "and", "or", "..", "...", "="]:
@@ -44,8 +44,8 @@ class O2BuiltinSymbolsTest(LigTestCase):
 class O3BuiltinCombinationsTest(LigTestCase):
     def test_builtin_combinations_cannot_be_defined(self):
         cases = [
-            ("+", "dec", "dec"), ("+", "str", "str"), ("-", "dec", "dec"), ("/", "dec", "dec"),
-            ("%", "dec", "dec"), ("^", "dec", "dec"), ("*", "dec", "dec"), ("*", "str", "dec"),
+            ("+", "num", "num"), ("+", "str", "str"), ("-", "num", "num"), ("/", "num", "num"),
+            ("%", "num", "num"), ("^", "num", "num"), ("*", "num", "num"), ("*", "str", "num"),
             ("*", "func", "vec"),
         ]
         for sym, a, b in cases:
@@ -54,8 +54,8 @@ class O3BuiltinCombinationsTest(LigTestCase):
                     f'print("x")\noperator ({a}) {sym} ({b}) as (p, q)\n    return 0'
                 )
                 self.assertEqual(out, "")
-        self.assertLigError("operator - (dec) as (a)\n    return 0")
-        self.assertLigError("operator + (dec) as (a)\n    return 0")
+        self.assertLigError("operator - (num) as (a)\n    return 0")
+        self.assertLigError("operator + (num) as (a)\n    return 0")
 
     def test_one_value_definitions_overlapping_builtin(self):
         for src in ['1 + 1 = 3', '"a" + "b" = "c"', '2 * 3 = 7', '"a" * 2 = "b"', "- 1 = 2"]:
@@ -65,11 +65,11 @@ class O3BuiltinCombinationsTest(LigTestCase):
     def test_error_combinations_become_definable(self):
         # 6章で Error と書いた組み合わせは、利用者の定義がないときの動き（O3 の補足 (a)）
         self.assertLigError('x = "a" + 1')
-        src = 'operator (str) + (dec) as (s, n)\n    return s + tostr(n)\nprint("a" + 1)'
+        src = 'operator (str) + (num) as (s, n)\n    return s + tostr(n)\nprint("a" + 1)'
         self.assertOutput(src, "a1\n")
-        src = 'operator (dec) * (str) as (n, s)\n    return s * n\nprint(3 * "ab")'
+        src = 'operator (num) * (str) as (n, s)\n    return s * n\nprint(3 * "ab")'
         self.assertOutput(src, "ababab\n")
-        src = 'operator (func) * (dec) as (f, n)\n    return n\nprint(tostr(print * 7))'
+        src = 'operator (func) * (num) as (f, n)\n    return n\nprint(tostr(print * 7))'
         self.assertOutput(src, "7\n")
 
 
@@ -79,14 +79,14 @@ class O4NameTest(LigTestCase):
         self.assertLigError("operator -- (vec) as (a)\n    return 1")
 
     def test_builtin_names_and_keywords(self):
-        for name in ["print", "count", "true", "dec", "if", "function"]:
+        for name in ["print", "count", "true", "num", "if", "function"]:
             with self.subTest(name=name):
                 self.assertLigError(f"operator (vec) {name} (vec) as (a, b)\n    return 1")
 
     def test_operator_name_rank(self):
         dot = "operator (vec) dot (vec) as (a, b)\n    return 1\n"
         for src in ["dot = 1", "function dot()\n    return 1", "for dot in [1]\n    print(\"x\")",
-                    "function f(dec) as (dot)\n    return 1", "dot(1) = 2"]:
+                    "function f(num) as (dot)\n    return 1", "dot(1) = 2"]:
             with self.subTest(src=src):
                 self.assertLigError(dot + src)
 
@@ -152,8 +152,8 @@ class O9BodyTest(LigTestCase):
 
     def test_function_defined_before_use(self):
         src = (
-            "operator twice (dec) as (n)\n    return helper(n)\n"
-            "function helper(dec) as (n)\n    return n * 2\n"
+            "operator twice (num) as (n)\n    return helper(n)\n"
+            "function helper(num) as (n)\n    return n * 2\n"
             "print(tostr(twice 4))\n"
         )
         self.assertOutput(src, "8\n")
@@ -161,7 +161,7 @@ class O9BodyTest(LigTestCase):
     def test_top_level_is_outside(self):
         src = (
             "total = 100\n"
-            "operator bump (dec) as (n)\n    return total + n\n"
+            "operator bump (num) as (n)\n    return total + n\n"
             "x = bump 5\nprint(tostr(x))\n"
         )
         self.assertOutput(src, "105\n")
@@ -170,7 +170,7 @@ class O9BodyTest(LigTestCase):
         # 演算子の本体も、関数と同じく外の変数を書き換えられない（#45 の7）
         src = (
             "total = 100\n"
-            "operator bump (dec) as (n)\n    total = total + n\n    return total\n"
+            "operator bump (num) as (n)\n    total = total + n\n    return total\n"
             "x = bump 5\n"
         )
         self.assertLigError(src)

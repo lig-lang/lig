@@ -49,7 +49,7 @@ export function byrank(vec, vec) as (a, b)
     return a before b
 
 // the first k elements of v (all of v when it is shorter)
-export operator (vec) top (dec) as (v, k)
+export operator (vec) top (num) as (v, k)
     if k <= 0
         return []
     if k >= count(v)

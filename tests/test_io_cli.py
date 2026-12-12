@@ -40,8 +40,8 @@ if not lines["ok"]
 
 total = 0
 for line in lines["value"]
-    if cantodec(line)
-        total = total + todec(line)
+    if cantonum(line)
+        total = total + tonum(line)
     else
         warn("skipped: " + line)
 
