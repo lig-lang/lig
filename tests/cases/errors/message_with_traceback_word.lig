@@ -1,0 +1,2 @@
+print("a")
+print(tostr(["a": 1]["Traceback"]))
