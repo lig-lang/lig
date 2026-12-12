@@ -7,6 +7,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -439,16 +440,29 @@ class Stage4IndependentTests(unittest.TestCase):
                     [str(ROOT), *filter(None, [env.get("PYTHONPATH")])]
                 )
                 master, slave = pty.openpty()
-                with subprocess.Popen(
-                    [*COMMAND, str(entry)], cwd=root, env=env,
-                    stdout=slave, stderr=subprocess.PIPE,
-                ) as process:
-                    os.close(slave)
+                try:
                     try:
-                        readable, _, _ = select.select([master], [], [], 3)
-                        self.assertTrue(readable, f"{name} buffered its output")
-                        self.assertEqual(os.read(master, 64), expected)
+                        process = subprocess.Popen(
+                            [*COMMAND, str(entry)], cwd=root, env=env,
+                            stdout=slave, stderr=subprocess.PIPE,
+                        )
                     finally:
-                        if process.poll() is None:
-                            process.kill()
-                        os.close(master)
+                        os.close(slave)
+                    with process:
+                        try:
+                            received = bytearray()
+                            deadline = time.monotonic() + 3
+                            while len(received) < len(expected):
+                                readable, _, _ = select.select(
+                                    [master], [], [], max(0, deadline - time.monotonic())
+                                )
+                                self.assertTrue(readable, f"{name} buffered its output")
+                                chunk = os.read(master, 64)
+                                self.assertTrue(chunk, f"{name} closed stdout early")
+                                received.extend(chunk)
+                            self.assertEqual(received, expected)
+                        finally:
+                            if process.poll() is None:
+                                process.kill()
+                finally:
+                    os.close(master)

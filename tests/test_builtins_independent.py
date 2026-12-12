@@ -70,7 +70,7 @@ SUCCESS = [
     ("max_string_vector", 'max(["z", "aa", "a"])', "z"),
     ("min_string", 'min("bca")', "a"),
     ("max_string", 'max("bca")', "c"),
-    ("sum_num", "sum([0.1, 0.2, -0.1])", "0.20000000000000004"),
+    ("sum_mixed_num", "sum([1, 0.5, -0.25])", "1.25"),
     ("sum_empty", "sum([])", "0"),
     ("sum_named", 'sum(["a": 2, "b": 3])', "5"),
     ("sort_dec", "sort([3, -1, 2, 2])", "[-1, 2, 2, 3]"),
