@@ -114,6 +114,44 @@ def is_integer(d):
     return d.is_finite() and d == d.to_integral_value()
 
 
+def fixed_to_str(d, places):
+    """tostr(d, "digits": places)：小数点以下を places 桁にそろえる（#45 の4、#46 B）。
+
+    丸めは round と同じく偶数への丸め。足りない桁は0で埋める。丸めた結果が0なら
+    符号を付けない。d は有限の数とする。
+    """
+    prec = max(CONTEXT.prec, d.adjusted() + places + 2)
+    wide = Context(prec=prec, rounding=ROUND_HALF_EVEN, Emax=CONTEXT.Emax, Emin=CONTEXT.Emin - places)
+    q = d.quantize(Decimal((0, (1,), -places)), context=wide)
+    sign, digits, exp = q.as_tuple()
+    s = "".join(map(str, digits))
+    if exp > 0:
+        s += "0" * exp
+        exp = 0
+    shift = -exp
+    if len(s) <= shift:
+        s = "0" * (shift - len(s) + 1) + s
+    int_part = s[: len(s) - shift].lstrip("0") or "0"
+    frac_part = s[len(s) - shift:]
+    text = int_part + ("." + frac_part if places > 0 else "")
+    if sign and any(ch not in "0." for ch in text):
+        text = "-" + text
+    return text
+
+
+def group_digits(text, sep):
+    """整数部分を3桁ごとに sep で区切る。小数部分と符号はそのまま（#46 B3）。"""
+    sign = "-" if text.startswith("-") else ""
+    body = text[len(sign):]
+    int_part, dot, frac_part = body.partition(".")
+    groups = []
+    while len(int_part) > 3:
+        groups.insert(0, int_part[-3:])
+        int_part = int_part[:-3]
+    groups.insert(0, int_part)
+    return sign + sep.join(groups) + dot + frac_part
+
+
 def dec_to_str(d):
     """tostr(dec)：余分な0を省き、丸めず、すべての桁を書く（仕様 3）。"""
     if d.is_nan():
