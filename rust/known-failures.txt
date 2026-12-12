@@ -1,0 +1,40 @@
+# Rust 版でまだ通らないテスト（tests/known_failures.py、AGENTS.md）。
+# 段階ごとに減らす。通るようになったテストは、同じ PR で消す。
+test_cases.CasesTest.test_cases [case='errors/message_with_traceback_word']
+test_cases.CasesTest.test_cases [case='numbers/compare_by_value']
+test_cases.CasesTest.test_cases [case='numbers/divide_by_zero_int']
+test_cases.CasesTest.test_cases [case='numbers/divide_by_zero_real']
+test_cases.CasesTest.test_cases [case='numbers/division_is_real']
+test_cases.CasesTest.test_cases [case='numbers/int_overflow_add']
+test_cases.CasesTest.test_cases [case='numbers/int_overflow_literal']
+test_cases.CasesTest.test_cases [case='numbers/int_range_ends']
+test_cases.CasesTest.test_cases [case='numbers/literal_kinds']
+test_cases.CasesTest.test_cases [case='numbers/mixed_is_real']
+test_cases.CasesTest.test_cases [case='numbers/modulo_sign']
+test_cases.CasesTest.test_cases [case='numbers/no_negative_zero']
+test_cases.CasesTest.test_cases [case='numbers/one_value_definition_equality']
+test_cases.CasesTest.test_cases [case='numbers/power_kinds']
+test_cases.CasesTest.test_cases [case='numbers/real_condition']
+test_cases.CasesTest.test_cases [case='numbers/real_index']
+test_cases.CasesTest.test_cases [case='numbers/real_overflow_literal']
+test_cases.CasesTest.test_cases [case='numbers/real_overflow_mul']
+test_cases.CasesTest.test_cases [case='numbers/real_range_end']
+test_cases.CasesTest.test_cases [case='numbers/real_repeat']
+test_cases.CasesTest.test_cases [case='numbers/real_rounding_error']
+test_cases.CasesTest.test_cases [case='numbers/real_seed']
+test_cases.CasesTest.test_cases [case='numbers/real_toward_zero']
+test_cases.CasesTest.test_cases [case='numbers/round_half_away']
+test_cases.CasesTest.test_cases [case='numbers/sum_kinds']
+test_cases.CasesTest.test_cases [case='numbers/tonum_kinds']
+test_cases.CasesTest.test_cases [case='numbers/tostr_digits']
+test_cases.CasesTest.test_cases [case='numbers/tostr_real_form']
+test_cases.CasesTest.test_cases [case='numbers/tostr_sep']
+test_cases.CasesTest.test_cases [case='numbers/zero_to_negative_power']
+test_examples.ExamplesTest.test_guess
+test_examples.ExamplesTest.test_kakeibo_add_then_summary_with_zero_spending
+test_examples.ExamplesTest.test_kakeibo_report_file
+test_examples.ExamplesTest.test_kakeibo_summary
+test_examples.ExamplesTest.test_wordcount
+test_examples.ExamplesTest.test_wordcount_explicit_limit
+test_examples.ExamplesTest.test_wordcount_limit_not_a_number
+test_examples.ExamplesTest.test_wordcount_missing_file

@@ -20,3 +20,32 @@ jobs:
         run: python --version
       - name: Run tests
         run: python -m unittest discover -s tests -v
+
+  rust:
+    # Rust 版（#69）。版は rust/rust-toolchain.toml で固定する。
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.15"
+      - name: Install the Rust toolchain
+        run: rustup toolchain install
+      - name: Show Rust version
+        run: rustc --version && cargo --version
+      - name: Check formatting
+        run: timeout 300 cargo fmt --check
+      - name: Clippy
+        run: timeout 300 cargo clippy --all-targets -- -D warnings
+      - name: Unit tests
+        run: timeout 300 cargo test
+      - name: Build
+        run: timeout 300 cargo build --release
+      - name: Language-independent tests and examples
+        working-directory: .
+        env:
+          LIG_TEST_COMMAND: rust/target/release/lig
+        run: timeout 300 python tests/known_failures.py rust/known-failures.txt test_cases test_examples

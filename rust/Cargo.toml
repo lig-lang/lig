@@ -1,0 +1,15 @@
+[package]
+name = "lig"
+version = "0.1.0"
+edition = "2024"
+description = "Rust version of the lig interpreter (#69)"
+publish = false
+
+[[bin]]
+name = "lig"
+path = "src/main.rs"
+
+[dependencies]
+
+[profile.release]
+debug = false

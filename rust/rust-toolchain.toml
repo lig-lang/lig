@@ -1,0 +1,5 @@
+# Rust 版で使う Rust の版（AGENTS.md）。上げるときは、それだけの PR にする。
+[toolchain]
+channel = "1.97.0"
+components = ["rustfmt", "clippy"]
+profile = "minimal"
