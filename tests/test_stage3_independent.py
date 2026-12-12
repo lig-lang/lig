@@ -122,7 +122,7 @@ SUCCESS = [
   ],
   [
     "exact_builtin",
-    "0 ! = count([1, 2])\nprint(tostr(0 !))",
+    "0 ! = count([1, 2])\noperator (dec) ! as (x)\n    return 99\nprint(tostr(0 !))",
     "2\n"
   ],
   [
@@ -439,17 +439,17 @@ ERRORS = [
   ],
   [
     "exact_variable",
-    "print(tostr(9))\nzero = 0\n0 ! = zero",
+    "print(tostr(9))\nzero = 0\n[] + [] = zero",
     ""
   ],
   [
     "exact_function",
-    "print(tostr(9))\nfunction one()\n    return 1\n0 ! = one()",
+    "print(tostr(9))\nfunction one()\n    return 1\n[] + [] = one()",
     ""
   ],
   [
     "exact_late_operator",
-    "print(tostr(9))\n0 ! = 2 dot 1\noperator (dec) dot (dec) as (a, b)\n    return a - b\n",
+    "print(tostr(9))\n[] + [] = 2 dot 1\noperator (dec) dot (dec) as (a, b)\n    return a - b\n",
     ""
   ],
   [
@@ -502,18 +502,24 @@ ERRORS = [
 
 # §6 / #33. Use observable CLI output to distinguish the three fixities.
 EXACT_DEFINITION_CASES = [
-    ("infix", "1 dot 2 = 3\nprint(tostr(1 dot 2))", "3\n"),
-    ("infix_vec", "[] dot [] = 5\nprint(tostr([] dot []))", "5\n"),
-    ("prefix_dec", "neg 1 = 0\nprint(tostr(neg 1))", "0\n"),
-    ("prefix_str", 'neg "a" = 9\nprint(tostr(neg "a"))', "9\n"),
-    ("postfix_dec", "0 ! = 1\nprint(tostr(0 !))", "1\n"),
-    ("postfix_vec", "[] last = 0\nprint(tostr([] last))", "0\n"),
-    ("postfix_call", "count([1]) ! = 2\nprint(tostr(1 !))", "2\n"),
+    ("infix", "1 dot 2 = 3\noperator (dec) dot (dec) as (a, b)\n    return 99\nprint(tostr(1 dot 2))", "3\n"),
+    ("infix_vec", "[] dot [] = 5\noperator (vec) dot (vec) as (a, b)\n    return 99\nprint(tostr([] dot []))", "5\n"),
+    ("prefix_dec", "neg 1 = 0\noperator neg (dec) as (x)\n    return 99\nprint(tostr(neg 1))", "0\n"),
+    ("prefix_str", 'neg "a" = 9\noperator neg (str) as (x)\n    return 99\nprint(tostr(neg "a"))', "9\n"),
+    ("postfix_dec", "0 ! = 1\noperator (dec) ! as (x)\n    return 99\nprint(tostr(0 !))", "1\n"),
+    ("postfix_vec", "[] last = 0\noperator (vec) last as (x)\n    return 99\nprint(tostr([] last))", "0\n"),
+    ("postfix_call", "count([1]) ! = 2\noperator (dec) ! as (x)\n    return 99\nprint(tostr(1 !))", "2\n"),
+    (
+        "declared_prefix_vector",
+        "neg [] = 0\noperator neg (vec) as (x)\n"
+        "    return 99\nprint(tostr(neg []))",
+        "0\n",
+    ),
     ("ordinary_assignment", "x = 1\nprint(tostr(x))", "1\n"),
     ("ordinary_function", "f(0) = 1\nprint(tostr(f(0)))", "1\n"),
     ("spaced_function", "neg (1) = 0\nprint(tostr(neg(1)))", "0\n"),
     ("builtin_exact_comparison", "[] < [] = true\nprint(tostr([] < []))", "true\n"),
-    ("exact_without_comparison", "[] lt [] = true\nprint(tostr([] lt []))", "true\n"),
+    ("exact_with_calculation", "[] lt [] = true\noperator (vec) lt (vec) as (a, b)\n    return false\nprint(tostr([] lt []))", "true\n"),
     (
         "exact_with_comparison",
         "[] lt [] = true\ncomparison (vec) lt (vec) as (a, b)\n"
@@ -558,12 +564,18 @@ AMBIGUOUS_OPERATOR_DECLARATIONS = (
 
 # Error cases carry the offending source line and the output before that line.
 NUMBERED_ERRORS = [
+    ("missing_infix", "print(\"before\")\n1 dot 2 = 3", 2, "", ("dot", "operator (dec) dot (dec)")),
+    ("missing_prefix", "print(\"before\")\nneg 1 = 0", 2, "", ("neg", "operator neg (dec)")),
+    ("missing_postfix", "print(\"before\")\n0 ! = 1", 2, "", ("!", "operator (dec) !")),
+    ("missing_calculation_or_comparison", "print(\"before\")\n[] lt [] = true", 2, "", ("lt", "operator", "define")),
+    ("wrong_infix_fixity", "print(\"before\")\noperator neg (dec) as (x)\n    return x\n1 neg 2 = 0", 4, "", ("neg", "infix", "operator")),
+    ("wrong_postfix_fixity", "print(\"before\")\noperator (dec) ! (dec) as (a, b)\n    return a\n0 ! = 1", 4, "", ("!", "postfix", "operator")),
     ("bare_prefix_vector", 'print("before")\nneg [] = 0', 2, "", ("operator", "neg")),
     ("index_assignment", 'print("before")\nx = [0]\nx[0] = 1', 3, "", ("set",)),
     (
         "arithmetic_exact_has_no_comparison_chain",
-        '[] lt [] = true\nprint("before")\nprint(tostr([] lt [] lt []))',
-        3, "before\n", (),
+        '[] lt [] = true\noperator (vec) lt (vec) as (a, b)\n    return false\nprint("before")\nprint(tostr([] lt [] lt []))',
+        5, "before\n", (),
     ),
     (
         "comparison_bare_return",
@@ -590,8 +602,8 @@ NUMBERED_ERRORS = [
     ),
     (
         "malformed_exact_rhs",
-        'print("before")\ncount([1]) ! = )',
-        2, "", (),
+        'print("before")\noperator (dec) ! as (x)\n    return x\ncount([1]) ! = )',
+        4, "", (),
     ),
     (
         "comparison_missing_as_comma",
@@ -670,18 +682,6 @@ class Stage3IndependentTests(unittest.TestCase):
                 error = self.assert_numbered_error(source, line, output)
                 for fragment in fragments:
                     self.assertIn(fragment, error)
-
-    def test_two_name_definition_diagnostic(self):
-        error = self.assert_numbered_error('print("before")\na b = 1', 2, "")
-        self.assertEqual(
-            error.splitlines(),
-            [
-                "Error: 'a b = 1' cannot tell which name is the operator: "
-                "'a' may be a prefix operator, or 'b' may be a postfix operator (line 2):",
-                "  to make 'a' a prefix operator, define it first: operator a (sym) as (x)",
-                "  to make 'b' a postfix operator, define it first: operator (sym) b as (x)",
-            ],
-        )
 
     def test_all_parenthesized_readings(self):
         cases = [
