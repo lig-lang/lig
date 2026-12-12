@@ -6,9 +6,16 @@ class LigError(Exception):
         self.message = message
         self.line = line
         self.details = list(details)  # 次の行から字下げして示すもの（読み方の候補など）
+        # 起動したファイル以外で起きたときの、そのファイルの名前（#36 M4）
+        self.file = None
+        self.located = False  # どのファイルの何行目かが決まったか
 
     def __str__(self):
-        text = self.message if self.line is None else f"{self.message} (line {self.line})"
+        if self.file is not None:
+            where = f"line {self.line} in {self.file}" if self.line is not None else f"in {self.file}"
+            text = f"{self.message} ({where})"
+        else:
+            text = self.message if self.line is None else f"{self.message} (line {self.line})"
         if self.details:
             text += ":\n" + "\n".join("  " + d for d in self.details)
         return text

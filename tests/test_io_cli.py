@@ -90,6 +90,26 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class ImportCliTest(unittest.TestCase):
+    """別のファイルで起きた Error の書き方（#36 M4）。"""
+
+    def test_error_in_imported_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "prog", "lib"))
+            with open(os.path.join(d, "prog", "lib", "calc.lig"), "w") as f:
+                f.write("export function f() as ()\n    return 1 / 0\n")
+            with open(os.path.join(d, "prog", "main.lig"), "w") as f:
+                f.write('import lib/calc.lig\nprint("a")\nf()\n')
+            # 起動した場所ではなく、起動したファイルの場所からのパスで示す
+            r = subprocess.run(
+                [sys.executable, "-m", "lig", os.path.join("prog", "main.lig")],
+                cwd=d, capture_output=True, env=dict(os.environ, PYTHONPATH=ROOT),
+            )
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(r.stdout, b"a\n")
+        self.assertEqual(r.stderr, b"Error: division by zero (line 2 in lib/calc.lig)\n")
+
+
 @unittest.skipUnless(hasattr(os, "mkfifo"), "needs a FIFO")
 class FlushTest(unittest.TestCase):
     """print・put・warn は呼び出すたびにすぐ出す（仕様 9、#36 I13）。

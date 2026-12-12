@@ -29,7 +29,7 @@ def main(argv=None):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8")
     try:
-        run_source(decode_source(data), args=[_arg_text(a) for a in argv[1:]])
+        run_source(decode_source(data), args=[_arg_text(a) for a in argv[1:]], path=argv[0])
     except LigExit as e:
         sys.stdout.flush()
         return e.code
