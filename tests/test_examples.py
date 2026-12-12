@@ -44,6 +44,17 @@ class ExamplesTest(unittest.TestCase):
         r = run_example("examples/wordcount/wordcount.lig", "examples/wordcount/sample.txt")
         self.assertSucceeds(r, expected("wordcount/expected-output.txt"))
 
+    def test_wordcount_explicit_limit(self):
+        # README の実行例どおり、件数 10 を明示しても既定値と同じ出力になる
+        r = run_example("examples/wordcount/wordcount.lig", "examples/wordcount/sample.txt", "10")
+        self.assertSucceeds(r, expected("wordcount/expected-output.txt"))
+
+    def test_wordcount_limit_not_a_number(self):
+        r = run_example("examples/wordcount/wordcount.lig", "examples/wordcount/sample.txt", "ten")
+        self.assertEqual(r.returncode, 2)
+        self.assertEqual(r.stdout.decode("utf-8"), "")
+        self.assertIn("LIMIT must be a whole number: ten", r.stderr.decode("utf-8"))
+
     def test_wordcount_missing_file(self):
         r = run_example("examples/wordcount/wordcount.lig", "examples/wordcount/no-such-file.txt")
         self.assertEqual(r.returncode, 1)
