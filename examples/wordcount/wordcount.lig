@@ -1,0 +1,49 @@
+// wordcount.lig : count the words in a text file and list the most frequent
+//
+// usage (from the repository root):
+//   python -m lig examples/wordcount/wordcount.lig examples/wordcount/sample.txt [LIMIT]
+//
+// LIMIT is how many words to show (default 10).
+
+import textutil.lig
+import ../lib/vecsort.lig
+import ../lib/fmt.lig
+
+argv = args()
+if count(argv) < 1 or count(argv) > 2
+    warn("usage: wordcount.lig FILE [LIMIT]")
+    exit(2)
+
+limit = 10
+if count(argv) == 2
+    if cantodec(argv[1]) and floor(todec(argv[1])) == todec(argv[1])
+        limit = todec(argv[1])
+    else
+        warn("LIMIT must be a whole number: " + argv[1])
+        exit(2)
+
+text = readfile(argv[0])
+if not text["ok"]
+    warn("could not read " + argv[0] + ": " + text["reason"])
+    exit(1)
+
+tokens = tokenize(text["value"])
+entries = tally(tokens)
+print("file: " + argv[0])
+print("words: " + tostr(count(tokens)) + ", distinct: " + tostr(count(entries)))
+
+if count(entries) == 0
+    exit(0)
+
+ranked = sortwith(entries, byrank) top limit
+
+// width of the word column = longest word shown
+widest = 0
+for e in ranked
+    widest = max([widest, count(e["word"])])
+
+print("")
+for rank:e in ranked
+    line = padleft(tostr(rank + 1), 3) + ". " + padright(e["word"], widest)
+    line = line + padleft(tostr(e["freq"]), 5) + "  " + "#" * e["freq"]
+    print(line)

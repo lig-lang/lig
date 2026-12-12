@@ -1,0 +1,108 @@
+// money.lig : reading, filtering and formatting a household ledger
+//
+// A ledger is a CSV file with the header  date,category,item,amount
+// Each row becomes a record:
+//   ["date": "2026-11-03", "month": "2026-11", "category": "food", "item": "lunch", "amount": 850]
+// Rows with category "income" are income; every other row is spending.
+
+// prefix operator: yen 1234567 -> "¥1,234,567", yen -500 -> "-¥500"
+export operator yen (dec) as (x)
+    digits = tostr(abs(round(x)))
+    out = ""
+    k = 0
+    for c in reverse(digits)
+        if k > 0 and k % 3 == 0
+            out = "," + out
+        out = c + out
+        k = k + 1
+    if x < 0
+        return "-¥" + out
+    return "¥" + out
+
+// check one CSV line; place (e.g. "line 3") is only used in the message
+export function parserow(str, str) as (line, place)
+    at = place + ": "
+    cols = split(line, ",")
+    if count(cols) != 4
+        return ["ok": false, "reason": at + "expected 4 columns, got " + tostr(count(cols))]
+    d = trim(cols[0])
+    if count(d) != 10 or d[4] != "-" or d[7] != "-"
+        return ["ok": false, "reason": at + "date must look like 2026-11-03: " + d]
+    cat = trim(cols[1])
+    if cat == ""
+        return ["ok": false, "reason": at + "empty category"]
+    amt = trim(cols[3])
+    if not cantodec(amt)
+        return ["ok": false, "reason": at + "amount is not a number: " + amt]
+    rec = ["date": d, "month": d[0 .. 6], "category": cat, "item": trim(cols[2]), "amount": todec(amt)]
+    return ["ok": true, "value": rec]
+
+// read the whole ledger; bad rows are collected in skipped instead of stopping
+export function loadledger(str) as (path)
+    lines = readlines(path)
+    if not lines["ok"]
+        return lines
+    rows = []
+    problems = []
+    for i:line in lines["value"]
+        // skip the header, blank lines and comment lines
+        if i == 0 or trim(line) == "" or startswith(line, "#")
+            next
+        r = parserow(line, "line " + tostr(i + 1))
+        if r["ok"]
+            rows = append(rows, r["value"])
+        else
+            problems = append(problems, r["reason"])
+    return ["ok": true, "value": rows, "skipped": problems]
+
+// rows whose fields all equal the ones in cond:  rows where ["category": "food"]
+export operator (vec) where (vec) as (rows, cond)
+    out = []
+    for r in rows
+        keep = true
+        for k:v in cond
+            if r[k] != v
+                keep = false
+        if keep
+            out = append(out, r)
+    return out
+
+// rows that do not match cond:  rows without ["category": "income"]
+export operator (vec) without (vec) as (rows, cond)
+    out = []
+    for r in rows
+        keep = false
+        for k:v in cond
+            if r[k] != v
+                keep = true
+        if keep
+            out = append(out, r)
+    return out
+
+// one field of every row:  rows pluck "amount"  ->  [850, 3280, ...]
+export operator (vec) pluck (str) as (rows, field)
+    out = []
+    for r in rows
+        out = append(out, r[field])
+    return out
+
+// total of amount for each distinct value of field, in order of first appearance
+//   totalsby(rows, "category") -> [["label": "food", "total": 12000], ...]
+export function totalsby(vec, str) as (rows, field)
+    labels = []
+    sums = []
+    for r in rows
+        found = -1
+        for j:seen in labels
+            if seen == r[field]
+                found = j
+                break
+        if found < 0
+            labels = append(labels, r[field])
+            sums = append(sums, r["amount"])
+        else
+            sums = set(sums, found, sums[found] + r["amount"])
+    out = []
+    for j:name in labels
+        out = append(out, ["label": name, "total": sums[j]])
+    return out
