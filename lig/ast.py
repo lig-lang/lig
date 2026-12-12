@@ -16,12 +16,14 @@ class Node:
 class Program(Node):
     body: list
     scope: object = None
+    imports: list = field(default_factory=list)  # [(パス, 行)]（#36 M1・M2）
 
 
 @dataclass(slots=True)
 class Assign(Node):
     name: str
     value: Node
+    exported: bool = field(kw_only=True, default=False)
 
 
 @dataclass(slots=True)
@@ -170,6 +172,7 @@ class FunctionDef(Node):
     params: list
     body: list
     scope: object = None
+    exported: bool = field(kw_only=True, default=False)
 
 
 @dataclass(slots=True)
@@ -199,6 +202,7 @@ class OperatorDef(Node):
     params: list
     body: list
     scope: object = None
+    exported: bool = field(kw_only=True, default=False)
 
 
 @dataclass(slots=True)
