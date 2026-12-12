@@ -18,8 +18,8 @@
 - 直接読み込んだファイルが export した名前は、ファイルの最上位のさらに外側の範囲
   （読み込んだ名前の範囲）に置く（仕様 11）。最上位で `=` を書いた名前は、自分の
   ファイルの変数になり、読み込んだ変数を隠す。関数の中で読み込んだ変数に `=` を
-  書くと Error（読むだけ、#36 M10）。読み込んだ関数の名前に `=` を書くのは、
-  自分の関数と同じく Error（#36 M9）。
+  書くと Error（読むだけ、#36 M10）。名前の段はファイルの中で当てはめるので、
+  読み込んだ関数と同じ名前の変数は作れ、読み込んだ関数を隠す（#36 M9）。
 """
 
 from dataclasses import dataclass
@@ -87,7 +87,10 @@ def _build_scope(body, parent, params, line):
         # ファイルの最上位では、読み込んだ変数は自分の `=` で隠れる（仕様 11）。
         if not (s.imported and s is parent):
             outer_vars |= s.variables - s.loop_variables
-        outer_funcs |= s.functions
+        # 名前の段はファイルの中で当てはめる。読み込んだ関数は、自分のファイルの
+        # 名前を縛らない（#36 M9）。
+        if not s.imported:
+            outer_funcs |= s.functions
         s = s.parent
 
     if not (parent is not None and parent.imported):

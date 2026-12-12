@@ -91,7 +91,7 @@ if __name__ == "__main__":
 
 
 class ImportCliTest(unittest.TestCase):
-    """別のファイルで起きた Error の書き方（#36 の仮の動き、M4）。"""
+    """別のファイルで起きた Error の書き方（#36 M4）。"""
 
     def test_error_in_imported_file(self):
         with tempfile.TemporaryDirectory() as d:

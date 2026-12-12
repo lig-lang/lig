@@ -1,7 +1,6 @@
 """別のファイルの読み込み（仕様 11、#19 の 2）。
 
-「#36 の仮の動き」と書いたテストは、#36 の推奨案を仮に入れた動きを確かめる。
-判断が出たら直す。
+「#36」と書いたテストは、#36 の判断（仕様 11 章に反映）を確かめる。
 """
 
 import io
@@ -87,7 +86,7 @@ class ExportTest(ImportTestCase):
         )
 
     def test_calling_function_without_export(self):
-        # 知らせの文は #36 の仮の動き（M11）
+        # 知らせの文は #36 M11
         lib = "function secret() as ()\n    return 1\n"
         msg, line, file = self.error({"lib.lig": lib, "main.lig": "import lib.lig\nsecret()\n"})
         self.assertEqual((msg, line, file), ("'secret' is not exported by lib.lig", 2, None))
@@ -128,7 +127,7 @@ class ExportTest(ImportTestCase):
         )
 
     def test_one_value_definitions_go_with_export(self):
-        # #36 の仮の動き（M8）
+        # #36 M8
         lib = (
             "fact(0) = 1\n"
             "export function fact(dec) as (n)\n"
@@ -224,7 +223,7 @@ class VariableTest(ImportTestCase):
         self.assertRuns({"config.lig": CONFIG, "main.lig": main}, "11\n")
 
     def test_assigning_imported_variable_in_function_is_an_error(self):
-        # #36 の仮の動き（M10）
+        # #36 M10
         main = "import config.lig\nfunction f() as ()\n    size = 1\n    return size\n"
         msg, line, _ = self.error({"config.lig": CONFIG, "main.lig": main})
         self.assertEqual(line, 3)
@@ -244,15 +243,80 @@ class VariableTest(ImportTestCase):
         main = "import config.lig\np = [size: 1]\n"
         self.error({"config.lig": CONFIG, "main.lig": main})
 
-    def test_imported_function_name_cannot_be_assigned(self):
-        # #36 の仮の動き（M9）
-        lib = "export function area() as ()\n    return 1\n"
-        for main in ("import lib.lig\narea = 1\n", "import lib.lig\nfor area in [1]\n    print(\"a\")\n"):
+    def test_parameter_with_imported_variable_name_is_an_error(self):
+        # 読み込んだ変数は、関数の中では外の変数と同じ（仕様 11、5 章）
+        for main in (
+            "import config.lig\nfunction f(dec) as (size)\n    return size\n",
+            "import config.lig\nfunction f() as ()\n    for size in [1]\n        print(\"a\")\n    return 1\n",
+        ):
             with self.subTest(main=main):
-                self.error({"lib.lig": lib, "main.lig": main})
+                self.error({"config.lig": CONFIG, "main.lig": main})
+
+
+class CrossFileNameTest(ImportTestCase):
+    """名前の段はファイルの中で当てはめ、ファイルをまたぐ重なりは自分のファイルを優先する（#36 M9）。"""
+
+    AREA = "export function area(dec, dec) as (w, h)\n    return w * h\n"
+
+    def test_variable_hides_imported_function(self):
+        main = "import lib.lig\narea = 1\nprint(tostr(area))\n"
+        self.assertRuns({"lib.lig": self.AREA, "main.lig": main}, "1\n")
+
+    def test_top_level_for_variable_hides_imported_function(self):
+        main = "import lib.lig\nfor area in [7]\n    print(tostr(area))\n"
+        self.assertRuns({"lib.lig": self.AREA, "main.lig": main}, "7\n")
+
+    def test_hidden_function_is_not_callable_in_this_file(self):
+        main = "import lib.lig\narea = 1\nfunction f() as ()\n    return area\nprint(tostr(f()))\nx = area(2, 3)\n"
+        msg, line, _ = self.error({"lib.lig": self.AREA, "main.lig": main})
+        self.assertEqual(line, 6)
+
+    def test_names_inside_function_hide_imported_function(self):
+        main = (
+            "import lib.lig\n"
+            "function f(dec) as (area)\n    return area + 1\n"
+            "function g() as ()\n    area = 5\n    return area\n"
+            "function h() as ()\n    for area in [9]\n        return area\n"
+            "print(tostr(f(1)))\nprint(tostr(g()))\nprint(tostr(h()))\n"
+            "print(tostr(area(2, 3)))\n"
+        )
+        self.assertRuns({"lib.lig": self.AREA, "main.lig": main}, "2\n5\n9\n6\n")
+
+    def test_own_function_hides_imported_variable(self):
+        main = "import config.lig\nfunction size() as ()\n    return 99\nprint(tostr(size()))\n"
+        self.assertRuns({"config.lig": CONFIG, "main.lig": main}, "99\n")
+
+    def test_own_names_hide_imported_operator(self):
+        lib = "export operator (dec) dot (dec) as (a, b)\n    return a * b\n"
+        cases = [
+            ("import lib.lig\ndot = 3\nprint(tostr(dot))\n", "3\n"),
+            ("import lib.lig\nfunction dot() as ()\n    return 4\nprint(tostr(dot()))\n", "4\n"),
+            ("import lib.lig\nfunction f(dec) as (dot)\n    return dot\nprint(tostr(f(5)))\n", "5\n"),
+            ("import lib.lig\nfor dot in [6]\n    print(tostr(dot))\n", "6\n"),
+        ]
+        for main, expected in cases:
+            with self.subTest(main=main):
+                self.assertRuns({"lib.lig": lib, "main.lig": main}, expected)
+        self.assertRuns({"lib.lig": lib, "main.lig": "import lib.lig\nprint(tostr(2 dot 3))\n"}, "6\n")
+
+    def test_operator_hidden_in_whole_file(self):
+        # 演算子は式を読む前にファイルごとに決まるので、関数の中の名前でもファイル全体で隠れる
+        lib = "export operator (dec) dot (dec) as (a, b)\n    return a * b\n"
+        main = "import lib.lig\nfunction f() as ()\n    dot = 1\n    return dot\nprint(tostr(f()))\nprint(tostr(dot))\n"
+        self.assertRuns({"lib.lig": lib, "main.lig": main}, "1\ndot\n")
+
+    def test_between_imports_first_file_wins(self):
+        var = "export x = 1\n"
+        fn = "export function x() as ()\n    return 2\n"
+        self.assertRuns(
+            {"a.lig": var, "b.lig": fn, "main.lig": "import a.lig\nimport b.lig\nprint(tostr(x))\n"}, "1\n"
+        )
+        self.assertRuns(
+            {"a.lig": var, "b.lig": fn, "main.lig": "import b.lig\nimport a.lig\nprint(tostr(x()))\n"}, "2\n"
+        )
 
     def test_one_value_definition_for_imported_function(self):
-        # #36 の仮の動き（M8）
+        # #36 M8
         lib = "export function area(dec, dec) as (w, h)\n    return w * h\n"
         msg, line, _ = self.error({"lib.lig": lib, "main.lig": "import lib.lig\narea(0, 0) = 5\n"})
         self.assertEqual(line, 2)
@@ -281,7 +345,7 @@ class LoadingTest(ImportTestCase):
         self.assertRuns(files, "5\n")
 
     def test_same_file_through_different_paths_runs_once(self):
-        # #36 の仮の動き（M5）
+        # #36 M5
         files = {
             "lib/a.lig": 'print("a")\n',
             "lib/b.lig": "import a.lig\n",
@@ -307,7 +371,7 @@ class LoadingTest(ImportTestCase):
         msg, line, file = self.error(files)
         self.assertEqual((line, file), (2, "b.lig"))
         self.assertIn("cycle", msg)
-        self.assertIn("a.lig -> b.lig -> a.lig", msg)  # #36 の仮の動き（M6）
+        self.assertIn("a.lig -> b.lig -> a.lig", msg)  # #36 M6
 
     def test_importing_itself_is_a_cycle(self):
         msg, line, file = self.error({"main.lig": "import main.lig\n"})
@@ -315,7 +379,7 @@ class LoadingTest(ImportTestCase):
         self.assertEqual((line, file), (1, None))
 
     def test_imports_run_before_own_code_and_after_checks(self):
-        # #36 の仮の動き（M2）：読み込んだファイルを先に実行する。検査はすべて実行の前に行う
+        # #36 M2：読み込んだファイルを先に実行する。検査はすべて実行の前に行う
         files = {"lib.lig": 'print("lib")\n', "main.lig": 'import lib.lig\nprint("main")\n'}
         self.assertRuns(files, "lib\nmain\n")
         out = io.StringIO()
@@ -330,7 +394,7 @@ class ImportErrorTest(ImportTestCase):
     def test_missing_file(self):
         msg, line, file = self.error({"main.lig": "\nimport nope.lig\n"})
         self.assertEqual((line, file), (2, None))
-        self.assertEqual(msg, "cannot import nope.lig: file not found")  # #36 の仮の動き（M3）
+        self.assertEqual(msg, "cannot import nope.lig: file not found")  # #36 M3
 
     def test_directory(self):
         os.mkdir(os.path.join(self.dir, "d.lig"))
@@ -338,7 +402,7 @@ class ImportErrorTest(ImportTestCase):
         self.assertIn("d.lig", msg)
 
     def test_import_only_at_beginning(self):
-        # #36 の仮の動き（M2）
+        # #36 M2
         for main in (
             'print("a")\nimport lib.lig\n',
             "if true\n    import lib.lig\n",
@@ -353,7 +417,7 @@ class ImportErrorTest(ImportTestCase):
         )
 
     def test_bad_paths(self):
-        # #36 の仮の動き（M1）
+        # #36 M1
         for path in ("/abs.lig", "lib.txt", "lib", "a\\b.lig", "a//b.lig", "a b.lig", "lib.lig/", "é.lig"):
             with self.subTest(path=path):
                 self.error({"main.lig": f"import {path}\n"})
@@ -366,7 +430,7 @@ class ImportErrorTest(ImportTestCase):
         self.error({"main.lig": "import // x\n"})
 
     def test_errors_in_imported_file_name_the_file(self):
-        # #36 の仮の動き（M4）
+        # #36 M4
         cases = [
             ({"lib/e.lig": "x = (\n"}, "lib/e.lig"),
             ({"lib/e.lig": "﻿x = 1\n"}, "lib/e.lig"),
@@ -392,7 +456,7 @@ class ImportErrorTest(ImportTestCase):
 
 class ExportSyntaxTest(ImportTestCase):
     def test_export_only_on_top_level_definitions(self):
-        # #36 の仮の動き（M7・M8）
+        # #36 M7・M8
         bad = [
             "if true\n    export x = 1\n",
             "function f() as ()\n    export y = 1\n    return y\n",
@@ -408,7 +472,7 @@ class ExportSyntaxTest(ImportTestCase):
                 self.error({"main.lig": src})
 
     def test_export_is_a_keyword(self):
-        # #36 の仮の動き（M7）
+        # #36 M7
         for src in ("export = 1\n", "x = export\n", "function export() as ()\n    return 1\n"):
             with self.subTest(src=src):
                 self.error({"main.lig": src})
@@ -417,7 +481,7 @@ class ExportSyntaxTest(ImportTestCase):
         self.assertRuns({"main.lig": 'export x = 1\nprint(tostr(x))\n'}, "1\n")
 
     def test_any_export_on_the_name_exports_it(self):
-        # #36 の仮の動き（M7）
+        # #36 M7
         lib = "x = 1\nexport x = 2\nx = 3\n"
         self.assertRuns({"lib.lig": lib, "main.lig": "import lib.lig\nprint(tostr(x))\n"}, "3\n")
 

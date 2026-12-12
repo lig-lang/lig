@@ -282,9 +282,40 @@ class Parser:
             imports.append((path, line))
 
     def add_imported_operators(self, ops):
-        """読み込んだファイルが export した演算子の名前を、式を読む前に加える（仕様 11）。"""
+        """読み込んだファイルが export した演算子の名前を、式を読む前に加える（仕様 11）。
+
+        自分のファイルで変数や関数の名前にしたものは、読み込んだ演算子を隠す（#36 M9）。
+        """
+        own = self.own_names()
         for name, fixities in ops.items():
-            self.user_ops.setdefault(name, set()).update(fixities)
+            if name not in own:
+                self.user_ops.setdefault(name, set()).update(fixities)
+
+    def own_names(self):
+        """自分のファイルで変数・関数にする名前（`=` の左辺、function、for、as の名前）。"""
+        tokens = self.tokens
+        names = set(self.assigned_names)
+        for k, t in enumerate(tokens[:-1]):
+            if t.kind != "NAME":
+                continue
+            if t.value == "function" and tokens[k + 1].kind == "NAME":
+                names.add(tokens[k + 1].value)
+            elif t.value == "for":
+                # for x in … / for k:v in …
+                j = k + 1
+                while j < len(tokens) and not (tokens[j].kind == "NAME" and tokens[j].value == "in"):
+                    if tokens[j].kind == "NAME":
+                        names.add(tokens[j].value)
+                    if tokens[j].kind == "NEWLINE":
+                        break
+                    j += 1
+            elif t.value == "as" and tokens[k + 1].kind == "DELIM" and tokens[k + 1].value == "(":
+                j = k + 2
+                while j < len(tokens) and not (tokens[j].kind == "DELIM" and tokens[j].value == ")"):
+                    if tokens[j].kind == "NAME":
+                        names.add(tokens[j].value)
+                    j += 1
+        return names
 
     def parse_program(self):
         body = []

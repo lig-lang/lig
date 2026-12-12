@@ -93,14 +93,7 @@ class ModuleLoader:
                 parser.add_imported_operators(child.exported_operator_names())
             program = parser.parse_program()
             program.imports = [m.name for m in module.imports]
-            variables, functions = {}, {}
-            for child in module.imports:
-                child_vars, child_funcs = child.exported_names()
-                for n in sorted(child_vars):
-                    variables.setdefault(n, child.name)
-                for n in sorted(child_funcs):
-                    functions.setdefault(n, child.name)
-            resolve(program, imported_scope(variables, functions))
+            resolve(program, imported_scope(*self.imported_names(module)))
         except LigError as e:
             _locate(e, module.name)
             raise
@@ -109,6 +102,24 @@ class ModuleLoader:
         module.program = program
         self.order.append(module)
         return module
+
+    @staticmethod
+    def imported_names(module):
+        """読み込んだ名前を、変数と関数に分ける（名前 → ファイルの名前）。
+
+        読み込んだファイルどうしで重なったときは、段に関係なく、import した順で
+        先のファイルのものを使う（仕様 11、#36）。
+        """
+        first = {}
+        for child in module.imports:
+            child_vars, child_funcs = child.exported_names()
+            for n in sorted(child_vars):
+                first.setdefault(n, ("variable", child.name))
+            for n in sorted(child_funcs):
+                first.setdefault(n, ("function", child.name))
+        variables = {n: f for n, (kind, f) in first.items() if kind == "variable"}
+        functions = {n: f for n, (kind, f) in first.items() if kind == "function"}
+        return variables, functions
 
     def import_file(self, path, line, importer):
         if not _PATH.fullmatch(path) or not path.endswith(".lig"):

@@ -170,9 +170,11 @@ class Interpreter:
         for m in imports:
             top = m.interp.top
             for stmt in m.program.body:
-                if isinstance(stmt, ast.Assign) and stmt.exported:
+                if isinstance(stmt, ast.Assign) and stmt.exported and stmt.name in scope.variables:
                     owners.setdefault(stmt.name, m)
             for name, defs in top.definitions.items():
+                if name not in scope.functions:
+                    continue  # 先に読み込んだファイルの変数が使われる名前（#36）
                 chosen = _exported_definitions(defs, defs)
                 if chosen:
                     frame.definitions.setdefault(name, []).extend(chosen)
