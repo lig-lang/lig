@@ -1,0 +1,13 @@
+// sort: sorts n integers made by a simple formula (no random numbers).
+argv = args()
+n = 20000
+if count(argv) >= 1
+    n = tonum(argv[0])
+
+v = []
+x = 12345
+for i in [1 .. n]
+    x = (x * 1103515245 + 12345) % 2147483648
+    v = append(v, x)
+s = sort(v)
+print(tostr(s[0]) + " " + tostr(s[-1]))

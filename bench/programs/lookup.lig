@@ -1,0 +1,11 @@
+// lookup: reads elements by name and by index from a small vec.
+argv = args()
+n = 50000
+if count(argv) >= 1
+    n = tonum(argv[0])
+
+p = ["x": 3, "y": 4, "z": 5]
+total = 0
+for i in [1 .. n]
+    total = total + p["x"] * p["y"] - p[1] + p[-1]
+print(tostr(total))

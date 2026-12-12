@@ -1,0 +1,14 @@
+// memo: memoization with outer f(v) = ... (spec 5). Measures adding definitions.
+argv = args()
+n = 1500
+if count(argv) >= 1
+    n = tonum(argv[0])
+
+function fib(num) as (k)
+    if k < 2
+        return k
+    answer = (fib(k - 1) + fib(k - 2)) % 1000000007
+    outer fib(k) = answer
+    return answer
+
+print(tostr(fib(n)))
