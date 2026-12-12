@@ -21,6 +21,14 @@ class RangeTest(LigTestCase):
     def test_ends_must_still_be_integers(self):
         self.assertLigError("x = [2.5 .. 1]")
 
+    def test_huge_start_after_end_is_empty(self):
+        # #49 のレビュー：空になるかを、大きさの検査より先に決める
+        self.assertShows("[1e1000 .. 1]", "[]")
+        self.assertShows("[-1 .. -1e6144]", "[]")
+
+    def test_huge_ascending_range_is_still_an_error(self):
+        self.assertLigError("x = [1 .. 1e1000]")
+
 
 class SliceTest(LigTestCase):
     def test_start_after_end_is_empty(self):
@@ -49,6 +57,18 @@ class SliceTest(LigTestCase):
 
     def test_ends_must_still_be_integers(self):
         self.assertLigError("x = [1, 2, 3][1.5 .. 0]")
+
+    def test_huge_start_after_end_is_empty(self):
+        # #49 のレビュー：a[1e1000 .. 2] は、番号がどれほど大きくても空
+        self.assertOutput("a = [1, 2, 3]\nprint(tostr(a[1e1000 .. 2]))", "[]\n")
+        self.assertShows("[1, 2, 3][1e6144 .. -1]", "[]")
+        self.assertShows("[1, 2, 3][-1 .. -1e6144]", "[]")
+        self.assertPrints('"abc"[1e1000 .. 0]', "")
+
+    def test_huge_positions_are_an_error_when_not_empty(self):
+        self.assertLigError("x = [1, 2, 3][1 .. 1e1000]")
+        self.assertLigError("x = [1, 2, 3][-1e1000 .. 1]")
+        self.assertLigError("x = [1, 2, 3][1e1000]")
 
     def test_names_are_kept(self):
         self.assertShows('["x": 1, "y": 2, "z": 3][1 .. -1]', '["y": 2, "z": 3]')

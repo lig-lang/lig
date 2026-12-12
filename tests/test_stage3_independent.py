@@ -102,8 +102,8 @@ SUCCESS = [
   ],
   [
     "exact_after_general",
-    "operator (dec) dot (dec) as (a, b)\n    return a - b\n3 dot 2 = 99\nprint(tostr(3 dot 2))",
-    "1\n"
+    "operator (dec) dot (dec) as (a, b)\n    return a - b\n3 dot 2 = 99\nprint(tostr(3 dot 2))\nprint(tostr(5 dot 2))",
+    "99\n3\n"
   ],
   [
     "exact_postfix",
@@ -177,8 +177,8 @@ SUCCESS = [
   ],
   [
     "comparison_once",
-    "calls = 0\nfunction middle()\n    calls = calls + 1\n    return [2]\ncomparison (vec) < (vec) as (a, b)\n    return a[0] < b[0]\nprint(tostr([1] < middle() < [3]))\nprint(tostr(calls))",
-    "true\n1\n"
+    "function middle()\n    print(\"middle\")\n    return [2]\ncomparison (vec) < (vec) as (a, b)\n    return a[0] < b[0]\nprint(tostr([1] < middle() < [3]))",
+    "middle\ntrue\n"
   ],
   [
     "comparison_short_circuit",
@@ -547,12 +547,12 @@ EXACT_DEFINITION_CASES = [
     ),
     (
         "mixed_chain_side_effects",
-        "calls = 0\nfunction middle()\n    calls = calls + 1\n    return [2]\n"
+        "function middle()\n    print(\"m\")\n    return [2]\n"
         "comparison (dec) lt (vec) as (a, b)\n    return a < b[0]\n"
         "comparison (vec) lt (dec) as (a, b)\n    return a[0] < b\n"
         "print(tostr(1 lt middle() lt 3 < 4))\n"
-        "print(tostr(5 lt middle() lt 3 < 1 / 0))\nprint(tostr(calls))",
-        "true\nfalse\n2\n",
+        "print(tostr(5 lt middle() lt 3 < 1 / 0))",
+        "m\ntrue\nm\nfalse\n",
     ),
 ]
 

@@ -1,6 +1,7 @@
 """組み込みの関数。入出力の関数は io_builtins にある。"""
 
-from decimal import Decimal
+import unicodedata
+from decimal import Context, Decimal
 
 from . import numbers
 from .errors import LigError
@@ -47,16 +48,22 @@ def to_str(v, nested=False):
     raise LigError("tostr: a func cannot be converted to str")
 
 
+# 番号を正確に足し引きするための文脈。decimal128 の整数（10^6145 未満）を丸めずに扱える。
+_EXACT = Context(prec=7000, Emax=10000, Emin=-10000)
+
+
 def position_of(target, n, what="index"):
-    """dec の番号を 0 から数えた位置にする。負の番号は後ろから数える。範囲は確かめない。"""
+    """dec の番号を 0 から数えた位置（dec）にする。負の番号は後ろから数える。
+
+    範囲は確かめず、大きな数も丸めずに扱う。範囲での取り出しで、空になるかを
+    大きさの検査より先に決めるために使う（仕様 4、#45 の3）。
+    """
     if not numbers.is_integer(n):
         raise LigError(f"{what} must be an integer, got {numbers.dec_to_str(n)}")
-    i = numbers.to_int(n)
-    if i is None:
-        raise LigError(f"{what} {numbers.dec_to_str(n)} is out of range")
-    if i < 0:
-        i += len(target.items) if isinstance(target, Vec) else len(target)
-    return i
+    if n < 0:
+        length = len(target.items) if isinstance(target, Vec) else len(target)
+        return _EXACT.add(n, Decimal(length))
+    return n
 
 
 def resolve_position(target, n, what="index"):
@@ -65,7 +72,7 @@ def resolve_position(target, n, what="index"):
     length = len(target.items) if isinstance(target, Vec) else len(target)
     if not 0 <= i < length:
         raise LigError(f"{what} {numbers.dec_to_str(n)} is out of range (length {length})")
-    return i
+    return int(i)
 
 
 def _print(interp, args):
@@ -76,9 +83,66 @@ def _print(interp, args):
     return NOTHING
 
 
-def _tostr(interp, args):
+def _whole_number(name, what, v):
+    """0 以上の整数の引数。what は Error の文で引数を指す言葉。"""
+    if type_name(v) != "dec" or not numbers.is_integer(v) or v < 0:
+        shown = numbers.dec_to_str(v) if type_name(v) == "dec" else type_name(v)
+        raise LigError(f"{name}: {what} must be a non-negative integer, got {shown}")
+    n = numbers.to_int(v)
+    if n is None:
+        raise LigError(f"{name}: {what} is too large")
+    return n
+
+
+def _tostr(interp, args, named=None):
     _arity("tostr", args, 1)
-    return to_str(args[0])
+    v = args[0]
+    if not named:
+        return to_str(v)
+    # 数の表示をそろえる（#45 の4）。細部は #46 B の推奨案。
+    if type_name(v) != "dec":
+        raise LigError(f'tostr: "digits" and "sep" can be used only with dec, got {type_name(v)}')
+    places = None
+    if "digits" in named:
+        places = _whole_number("tostr", '"digits"', named["digits"])
+    sep = None
+    if "sep" in named:
+        sep = named["sep"]
+        if type_name(sep) != "str" or sep == "":
+            raise LigError('tostr: "sep" must be a non-empty str')
+    if not v.is_finite():
+        return numbers.dec_to_str(v)  # NaN・Infinity はそのまま
+    text = numbers.dec_to_str(v) if places is None else numbers.fixed_to_str(v, places)
+    return text if sep is None else numbers.group_digits(text, sep)
+
+
+def display_width(s):
+    """表示幅（#45 の4、#46 C2 の推奨案）。
+
+    East Asian Width が F・W の文字は2、結合文字（Mn・Me）と書式文字（Cf）は0、
+    それ以外は1。1文字（コードポイント）ずつ数えるので、絵文字の組み合わせは
+    正しく数えない。
+    """
+    total = 0
+    for ch in s:
+        if unicodedata.category(ch) in ("Mn", "Me", "Cf"):
+            continue
+        total += 2 if unicodedata.east_asian_width(ch) in ("F", "W") else 1
+    return total
+
+
+def _pad(interp, args, named=None):
+    _arity("pad", args, 2)
+    s, width = args
+    _expect("pad", s, "str")
+    n = _whole_number("pad", "the width", width)
+    align = (named or {}).get("align", "left")
+    if align not in ("left", "right") or type_name(align) != "str":
+        raise LigError('pad: "align" must be "left" or "right"')
+    gap = n - display_width(s)
+    if gap <= 0:
+        return s  # 切り詰めない
+    return s + " " * gap if align == "left" else " " * gap + s
 
 
 def _cantostr(interp, args):
@@ -311,25 +375,55 @@ def _orderable(name, items):
         raise LigError(f"{name}: NaN cannot be ordered")
 
 
-def _min_max(name, args, pick):
+def _key_arity(name, args):
+    """sort・min・max は値を1つだけ受け取る。関数を名前なしで渡したら "key": を勧める（#46 A2）。"""
+    if len(args) == 2 and type_name(args[1]) == "func":
+        raise LigError(f'{name}: pass the function by name, e.g. {name}(v, "key": f)')
     _arity(name, args, 1)
+
+
+def _keys(interp, name, named, items):
+    """"key" があれば、各要素に当てた結果を返す。なければ要素そのもの（#45 の2、#46）。"""
+    if "key" not in named:
+        _orderable(name, items)
+        return items
+    f = named["key"]
+    if type_name(f) != "func":
+        raise LigError(f'{name}: "key" must be func, got {type_name(f)}')
+    keys = []
+    for x in items:
+        k = interp.call(f, Vec((x,), (None,)))
+        if k is NOTHING:
+            raise LigError(f'{name}: the "key" function returned nothing')
+        keys.append(k)
+    kinds = {type_name(k) for k in keys}
+    if len(kinds) > 1 or not kinds <= {"dec", "str"}:
+        raise LigError(f'{name}: the "key" function must return all dec or all str')
+    if any(type_name(k) == "dec" and k.is_nan() for k in keys):
+        raise LigError(f'{name}: the "key" function returned NaN, which cannot be ordered')
+    return keys
+
+
+def _min_max(interp, name, args, named, pick):
+    _key_arity(name, args)
     items = _elements(name, args[0])
     if not items:
         raise LigError(f"{name}: the vec is empty")
-    _orderable(name, items)
-    best = items[0]
-    for x in items[1:]:
-        if pick(x, best):
-            best = x
-    return best
+    # "key" があれば、結果がいちばん小さい（大きい）要素を返す。同じなら先のもの（#46 A3）
+    keys = _keys(interp, name, named, items)
+    best = 0
+    for i in range(1, len(items)):
+        if pick(keys[i], keys[best]):
+            best = i
+    return items[best]
 
 
-def _min(interp, args):
-    return _min_max("min", args, lambda x, best: x < best)
+def _min(interp, args, named=None):
+    return _min_max(interp, "min", args, named or {}, lambda x, best: x < best)
 
 
-def _max(interp, args):
-    return _min_max("max", args, lambda x, best: x > best)
+def _max(interp, args, named=None):
+    return _min_max(interp, "max", args, named or {}, lambda x, best: x > best)
 
 
 def _sum(interp, args):
@@ -343,16 +437,17 @@ def _sum(interp, args):
     return total
 
 
-def _sort(interp, args):
-    _arity("sort", args, 1)
+def _sort(interp, args, named=None):
+    _key_arity("sort", args)
     v = args[0]
     items = _elements("sort", v)
-    _orderable("sort", items)
+    keys = _keys(interp, "sort", named or {}, items)
+    # 並べ替えは安定。"key" があれば、その結果で並べる（#45 の2）。
+    order = sorted(range(len(items)), key=lambda i: keys[i])
     if isinstance(v, str):
-        return "".join(sorted(v))
-    # 名前付きの要素は、名前と値の組のまま並べ替える。並べ替えは安定。
-    pairs = sorted(zip(v.items, v.names), key=lambda p: p[0])
-    return Vec(tuple(p[0] for p in pairs), tuple(p[1] for p in pairs))
+        return "".join(v[i] for i in order)
+    # 名前付きの要素は、名前と値の組のまま並べ替える。
+    return Vec(tuple(v.items[i] for i in order), tuple(v.names[i] for i in order))
 
 
 def _reverse(interp, args):
@@ -368,7 +463,7 @@ BUILTIN_FUNCTIONS = {
     f.name: f
     for f in (
         Builtin("print", _print),
-        Builtin("tostr", _tostr),
+        Builtin("tostr", _tostr, named=("digits", "sep")),
         Builtin("cantostr", _cantostr),
         Builtin("todec", _todec),
         Builtin("cantodec", _cantodec),
@@ -381,6 +476,7 @@ BUILTIN_FUNCTIONS = {
         Builtin("split", _split),
         Builtin("join", _join),
         Builtin("upper", _upper),
+        Builtin("pad", _pad, named=("align",)),
         Builtin("lower", _lower),
         Builtin("trim", _trim),
         Builtin("startswith", _startswith),
@@ -390,10 +486,10 @@ BUILTIN_FUNCTIONS = {
         Builtin("ceil", _ceil),
         Builtin("round", _round),
         Builtin("sqrt", _sqrt),
-        Builtin("min", _min),
-        Builtin("max", _max),
+        Builtin("min", _min, named=("key",)),
+        Builtin("max", _max, named=("key",)),
         Builtin("sum", _sum),
-        Builtin("sort", _sort),
+        Builtin("sort", _sort, named=("key",)),
         Builtin("reverse", _reverse),
         Builtin("random", _random),
         Builtin("randint", _randint),

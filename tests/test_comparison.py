@@ -71,23 +71,22 @@ class ChainTest(LigTestCase):
         # ([1] subset [1, 2]) and ([1, 2] < [9]) and ([9] == [9])
         self.assertOutput(src, "true\n")
 
+    # 呼ばれた回数は、関数の中で print して数える（関数の中から外の変数は書き換えられない、#45）
     def test_middle_is_computed_once(self):
         src = (
             SUM_LT
-            + "n = 0\n"
-            + "function mid()\n    n = n + 1\n    return [2]\n"
-            + "print(tostr([1] < mid() < [3]))\nprint(tostr(n))\n"
+            + 'function mid()\n    print("mid")\n    return [2]\n'
+            + "print(tostr([1] < mid() < [3]))\n"
         )
-        self.assertOutput(src, "true\n1\n")
+        self.assertOutput(src, "mid\ntrue\n")
 
     def test_stops_when_false(self):
         src = (
             SUM_LT
-            + "n = 0\n"
-            + "function last()\n    n = n + 1\n    return [9]\n"
-            + "print(tostr([5] < [1] < last()))\nprint(tostr(n))\n"
+            + 'function last()\n    print("last")\n    return [9]\n'
+            + "print(tostr([5] < [1] < last()))\n"
         )
-        self.assertOutput(src, "false\n0\n")
+        self.assertOutput(src, "false\n")
 
 
 class RestrictionTest(LigTestCase):

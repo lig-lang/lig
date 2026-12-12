@@ -5,9 +5,13 @@
 - ある範囲で一度でも `=` の左辺に来る名前は、その範囲で変数、それ以外の名前は
   記号である。実行前に決めるのはこの分類だけで、値のない変数を使った Error は、
   その文を実行したときに出す。
-- 外の範囲で変数になっている名前は、関数の中でも外の変数を指す。中で `=` を
-  書くと外の変数の書き換えになる。そのため、外と同じ名前の変数を中だけで
-  作ることはできない。
+- 外の範囲で変数になっている名前は、関数の中でも外の変数を指す。関数の中から
+  外の名前は読める。外の名前に `outer` なしで `=` を書くと実行前に Error
+  （仕様 5、#45 の7）。外と同じ名前の変数を中だけで作ることもできない。
+- `outer 名前 = 式` は、いちばん近い外側の範囲の変数を定め直す。`outer 関数名(値)
+  = 式` は、外の関数に1つの値だけの定義を足す（メモ化）。外にない名前、読み込んだ
+  名前、外の for の変数に `outer` を付けると実行前に Error。`outer` を付けた名前は、
+  その範囲の変数・関数にはならない。
 - `as` の名前と for の変数も、その範囲の変数として数える。外の変数と同じ名前は
   実行前に Error（仕様 5・7）。ただし、外の for の変数は、繰り返しの間だけ有効な
   変数なので「外の変数」に数えない（仕様 5、#28）。
@@ -93,18 +97,39 @@ def _build_scope(body, parent, params, line):
             outer_funcs |= s.functions
         s = s.parent
 
-    if not (parent is not None and parent.imported):
+    in_function = not (parent is not None and parent.imported)
+    if in_function:
         for name, at in found.assigned.items():
             owner = _owner_of_variable(name, parent)
             if owner is not None and owner.imported:
                 raise LigError(
                     f"{name!r} is a variable of {owner.owners[name]} and is read-only here", at
                 )
+            if owner is not None:
+                # 外の名前に書くときは outer を付ける（仕様 5、#45 の7）
+                raise LigError(
+                    f"{name!r} is an outer variable; write 'outer {name} = …' to define it "
+                    "again outside", at,
+                )
+    for name, at in found.outer_assigned.items():
+        _check_outer_variable(name, at, parent)
     for name, at in found.value_only().items():
-        s = parent
-        while s is not None and name not in s.functions:
-            s = s.parent
+        s = _scope_of_function(name, parent)
         if s is not None and s.imported:
+            raise LigError(
+                f"{name!r} is a function of {s.owners[name]}; a one-value definition "
+                "cannot be added to an imported function", at,
+            )
+        if s is not None:
+            raise LigError(
+                f"{name!r} is an outer function; write 'outer {name}(…) = …' to add a "
+                "one-value definition to it", at,
+            )
+    for name, at in found.outer_values.items():
+        s = _scope_of_function(name, parent)
+        if s is None:
+            raise LigError(f"there is no outer function {name!r} for outer to add to", at)
+        if s.imported:
             raise LigError(
                 f"{name!r} is a function of {s.owners[name]}; a one-value definition "
                 "cannot be added to an imported function", at,
@@ -153,8 +178,42 @@ def _build_scope(body, parent, params, line):
     return scope
 
 
+def _scope_of_function(name, parent):
+    """name を関数として持ついちばん近い外側の範囲。なければ None。"""
+    s = parent
+    while s is not None and name not in s.functions:
+        s = s.parent
+    return s
+
+
+def _check_outer_variable(name, at, parent):
+    """`outer 名前 = 式` の名前が、外側の範囲の変数かを確かめる（仕様 5、#45 の7）。"""
+    owner = _owner_of_variable(name, parent)
+    if owner is not None:
+        if owner.imported:
+            raise LigError(
+                f"{name!r} is a variable of {owner.owners[name]} and is read-only here; "
+                "outer cannot define it", at,
+            )
+        return
+    s = parent
+    while s is not None:
+        if name in s.loop_variables:
+            raise LigError(
+                f"{name!r} is a for variable outside; outer cannot define it", at
+            )
+        if name in s.functions:
+            raise LigError(f"{name!r} is a function and cannot be assigned with =", at)
+        s = s.parent
+    raise LigError(
+        f"there is no outer variable {name!r}; outer cannot make a new name outside", at
+    )
+
+
 class _Found:
     def __init__(self):
+        self.outer_assigned = {}  # outer 名前 = 式
+        self.outer_values = {}  # outer 関数名(値) = 式
         self.assigned = {}
         self.loop_names = {}
         self.functions = {}
@@ -169,7 +228,11 @@ class _Found:
 def _collect(body, found, active):
     """文の並びから、この範囲で作る名前を集める（中の関数の本体には入らない）。"""
     for stmt in body:
-        if isinstance(stmt, ast.Assign):
+        if isinstance(stmt, ast.Assign) and stmt.outer:
+            found.outer_assigned.setdefault(stmt.name, stmt.line)
+        elif isinstance(stmt, ast.ValueDef) and stmt.outer:
+            found.outer_values.setdefault(stmt.name, stmt.line)
+        elif isinstance(stmt, ast.Assign):
             found.assigned.setdefault(stmt.name, stmt.line)
         elif isinstance(stmt, ast.FunctionDef):
             found.functions.setdefault(stmt.name, stmt.line)
