@@ -1,6 +1,6 @@
 // textutil.lig : split text into words, count them and rank them
 //
-// A word entry is a vector [word: "the", freq: 12].
+// A word entry is a vector ["word": "the", "freq": 12].
 
 // letters and digits make up words; everything else separates them
 function isword(str) as (c)
@@ -23,7 +23,7 @@ export function tokenize(str) as (text)
 // position of the entry for w, or -1
 function indexof(vec, str) as (entries, w)
     for i:e in entries
-        if e[word] == w
+        if e["word"] == w
             return i
     return -1
 
@@ -33,16 +33,16 @@ export function tally(vec) as (tokens)
     for t in tokens
         i = indexof(entries, t)
         if i < 0
-            entries = append(entries, [word: t, freq: 1])
+            entries = append(entries, ["word": t, "freq": 1])
         else
-            entries = set(entries, i, set(entries[i], freq, entries[i][freq] + 1))
+            entries = set(entries, i, set(entries[i], "freq", entries[i]["freq"] + 1))
     return entries
 
 // a comes before b: more frequent first, then alphabetical
 export comparison (vec) before (vec) as (a, b)
-    if a[freq] != b[freq]
-        return a[freq] > b[freq]
-    return a[word] < b[word]
+    if a["freq"] != b["freq"]
+        return a["freq"] > b["freq"]
+    return a["word"] < b["word"]
 
 // operators are not values, so wrap the comparison to pass it to sortwith
 export function byrank(vec, vec) as (a, b)

@@ -23,11 +23,11 @@ if count(argv) == 2
         exit(2)
 
 text = readfile(argv[0])
-if not text[ok]
-    warn("could not read " + argv[0] + ": " + text[reason])
+if not text["ok"]
+    warn("could not read " + argv[0] + ": " + text["reason"])
     exit(1)
 
-tokens = tokenize(text[value])
+tokens = tokenize(text["value"])
 entries = tally(tokens)
 print("file: " + argv[0])
 print("words: " + tostr(count(tokens)) + ", distinct: " + tostr(count(entries)))
@@ -40,10 +40,10 @@ ranked = sortwith(entries, byrank) top limit
 // width of the word column = longest word shown
 widest = 0
 for e in ranked
-    widest = max([widest, count(e[word])])
+    widest = max([widest, count(e["word"])])
 
 print("")
 for rank:e in ranked
-    line = padleft(tostr(rank + 1), 3) + ". " + padright(e[word], widest)
-    line = line + padleft(tostr(e[freq]), 5) + "  " + "#" * e[freq]
+    line = padleft(tostr(rank + 1), 3) + ". " + padright(e["word"], widest)
+    line = line + padleft(tostr(e["freq"]), 5) + "  " + "#" * e["freq"]
     print(line)

@@ -39,10 +39,10 @@ function playround(dec, dec) as (low, high)
     tries = 0
     while true
         answer = askint("Your guess (" + tostr(low) + "-" + tostr(high) + "): ", low, high)
-        if not answer[ok]
+        if not answer["ok"]
             return -1
         tries = tries + 1
-        g = answer[value]
+        g = answer["value"]
         if g < secret
             print("Higher than " + tostr(g) + ".")
         elif g > secret
@@ -84,7 +84,7 @@ while true
         best = got
         print("New best: " + tostr(best) + " tries.")
     again = askyesno("Play again? (y/n): ")
-    if not again[ok] or not again[value]
+    if not again["ok"] or not again["value"]
         break
 
 if rounds == 0

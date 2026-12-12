@@ -1,15 +1,15 @@
 // prompt.lig : asking the user for checked input
 //
-// Both functions return [ok: true, value: ...] on success and pass on
+// Both functions return ["ok": true, "value": ...] on success and pass on
 // the failure from input() (reason "end of input") when input runs out.
 
 // ask until the answer is a whole number from lo to hi
 export function askint(str, dec, dec) as (msg, lo, hi)
     while true
         line = input(msg)
-        if not line[ok]
+        if not line["ok"]
             return line
-        s = trim(line[value])
+        s = trim(line["value"])
         if not cantodec(s)
             print("Please enter a whole number.")
         elif floor(todec(s)) != todec(s)
@@ -17,17 +17,17 @@ export function askint(str, dec, dec) as (msg, lo, hi)
         elif todec(s) < lo or todec(s) > hi
             print("Please enter a number from " + tostr(lo) + " to " + tostr(hi) + ".")
         else
-            return [ok: true, value: todec(s)]
+            return ["ok": true, "value": todec(s)]
 
 // ask until the answer is yes or no (y / n also work)
 export function askyesno(str) as (msg)
     while true
         line = input(msg)
-        if not line[ok]
+        if not line["ok"]
             return line
-        a = lower(trim(line[value]))
+        a = lower(trim(line["value"]))
         if a == "y" or a == "yes"
-            return [ok: true, value: true]
+            return ["ok": true, "value": true]
         if a == "n" or a == "no"
-            return [ok: true, value: false]
+            return ["ok": true, "value": false]
         print("Please answer y or n.")
