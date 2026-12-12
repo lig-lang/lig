@@ -13,7 +13,21 @@ from pathlib import Path
 
 CASES = Path(__file__).resolve().parent / "cases"
 ROOT = CASES.parents[1]
-COMMAND = shlex.split(os.environ.get("LIG_TEST_COMMAND", "")) or [sys.executable, "-m", "lig"]
+
+
+def command():
+    """処理系を起動するコマンド。相対パスで書いた実行ファイルは、テストを起動した場所を基準にする。
+
+    各ケースはそのケースの置き場所で実行するので、`./lig-other` のような相対パスを
+    そのまま渡すと見つからない。
+    """
+    cmd = shlex.split(os.environ.get("LIG_TEST_COMMAND", "")) or [sys.executable, "-m", "lig"]
+    if os.sep in cmd[0] or (os.altsep and os.altsep in cmd[0]):
+        cmd[0] = os.path.abspath(cmd[0])
+    return cmd
+
+
+COMMAND = command()
 # 各ケースはその置き場所で実行するので、python -m lig が見つかるようにする。
 ENV = dict(os.environ, PYTHONPATH=os.pathsep.join(filter(None, [str(ROOT), os.environ.get("PYTHONPATH")])))
 
@@ -46,22 +60,36 @@ class CasesTest(unittest.TestCase):
             timeout=15,
             env=ENV,
         )
-        stderr = r.stderr.decode("utf-8", "replace")
-        self.assertEqual(r.stdout.decode("utf-8", "replace"),
-                         read(base.with_suffix(".stdout")).decode("utf-8"), stderr)
+        shown = r.stderr.decode("utf-8", "replace")  # 失敗したときに示すためだけに使う
+        # 標準出力はバイト単位で比べる（README）
+        self.assertEqual(r.stdout, read(base.with_suffix(".stdout")), shown)
         error = base.with_suffix(".error")
         if error.exists():
             line = int(error.read_text(encoding="utf-8").strip())
-            self.assertEqual(r.returncode, 1, stderr)
-            first = stderr.splitlines()[0] if stderr else ""
-            self.assertRegex(first, rf"^Error: .+ \(line {line}\):?$")
+            self.assertEqual(r.returncode, 1, shown)
+            self.check_error_output(r.stderr, line)
         else:
             code = int(read(base.with_suffix(".exit"), b"0").decode("utf-8").strip())
-            self.assertEqual(r.returncode, code, stderr)
-            if not base.with_suffix(".stderr").exists():
-                self.assertEqual(stderr, "")
-            else:
-                self.assertEqual(stderr, base.with_suffix(".stderr").read_text(encoding="utf-8"))
+            self.assertEqual(r.returncode, code, shown)
+            self.assertEqual(r.stderr, read(base.with_suffix(".stderr")), shown)
+
+    def check_error_output(self, stderr, line):
+        """Error のときのエラー出力（仕様 8、README）。
+
+        1行目は `Error: <内容> (line N)`。2行目からは、字下げした補足（読み方の候補など）
+        だけを許す。処理系の内部の例外やトレースバックが出たら失敗にする。
+        """
+        try:
+            text = stderr.decode("utf-8")
+        except UnicodeDecodeError:
+            self.fail(f"stderr is not UTF-8: {stderr!r}")
+        lines = text.splitlines()
+        self.assertTrue(lines, "nothing was written to stderr")
+        self.assertRegex(lines[0], rf"^Error: .+ \(line {line}\):?$", text)
+        for rest in lines[1:]:
+            self.assertRegex(rest, r"^[ \t]+\S", f"unexpected line after the Error:\n{text}")
+        self.assertNotIn("Traceback", text)
+        self.assertTrue(text.endswith("\n"), text)
 
 
 if __name__ == "__main__":
