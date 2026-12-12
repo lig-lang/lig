@@ -1,5 +1,6 @@
 """実行：構文木をたどって計算する。"""
 
+import io
 import random
 import sys
 
@@ -12,8 +13,9 @@ from .builtins import (
     resolve_position,
 )
 from .errors import LigError
-from .parser import parse
-from .resolver import RESERVED, resolve
+from .lexer import SYMBOL_OPERATORS
+from .modules import ModuleLoader
+from .resolver import RESERVED
 from .values import NOTHING, Builtin, FuncRef, Sym, Vec, equal, type_name
 
 class _BreakSignal(Exception):
@@ -63,17 +65,54 @@ def builtin_handles(symbol, fixity, set_names):
 class Frame:
     """見える範囲（ファイルの最上位、または関数の1回の呼び出し）の実行時の状態。"""
 
-    __slots__ = ("scope", "parent", "values", "definitions")
+    __slots__ = ("scope", "parent", "values", "definitions", "interp")
 
-    def __init__(self, scope, parent):
+    def __init__(self, scope, parent, interp=None):
         self.scope = scope
         self.parent = parent  # 関数を書いた場所の外側（仕様 5）
         self.values = {}
         self.definitions = {}  # 関数の名前 → 定義の並び（定義した順）
+        self.interp = interp  # この範囲のファイルを実行する Interpreter
 
 
-def run_source(source, stdout=None):
+class _ImportedValues:
+    """読み込んだファイルが export した変数。読むたびに、そのファイルの今の値を見る。"""
+
+    def __init__(self, owners):
+        self.owners = owners  # 名前 → Module（import した順で最初のもの）
+
+    def __contains__(self, name):
+        m = self.owners.get(name)
+        return m is not None and name in m.interp.top.values
+
+    def __getitem__(self, name):
+        return self.owners[name].interp.top.values[name]
+
+
+def _sets_match(sets, values):
+    return len(sets) == len(values) and all(type_name(v) == s for s, v in zip(sets, values))
+
+
+def _exported_definitions(definitions, key_defs):
+    """定義の並びから、export したものを選ぶ。
+
+    1つの値だけの定義は、集合が合う export した定義に属するときだけ見える（#36 M8）。
+    """
+    exported = [d[1] for d in key_defs if d[0] == "function" and d[1].exported]
+    out = []
+    for d in definitions:
+        if d[0] == "function":
+            if d[1].exported:
+                out.append(d)
+        elif any(_sets_match(node.sets, d[1]) for node in exported):
+            out.append(d)
+    return out
+
+
+def run_source(source, stdout=None, stderr=None, stdin=None, args=(), path=None):
     """ソースを実行する。Error のときは LigError を投げる。
+
+    path は起動したファイルのパス。import の基準になる（ないときは今の場所）。
 
     入れ子が深すぎるときや値が大きすぎるときに Python が出す例外も、
     lig の Error として報告する（仕様 8）。
@@ -81,9 +120,13 @@ def run_source(source, stdout=None):
     old_limit = sys.getrecursionlimit()
     sys.setrecursionlimit(max(old_limit, RECURSION_LIMIT))
     try:
-        program = parse(source)
-        resolve(program)
-        Interpreter(stdout).run(program)
+        loader = ModuleLoader(path)
+        loader.load_main(source)
+        rng = random.Random()
+        # 読み込んだファイルから、import した順に（深さ優先で）実行する（#36 M2）。
+        for module in loader.order:
+            module.interp = Interpreter(stdout, stderr, stdin, args, rng, module.name)
+            module.interp.run(module.program, module.imports)
     except RecursionError:
         raise LigError("the program is nested too deeply") from None
     finally:
@@ -91,17 +134,80 @@ def run_source(source, stdout=None):
 
 
 class Interpreter:
-    def __init__(self, stdout=None):
+    def __init__(self, stdout=None, stderr=None, stdin=None, args=(), rng=None, file=None):
         self.stdout = stdout if stdout is not None else sys.stdout
+        self.stderr = stderr if stderr is not None else sys.stderr
+        # input はバイト列で読み、UTF-8 として確かめる（#36 I10）。
+        if stdin is None:
+            stdin = getattr(sys.stdin, "buffer", None) or io.BytesIO()
+        self.stdin = stdin
+        self.args = tuple(args)
         self.frame = None
-        self.random = random.Random()
+        self.random = rng if rng is not None else random.Random()
+        self.file = file  # Error に示すファイルの名前（起動したファイルは None）
 
-    def run(self, program):
-        self.frame = Frame(program.scope, None)
+    def run(self, program, imports=()):
+        imported = self.imported_frame(program.scope.parent, imports)
+        self.frame = Frame(program.scope, imported, self)
         self.top = self.frame
         self.operators = {}  # (記号, 置き方) → 定義の並び（書いた順）
-        self.register_operators(program.body)
+        self.imported_operators = self.collect_imported_operators(
+            imports, program.imported_operators
+        )
+        self.not_exported = {}  # 読み込んだファイルの、export していない関数の名前
+        for m in imports:
+            for stmt in m.program.body:
+                if isinstance(stmt, ast.FunctionDef) and not stmt.exported:
+                    self.not_exported.setdefault(stmt.name, m.name)
+        try:
+            self.register_operators(program.body)
+        except LigError as e:
+            self.locate(e, None)
+            raise
         self.execute_block(program.body)
+
+    def imported_frame(self, scope, imports):
+        """直接読み込んだファイルが export した名前の範囲（仕様 11）。"""
+        frame = Frame(scope, None, self)
+        owners = {}
+        for m in imports:
+            top = m.interp.top
+            for stmt in m.program.body:
+                if isinstance(stmt, ast.Assign) and stmt.exported and stmt.name in scope.variables:
+                    owners.setdefault(stmt.name, m)
+            for name, defs in top.definitions.items():
+                if name not in scope.functions:
+                    continue  # 先に読み込んだファイルの変数が使われる名前（#36）
+                chosen = _exported_definitions(defs, defs)
+                if chosen:
+                    frame.definitions.setdefault(name, []).extend(chosen)
+        frame.values = _ImportedValues(owners)
+        return frame
+
+    @staticmethod
+    def collect_imported_operators(imports, names):
+        """読み込んだ演算子を、import した順に、その中の定義順で並べる（仕様 11）。
+
+        語の名前の演算子は、ファイルどうしの重なりで先のファイルの変数や関数に
+        隠れたもの（names にないもの）を除く（#36）。組み込みの記号は名前と重ならない。
+        """
+        found = {}
+        for m in imports:
+            for key, defs in m.interp.operators.items():
+                if key[0] not in SYMBOL_OPERATORS and key[0] not in names:
+                    continue
+                chosen = _exported_definitions(defs, defs)
+                if chosen:
+                    found.setdefault(key, []).extend(chosen)
+        return found
+
+    def locate(self, e, line):
+        """Error に、どのファイルの何行目かを入れる。いちばん内側で一度だけ決める。"""
+        if not e.located:
+            if e.line is None:
+                e.line = line
+            e.file = self.file
+            e.located = True
 
     def register_operators(self, body):
         """演算子の定義を、実行前に書いた順にまとめて登録する（仕様 6）。
@@ -132,13 +238,18 @@ class Interpreter:
                         ("value", operands, result)
                     )
             except LigError as e:
-                if e.line is None:
-                    e.line = stmt.line
+                self.locate(e, stmt.line)
                 raise
+
+    def operator_definitions(self, key):
+        """自分のファイルの定義、次に読み込んだファイルの定義（仕様 11）。"""
+        own = self.operators.get(key, ())
+        imported = self.imported_operators.get(key, ())
+        return [*own, *imported] if imported else own
 
     def call_operator(self, symbol, fixity, operands):
         """利用者の演算子の定義から、先に定義したもので集合が合うものを使う（仕様 6）。"""
-        for definition in self.operators.get((symbol, fixity), ()):
+        for definition in self.operator_definitions((symbol, fixity)):
             if definition[0] == "value":
                 _, values, result = definition
                 if len(values) == len(operands) and all(
@@ -154,7 +265,8 @@ class Interpreter:
         raise LigError(f"no definition of the {fixity} operator {symbol} matches ({shown})")
 
     def has_operator(self, symbol, fixity):
-        return bool(self.operators.get((symbol, fixity)))
+        key = (symbol, fixity)
+        return bool(self.operators.get(key) or self.imported_operators.get(key))
 
     # 文
 
@@ -191,13 +303,16 @@ class Interpreter:
             else:
                 raise LigError(f"unknown statement {type(stmt).__name__}")
         except LigError as e:
-            if e.line is None:
-                e.line = stmt.line
+            self.locate(e, stmt.line)
             raise
         except (OverflowError, MemoryError):
-            raise LigError("the value is too large", stmt.line) from None
+            e = LigError("the value is too large", stmt.line)
+            self.locate(e, stmt.line)
+            raise e from None
         except RecursionError:
-            raise LigError("the program is nested too deeply", stmt.line) from None
+            e = LigError("the program is nested too deeply", stmt.line)
+            self.locate(e, stmt.line)
+            raise e from None
 
     def execute_if(self, stmt):
         for condition, body in stmt.branches:
@@ -415,6 +530,8 @@ class Interpreter:
         if isinstance(func, FuncRef):
             return self.call_user(func, args)
         if not isinstance(func, Builtin):
+            if isinstance(func, Sym) and func.name in self.not_exported:
+                raise LigError(f"{func.name!r} is not exported by {self.not_exported[func.name]}")
             raise LigError(f"cannot call {type_name(func)}")
         if any(name is not None for name in args.names):
             raise LigError(f"{func.name} does not take named arguments")
@@ -461,8 +578,11 @@ class Interpreter:
         return bound
 
     def invoke(self, node, frame, bound):
+        if frame.interp is not self:
+            # 別のファイルの関数・演算子は、そのファイルの中で実行する（仕様 11）
+            return frame.interp.invoke(node, frame, bound)
         saved = self.frame
-        self.frame = Frame(node.scope, frame)
+        self.frame = Frame(node.scope, frame, self)
         self.frame.values.update(bound)
         try:
             self.execute_block(node.body)

@@ -8,11 +8,8 @@ from .lexer import tokenize
 # 構文の語。名前（変数や記号）には使えない。
 KEYWORDS = {
     "if", "elif", "else", "while", "for", "in", "break", "next",
-    "return", "function", "operator", "comparison", "import", "as",
+    "return", "function", "operator", "comparison", "import", "export", "as",
 }
-
-# まだ実装していない段階の語（import は第4段階）。
-NOT_YET = {"import"}
 
 # 引数で範囲を示す集合（仕様 3）。
 SETS = {"dec", "str", "bool", "func", "vec", "sym"}
@@ -30,7 +27,11 @@ DEFINABLE_BUILTIN = {
 
 
 def parse(source):
-    return Parser(tokenize(source)).parse_program()
+    """import のないソースを読む。import は ModuleLoader が扱う。"""
+    parser = Parser(tokenize(source))
+    if parser.parse_imports():
+        raise LigError("import needs a file to import from", 1)
+    return parser.parse_program()
 
 
 def tokens_text(tokens):
@@ -101,7 +102,10 @@ def scan_operators(tokens):
             level -= 1
         if level != 0 or not (t.kind == "NAME" and t.value in ("operator", "comparison")):
             continue
-        if i > 0 and tokens[i - 1].kind not in ("NEWLINE", "DEDENT"):
+        k = i - 1
+        if k >= 0 and tokens[k].kind == "NAME" and tokens[k].value == "export":
+            k -= 1  # `export operator …`（仕様 11）
+        if k >= 0 and tokens[k].kind not in ("NEWLINE", "DEDENT"):
             continue
         def at(k, kind, value=None):
             if k >= len(tokens):
@@ -205,7 +209,8 @@ class Parser:
         self.tokens = tokens
         self.pos = 0
         # 利用者が定義した演算子のうち、語や記号の名前のもの（組み込みの記号は含まない）
-        self.user_ops = scan_operators(tokens)
+        self.own_ops = scan_operators(tokens)
+        self.user_ops = {name: set(f) for name, f in self.own_ops.items()}
         # 後置きにも中置きにもなれる記号の読み方（字句の位置 → "postfix" か "infix"）
         self.choices = {}
         self.new_points = []
@@ -258,6 +263,59 @@ class Parser:
         return repr(t.value)
 
     # 文
+
+    def parse_imports(self):
+        """ファイルの先頭の import を読み、[(パス, 行)] を返す（#36 M2）。"""
+        imports = []
+        while True:
+            while self.at("NEWLINE"):
+                self.advance()
+            if not self.at("NAME", "import"):
+                return imports
+            line = self.advance().line
+            if not self.at("PATH"):
+                self.error("expected a file to import, e.g. import shapes.lig", line)
+            path = self.advance().value
+            if not self.at("NEWLINE") and not self.at("EOF"):
+                self.error("an import takes one file path without spaces", line)
+            self.end_statement()
+            imports.append((path, line))
+
+    def add_imported_operators(self, ops):
+        """読み込んだファイルが export した演算子の名前を、式を読む前に加える（仕様 11）。
+
+        自分のファイルで変数や関数の名前にしたものは、読み込んだ演算子を隠す（#36 M9）。
+        """
+        own = self.own_names()
+        for name, fixities in ops.items():
+            if name not in own:
+                self.user_ops.setdefault(name, set()).update(fixities)
+
+    def own_names(self):
+        """自分のファイルで変数・関数にする名前（`=` の左辺、function、for、as の名前）。"""
+        tokens = self.tokens
+        names = set(self.assigned_names)
+        for k, t in enumerate(tokens[:-1]):
+            if t.kind != "NAME":
+                continue
+            if t.value == "function" and tokens[k + 1].kind == "NAME":
+                names.add(tokens[k + 1].value)
+            elif t.value == "for":
+                # for x in … / for k:v in …
+                j = k + 1
+                while j < len(tokens) and not (tokens[j].kind == "NAME" and tokens[j].value == "in"):
+                    if tokens[j].kind == "NAME":
+                        names.add(tokens[j].value)
+                    if tokens[j].kind == "NEWLINE":
+                        break
+                    j += 1
+            elif t.value == "as" and tokens[k + 1].kind == "DELIM" and tokens[k + 1].value == "(":
+                j = k + 2
+                while j < len(tokens) and not (tokens[j].kind == "DELIM" and tokens[j].value == ")"):
+                    if tokens[j].kind == "NAME":
+                        names.add(tokens[j].value)
+                    j += 1
+        return names
 
     def parse_program(self):
         body = []
@@ -348,6 +406,7 @@ class Parser:
             if op is not None:
                 self.check_operator_place(line)
                 symbol, fixity, operands = op
+                self.check_own_operator(symbol, fixity, line)
                 return ast.OpValueDef(symbol, fixity, operands, value, line=line)
             self.error("invalid left side of =", line)
         self.end_statement()
@@ -387,9 +446,33 @@ class Parser:
             return ast.Return(value, line=t.line)
         if word in ("elif", "else"):
             self.error(f"{word!r} without a matching 'if'")
-        if word in NOT_YET:
-            self.error(f"{word!r} is not implemented yet")
+        if word == "import":
+            self.error("import can be written only at the beginning of the file", t.line)
+        if word == "export":
+            return self.parse_export()
         self.error(f"unexpected {word!r}")
+
+    def parse_export(self):
+        """`export` を付けた定義（仕様 11、#36 M7・M8）。"""
+        line = self.advance().line  # export
+        if self.function_depth > 0 or self.control_depth > 0:
+            self.error("export can be used only at the top level of the file", line)
+        t = self.tok
+        if t.kind == "NAME" and t.value in ("function", "operator", "comparison"):
+            stmt = self.parse_keyword_statement(t)
+        elif t.kind == "NAME" and t.value not in KEYWORDS:
+            stmt = self.parse_statement()
+        else:
+            stmt = None
+        if isinstance(stmt, (ast.ValueDef, ast.OpValueDef)):
+            self.error(
+                "a one-value definition cannot be exported by itself; it goes with the "
+                "exported definition it belongs to", line,
+            )
+        if not isinstance(stmt, (ast.Assign, ast.FunctionDef, ast.OperatorDef)):
+            self.error("export needs name = value, function, operator or comparison", line)
+        stmt.exported = True
+        return stmt
 
     def check_definition_place(self, line):
         # 関数は、ファイルの最上位と関数の本体の最上位にだけ書ける（仕様 5）。
@@ -445,6 +528,14 @@ class Parser:
             # 1つの値だけの比較の定義（[] < [] = false）
             return expr.ops[0], "comparison", list(expr.operands)
         return None
+
+    def check_own_operator(self, symbol, fixity, line):
+        """読み込んだ演算子に、1つの値だけの定義は足せない（#36 M8）。"""
+        if symbol in self.user_ops and fixity not in self.own_ops.get(symbol, ()):
+            self.error(
+                f"{symbol!r} is an imported operator; a one-value definition "
+                "cannot be added to an imported operator", line,
+            )
 
     def check_operator_place(self, line):
         # 演算子の定義は実行前にまとめて登録する。条件分岐や関数の中では作れない（仕様 6）。
@@ -822,8 +913,6 @@ class Parser:
             self.advance()
             return ast.String(t.value, line=t.line, span=here)
         if t.kind == "NAME":
-            if t.value in NOT_YET:
-                self.error(f"{t.value!r} is not implemented yet")
             if t.value in KEYWORDS:
                 self.error(f"unexpected {t.value!r}")
             if t.value in self.user_ops:

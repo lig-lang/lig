@@ -15,6 +15,11 @@
   実行前に Error（仕様 7）。
 - 組み込みの名前と関数の名前は、変数より上の段なので、`=` の左辺・`as` の名前・
   for の変数のどれにもできない（仕様 2）。
+- 直接読み込んだファイルが export した名前は、ファイルの最上位のさらに外側の範囲
+  （読み込んだ名前の範囲）に置く（仕様 11）。最上位で `=` を書いた名前は、自分の
+  ファイルの変数になり、読み込んだ変数を隠す。関数の中で読み込んだ変数に `=` を
+  書くと Error（読むだけ、#36 M10）。名前の段はファイルの中で当てはめるので、
+  読み込んだ関数と同じ名前の変数は作れ、読み込んだ関数を隠す（#36 M9）。
 """
 
 from dataclasses import dataclass
@@ -40,25 +45,35 @@ class Scope:
     parent: "Scope | None"
     # variables のうち for の変数。内側の関数や演算子からは「外の変数」に数えない（仕様 5、#28）。
     loop_variables: frozenset = frozenset()
-
-    def outer_variables(self):
-        names, s = set(), self.parent
-        while s is not None:
-            names |= s.variables
-            s = s.parent
-        return names
-
-    def visible_functions(self):
-        names, s = set(), self
-        while s is not None:
-            names |= s.functions
-            s = s.parent
-        return names
+    # 読み込んだ名前の範囲か。owners は名前 → その名前を export したファイル（仕様 11）
+    imported: bool = False
+    owners: dict | None = None
 
 
-def resolve(program):
-    program.scope = _build_scope(program.body, parent=None, params=(), line=1)
+def imported_scope(variables=None, functions=None):
+    """読み込んだファイルが export した名前の範囲。引数は 名前 → ファイルの名前。"""
+    variables = variables or {}
+    functions = functions or {}
+    return Scope(
+        frozenset(variables), frozenset(functions), None,
+        imported=True, owners={**variables, **functions},
+    )
+
+
+def resolve(program, imported=None):
+    imported = imported if imported is not None else imported_scope()
+    program.scope = _build_scope(program.body, parent=imported, params=(), line=1)
     return program.scope
+
+
+def _owner_of_variable(name, parent):
+    """name が外の範囲の変数なら、それを持つ範囲を返す（for の変数は数えない）。"""
+    s = parent
+    while s is not None:
+        if name in s.variables and name not in s.loop_variables:
+            return s
+        s = s.parent
+    return None
 
 
 def _build_scope(body, parent, params, line):
@@ -69,9 +84,31 @@ def _build_scope(body, parent, params, line):
     outer_funcs = set()
     s = parent
     while s is not None:
-        outer_vars |= s.variables - s.loop_variables
-        outer_funcs |= s.functions
+        # ファイルの最上位では、読み込んだ変数は自分の `=` で隠れる（仕様 11）。
+        if not (s.imported and s is parent):
+            outer_vars |= s.variables - s.loop_variables
+        # 名前の段はファイルの中で当てはめる。読み込んだ関数は、自分のファイルの
+        # 名前を縛らない（#36 M9）。
+        if not s.imported:
+            outer_funcs |= s.functions
         s = s.parent
+
+    if not (parent is not None and parent.imported):
+        for name, at in found.assigned.items():
+            owner = _owner_of_variable(name, parent)
+            if owner is not None and owner.imported:
+                raise LigError(
+                    f"{name!r} is a variable of {owner.owners[name]} and is read-only here", at
+                )
+    for name, at in found.value_only().items():
+        s = parent
+        while s is not None and name not in s.functions:
+            s = s.parent
+        if s is not None and s.imported:
+            raise LigError(
+                f"{name!r} is a function of {s.owners[name]}; a one-value definition "
+                "cannot be added to an imported function", at,
+            )
 
     for name in params:
         if name in RESERVED:
@@ -121,7 +158,12 @@ class _Found:
         self.assigned = {}
         self.loop_names = {}
         self.functions = {}
+        self.function_defs = set()  # function で定義した名前
         self.definitions = []
+
+    def value_only(self):
+        """1つの値だけの定義しかない関数の名前。"""
+        return {n: at for n, at in self.functions.items() if n not in self.function_defs}
 
 
 def _collect(body, found, active):
@@ -131,6 +173,7 @@ def _collect(body, found, active):
             found.assigned.setdefault(stmt.name, stmt.line)
         elif isinstance(stmt, ast.FunctionDef):
             found.functions.setdefault(stmt.name, stmt.line)
+            found.function_defs.add(stmt.name)
             found.definitions.append(stmt)
         elif isinstance(stmt, ast.ValueDef):
             found.functions.setdefault(stmt.name, stmt.line)

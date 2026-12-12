@@ -2,6 +2,7 @@ import io
 import unittest
 
 from lig import LigError, run_source
+from lig.errors import LigExit
 
 
 def run(source):
@@ -19,6 +20,21 @@ def run_until_error(source):
     except LigError as e:
         return out.getvalue(), e
     raise AssertionError("expected a lig Error, but the program finished")
+
+
+def run_io(source, stdin=b"", args=()):
+    """入出力を使うプログラムを実行し、(標準出力, エラー出力, 終了コード) を返す。
+
+    exit(n) で終わったときは n、最後まで実行したときは 0 を返す。
+    Error のときは LigError を投げる。
+    """
+    out, err = io.StringIO(), io.StringIO()
+    try:
+        run_source(source, stdout=out, stderr=err, stdin=io.BytesIO(stdin), args=args)
+        code = 0
+    except LigExit as e:
+        code = e.code
+    return out.getvalue(), err.getvalue(), code
 
 
 class LigTestCase(unittest.TestCase):

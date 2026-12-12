@@ -212,7 +212,28 @@ class _Lexer:
             return chr(code)
         self.error(f"invalid escape \\{nxt}")
 
+    def read_import_path(self):
+        """`import` の後ろのパス（#36 M1）。パスの文字は ModuleLoader が確かめる。"""
+        start = self.pos
+        while self.pos < len(self.src) and _is_word_char(self.peek()):
+            if self.src.startswith("//", self.pos) or self.src.startswith("/*", self.pos):
+                break
+            self.pos += 1
+        word = self.src[start:self.pos]
+        self.add("PATH", word)
+
+    def after_import(self):
+        """直前の字句が、行の始めに書いた `import` か。"""
+        t = self.tokens
+        return (
+            self.depth == 0 and t and t[-1].kind == "NAME" and t[-1].value == "import"
+            and (len(t) == 1 or t[-2].kind in ("NEWLINE", "INDENT", "DEDENT"))
+        )
+
     def read_word(self):
+        if self.after_import():
+            self.read_import_path()
+            return
         start = self.pos
         while self.pos < len(self.src) and _is_word_char(self.peek()):
             if self.src.startswith("//", self.pos) or self.src.startswith("/*", self.pos):
