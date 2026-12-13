@@ -1,0 +1,241 @@
+# LIG 0.2 言語仕様案
+
+各コードブロックは独立した例です。結果は行末のコメントに書きます。別ファイルが必要な例では、ファイル名をコメントで示します。
+
+## 1. 読み方
+
+```lig
+// 決まりを足すときは、一文で説明できるか、例外が増えないか、
+// 初めて読む人が書かれている場所から意味を判断できるかを確かめる。
+// 隠れた優先順位や事前スキャンで式の読み方を決めない。
+
+count = 2
+count = count + 1
+// 右辺を計算してから、結果に count というラベルを付け直す。
+```
+
+## 2. 値とベクトル
+
+```lig
+number = 42                       // num。整数と実数を扱う。
+text = "hello"                    // str
+ready = true                      // bool。値は true と false。
+output = print                    // func。関数も値として扱う。
+scores = [10, 20, 30]             // vec。順序のある並び。
+profile = ["name": "Koji", "hp": 100]  // vec。名前付きのまとまり。
+
+first = scores[1]                 // 10
+hp = profile["hp"]                // 100
+
+before = profile
+profile = set(profile, "hp", 80)  // 新しいベクトルに profile を付け直す。
+print(before["hp"])               // 100
+print(profile["hp"])              // 80
+
+// ベクトルの中身に直接 = で書き込む形は使わない。
+// コードのコメントは // から行末まで。関数や制御構文の本体は字下げする。
+```
+
+```lig
+// 未定義の名前は参照した時点で Error。sym は設けない。
+print(unknown)
+```
+
+```lig
+// ベクトルの積の具体的な書き方と結果は検討中。
+```
+
+## 3. 名前の見える範囲
+
+```lig
+rate = 2
+
+function doubled(num) as (price)
+    return price * rate            // ファイル最上位の名前を読める。
+
+function localrate()
+    rate = 3                      // この関数だけの名前。
+    return rate
+
+print(doubled(8))                 // 16
+print(localrate())                // 3
+print(rate)                       // 2
+
+// 通常の関数の中で名前に = を書くと、その関数のローカルになる。
+// 外にある変数として読めるのは、ファイル最上位と import した変数。
+// 入れ子の関数も外側の関数のローカル変数を捕まえない。
+// 外のラベルを付け直す outer は設けない。
+// 関数と演算子の定義はファイル内のどこからでも参照できる。
+```
+
+## 4. 関数
+
+```lig
+function twice(num) as (value)
+    return value * 2
+
+function twice(str) as (value)
+    return value + value
+
+print(twice(3))                    // 6
+print(twice("ha"))                 // haha
+
+// 引数の型を先に並べ、呼び名を as の後ろに書く。
+// 同じ関数名でも、引数の型の並びが違えば別の定義を置ける。
+```
+
+```lig
+fib(0) = 0                        // 入力が 0 のときの答え。
+fib(1) = 1                        // 入力が 1 のときの答え。
+
+function fib(num) as (n)
+    return fib(n - 1) + fib(n - 2)
+
+function apply(func, num) as (action, input)
+    return action(input)
+
+evaluate = fib
+tools = ["run": evaluate]
+print(apply(tools["run"], 6))      // 8
+```
+
+## 5. 演算子と比較
+
+```lig
+operator (num) plus (num) as (left, right)
+    return left + right
+
+operator (str) plus (str) as (left, right)
+    return left + right
+
+comparison (num) lt (num) as (left, right)
+    return left < right
+
+print(2 plus 3)                   // 5
+print("a" plus "b")               // ab
+print(1 lt 2 lt 3)                // true
+
+// plus の置き方は中置きだけ。同じ名前に前置きや後置きを兼ねさせない。
+// 置き方が同じなら、引数の型を変えて定義できる。
+// 比較は comparison で定義し、連鎖して書ける。
+// 特定の入力に対する演算を定めたいときは、演算子の本体に if を書く。
+// 関数の fib(0) = 0 に当たる形は演算子には設けない。
+```
+
+## 6. 制御構文
+
+```lig
+remaining = 2
+if remaining > 0 and not false
+    while remaining > 0
+        remaining = remaining - 1
+
+print(remaining)                  // 0
+
+item = 99
+for item in [1, 2, 3]
+    print(item)                   // 1、2、3を順に出力。
+print(item)                       // 99。for の item はブロックの中だけ。
+
+// if、while、and、or、not の条件や入力は bool。
+// 数値を真偽値として読む規則は設けない。
+```
+
+## 7. オブジェクトと継承
+
+```lig
+object Hero {
+    public:
+        hp                        // 外から読んだり書いたりできる箱。
+
+    function Hero(num) as (initial)
+        hp = initial              // 作られた Hero の箱に書く。
+
+    function damage(num) as (amount)
+        hp -= amount
+}
+
+object Mage from Hero {
+    @override
+    function damage(num) as (amount)
+        super.damage(amount / 2)  // 同じ Mage に対して Hero の damage を使う。
+}
+
+mage := Mage(100)                 // Mage を作り、固有の名前 mage を定義する。
+mage.damage(10)
+print(mage.hp)                    // 95
+
+mage2 := objcopy(mage)             // 別のオブジェクトを作り、mage2 と名付ける。
+temp = mage                       // 同じオブジェクトに temp というラベルを付ける。
+temp.hp = 3                       // . の右にある箱に書き込む。
+print(mage.hp)                    // 3
+print(mage2.hp)                   // 95
+
+// := は新しいオブジェクトの固有名を定義するときだけ使う。
+// 一度定義した固有名を := で定義し直すことはできない。
+// temp のような別名は、通常の名前と同じように = で付ける。
+// インスタンスは関数に引数としても渡せる。
+// private: で外から直接触れない箱を宣言する。
+```
+
+```lig
+// この例では、Mage は Hero のコンストラクタを使い、damage は外から呼べると仮定した。
+// 検討中：コンストラクタを引き継ぐ条件、メソッドの公開範囲、
+// private の箱を継承先から見られるか、@override の必須条件。
+// 検討中：インスタンスを受ける引数の型と書き方、
+// 箱やベクトルに別のインスタンスが入る場合に objcopy がどこまで複製するか。
+// 検討中：デストラクタ ~Hero をいつ呼ぶか。
+```
+
+## 8. 失敗
+
+```lig
+print(missing)                    // プログラムの誤りなので Error で停止。
+print("after")                    // この行は実行されない。
+```
+
+```text
+Error: 内容 (line 1)
+```
+
+```lig
+// 上のように停止するときの終了コードは 1。
+// 細かい文言と、誤りが複数ある場合の検出順序は処理系に委ねる。
+
+// 次はファイルを読めなかったときに入出力関数が返す値の形。
+// 外部要因の失敗は値として受け取り、その後の処理を続けられる。
+result = ["ok": false, "reason": "file not found"]
+if not result["ok"]
+    print(result["reason"])       // file not found
+```
+
+## 9. ファイル分割と名前の衝突
+
+```lig
+// rates.lig
+export rate = 2
+```
+
+```lig
+// main.lig
+import rates.lig
+print(rate)                       // 2
+```
+
+```lig
+// 別の main.lig
+import rates.lig
+rate = 3                          // Error。読み込んだ rate と衝突する。
+
+// 同じファイル内で別の定義の名前が重なった場合も Error。
+// 引数の型が異なる関数・演算子のオーバーロードは第4・5節を参照。
+// どのファイルから来たかや import 順で優先順位は付けない。
+```
+
+## 10. 今後の検討
+
+```lig
+// 標準ライブラリの詳細は stdlib.md で扱う予定。
+// 自動メモ化の memo function と、一般の値を共有する Box / Ref は検討枠。
+// 人が読むためのガイドも言語の一部として整備する。
+```
