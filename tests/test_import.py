@@ -531,5 +531,56 @@ class ExportSyntaxTest(ImportTestCase):
         self.assertRuns({"lib.lig": lib, "main.lig": "import lib.lig\nprint(tostr(x))\n"}, "3\n")
 
 
+class PathWalkTest(ImportTestCase):
+    """パスは先頭から順にたどる（仕様 11、#98）。"""
+
+    def test_missing_folder_cancelled_by_dotdot_is_an_error(self):
+        message, line, file = self.error({
+            "actual.lig": 'print("loaded")\n',
+            "main.lig": 'import missing/../actual.lig\nprint("main")\n',
+        })
+        self.assertEqual(message, "cannot import missing/../actual.lig: file not found")
+        self.assertEqual(line, 1)
+
+    def test_readfile_walks_the_same_way(self):
+        self.write({"data.txt": "x"})
+        old = os.getcwd()
+        os.chdir(self.dir)
+        try:
+            out = self.run_files({"main.lig": (
+                'print(tostr(readfile("missing/../data.txt")))\n'
+                'print(tostr(exists("missing/../data.txt")))\n'
+                'print(tostr(readfile("data.txt")))\n'
+            )})
+        finally:
+            os.chdir(old)
+        self.assertEqual(out, (
+            '["ok": false, "reason": "file not found"]\nfalse\n'
+            '["ok": true, "value": "x"]\n'
+        ))
+
+    def test_dotdot_after_a_link_goes_above_the_link_target(self):
+        self.write({
+            "x.lig": 'print("top x")\n',
+            "sub/x.lig": 'print("sub x")\n',
+            "sub/inner/keep.txt": "",
+            "sub/data.txt": "sub data",
+        })
+        try:
+            os.symlink(os.path.join(self.dir, "sub", "inner"), os.path.join(self.dir, "link"))
+        except (OSError, NotImplementedError):
+            self.skipTest("symbolic links are not available")
+        old = os.getcwd()
+        os.chdir(self.dir)
+        try:
+            out = self.run_files({"main.lig": (
+                "import link/../x.lig\n"
+                'print(readfile("link/../data.txt")["value"])\n'
+            )})
+        finally:
+            os.chdir(old)
+        self.assertEqual(out, "sub x\nsub data\n")
+
+
 if __name__ == "__main__":
     unittest.main()

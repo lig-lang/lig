@@ -138,7 +138,12 @@ class ModuleLoader:
                 "ASCII letters, digits, _ - . and /", line,
             )
         base = os.path.dirname(importer.path) if importer.path is not None else self.base
-        real = os.path.realpath(os.path.join(base, path))
+        # 書いたとおりに先頭から順にたどる。途中の要素がなければ、.. で打ち消す場合でも
+        # Error にする（仕様 11、#98）。入出力の関数が OS にパスをたどらせるのと同じである。
+        try:
+            real = os.path.realpath(os.path.join(base, path), strict=True)
+        except (OSError, ValueError) as e:
+            raise LigError(f"cannot import {path}: {_read_failure(e)}", line) from None
         for i, m in enumerate(self.stack):
             if m.path == real:
                 chain = [self.name_of(x) for x in self.stack[i:]] + [self.name_of(m)]
