@@ -1,7 +1,11 @@
 //! 構文解析：字句の並びから構文木を作る（Python 版の parser.py と同じ動き）。
 //!
-//! Error の文と行番号も Python 版とそろえる。関数の分け方も Python 版と同じにして、
-//! 入れ子が深すぎるときの上限（Python の再帰の上限）を、同じ数え方で決める。
+//! Error の文と行番号も Python 版とそろえる。
+//!
+//! 入れ子の深さ：仕様は「少なくとも1万段までは動く。超えたら Error」とだけ決めている
+//! （#21 の B9）。正確な段数は処理系ごとに違ってよい。ここでは、関数の呼び出しを
+//! 1歩と数えて上限を決め、どの書き方でも1万段を超えて読めるようにする。超えたときの
+//! Error の文は Python 版と同じにする。
 
 use std::collections::{HashMap, HashSet};
 
@@ -25,13 +29,12 @@ fn definable_builtin(fixity: Fixity, symbol: &str) -> bool {
     }
 }
 
-/// Python の再帰の上限（Python 版は実行の間 50万にする）。
-const RECURSION_LIMIT: usize = 500_000;
-/// 構文解析を始めるまでに Python 版が使っている呼び出しの段（`python -m lig` から
-/// `parse_statement` まで）と、いちばん深い所で一時的に使う段。
-const BASE_FRAMES: usize = 12;
+/// 構文解析の関数の呼び出しの数の上限。いちばん歩数を使う書き方（`[` や `f(` の入れ子は
+/// 1段 15 歩）でも1万段を超えて読め、スタック（1 GiB）にも十分な余裕がある。
+const RECURSION_LIMIT: usize = 200_000;
+const BASE_FRAMES: usize = 0;
 
-/// 構文解析の失敗。入れ子が深すぎるとき（Python の RecursionError）は、LigError と
+/// 構文解析の失敗。入れ子が深すぎるとき（Python 版の RecursionError に当たる）は、LigError と
 /// 分けて扱う（読み方を試す所では捕まえず、文の所で Error にする）。
 #[derive(Debug)]
 pub enum Fail {
@@ -309,7 +312,7 @@ pub struct Parser {
     loop_depth: usize,
     function_depth: usize,
     control_depth: usize,
-    /// Python 版の呼び出しの段の数（入れ子が深すぎるかを決める）
+    /// 関数の呼び出しの数（入れ子が深すぎるかを決める）
     frames: usize,
     frame_limit: usize,
 }
@@ -347,7 +350,7 @@ impl Parser {
         }
     }
 
-    /// Python 版の1つの関数の呼び出しに当たる。上限を超えたら RecursionError と同じ。
+    /// 構文解析の関数の呼び出しを1歩と数える。上限を超えたら「入れ子が深すぎる」。
     fn enter<T>(&mut self, f: impl FnOnce(&mut Self) -> PResult<T>) -> PResult<T> {
         self.frames += 1;
         if self.frames > self.frame_limit {
@@ -1775,7 +1778,7 @@ mod tests {
 
     #[test]
     fn nested_too_deeply() {
-        // 丸括弧1段は、Python 版の関数13段に当たる（parse_expression から parse_primary まで）
+        // 丸括弧1段は13歩（parse_expression から parse_primary まで）
         let limit = BASE_FRAMES + 13 * 100 + 30;
         let deep = move |n: usize| {
             let src = format!("x = 1\ny = {}1{}\n", "(".repeat(n), ")".repeat(n));
