@@ -1,0 +1,2 @@
+result = readlines("../../case-fixtures/io/line-endings.txt")
+print(tostr(result["value"]))

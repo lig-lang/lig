@@ -1,0 +1,5 @@
+print(readfile("../../case-fixtures/io/no-such-file.txt")["reason"])
+print(readlines("../../case-fixtures/io")["reason"])
+print(readfile("../../case-fixtures/io/invalid-utf8.txt")["reason"])
+print(tostr(exists("../../case-fixtures/io")))
+print(tostr(exists("../../case-fixtures/io/invalid-utf8.txt")))

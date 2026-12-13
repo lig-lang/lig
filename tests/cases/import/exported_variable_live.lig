@@ -1,0 +1,4 @@
+import ../../case-fixtures/import/live.lig
+print(tostr(amount))
+tick()
+print(tostr(amount))

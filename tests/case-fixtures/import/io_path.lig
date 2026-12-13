@@ -1,0 +1,2 @@
+export function read_from_case()
+    return readfile("cwd-data.txt")["value"]

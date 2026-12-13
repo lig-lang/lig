@@ -1,0 +1,3 @@
+import ../../case-fixtures/import/operators.lig
+print(tostr(0 !))
+print(tostr(2 !))

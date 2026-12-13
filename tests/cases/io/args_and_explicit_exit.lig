@@ -1,0 +1,5 @@
+print(tostr(args()))
+put("done")
+warn("notice")
+exit(23)
+print("unreachable")

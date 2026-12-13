@@ -1,0 +1,3 @@
+import ../../case-fixtures/import/order/left.lig
+import ../../case-fixtures/import/order/right.lig
+print("main")
