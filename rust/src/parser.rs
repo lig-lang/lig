@@ -18,6 +18,10 @@ use crate::names::{is_constant, is_keyword, is_reserved};
 const SETS: [&str; 6] = ["num", "str", "bool", "func", "vec", "sym"];
 const COMPARE_OPS: [&str; 6] = ["==", "!=", "<", ">", "<=", ">="];
 
+/// 要素への代入の Error。左辺が要素の取り出しとして読めたときは、演算子の定義を勧める
+/// 文に差し替えない（#81）。
+const ELEMENT_ASSIGN_ERROR: &str = "cannot assign to an element; use set(a, n, v)";
+
 /// 利用者が定義できる組み込みの記号と置き方（仕様 6）。強さは組み込みのまま。
 fn definable_builtin(fixity: Fixity, symbol: &str) -> bool {
     match fixity {
@@ -469,6 +473,7 @@ impl Parser {
             }
             let start = p.pos;
             match p.parse_simple_statement(&t) {
+                Err(Fail::Lig(e)) if e.message == ELEMENT_ASSIGN_ERROR => Err(Fail::Lig(e)),
                 Err(Fail::Lig(e)) => match p.undefined_operator_error(start) {
                     Some(better) => Err(Fail::Lig(better)),
                     None => Err(Fail::Lig(e)),
@@ -585,7 +590,7 @@ impl Parser {
                         ));
                     }
                     ExprKind::Index { .. } => {
-                        return p.error_at("cannot assign to an element; use set(a, n, v)", line);
+                        return p.error_at(ELEMENT_ASSIGN_ERROR, line);
                     }
                     ExprKind::Call {
                         ref func,
@@ -1744,11 +1749,25 @@ mod tests {
             err("v = [1]\nv[0] = 2"),
             "cannot assign to an element; use set(a, n, v) (line 2)"
         );
-        // Python 版と同じく、代入していない名前では演算子の定義を勧める
+        // 左辺が要素の取り出しとして読めるときは、演算子の定義を勧めない（#81）
+        for src in [
+            "a[1] = 2",
+            "p[\"x\"] = 1",
+            "f(1)[0] = 2",
+            "a[1][2] = 3",
+            "neg [1] = 0",
+        ] {
+            assert_eq!(
+                err(src),
+                "cannot assign to an element; use set(a, n, v) (line 1)",
+                "{src}"
+            );
+        }
+        // 取り出しとして読めない形では、今までどおり演算子の定義を勧める（#33）
         assert_eq!(
-            err("a[1] = 2"),
-            "'a' is not defined as an operator; define it first, e.g. operator a (vec) as (x) \
-             (line 1)"
+            err("neg [] = 0"),
+            "'neg' is not defined as an operator; define it first, e.g. operator neg (vec) as \
+             (x) (line 1)"
         );
         assert_eq!(err("x = 1 .. 3"), "unexpected '..' (line 1)");
         assert_eq!(err("    x = 1"), "unexpected indentation (line 1)");
