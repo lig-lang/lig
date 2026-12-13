@@ -27,12 +27,18 @@ profile = ["name": "Koji", "hp": 100]  // vec。名前付きのまとまり。
 first = scores[1]                 // 10
 hp = profile["hp"]                // 100
 
+oldscores = scores
+scores[1] = 99
+print(oldscores[1])               // 10
+print(scores[1])                  // 99
+
 before = profile
-profile = set(profile, "hp", 80)  // 新しいベクトルに profile を付け直す。
+profile["hp"] = 80
 print(before["hp"])               // 100
 print(profile["hp"])              // 80
 
-// ベクトルの中身に直接 = で書き込む形は使わない。
+// = の左で番号か名前を指定すると、その要素を置き換えたベクトルを作り、
+// 元のベクトルのラベルを作った値に付け直す。
 // コードのコメントは // から行末まで。関数や制御構文の本体は字下げする。
 ```
 
