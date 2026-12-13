@@ -24,9 +24,9 @@ use std::process::ExitCode;
 /// 起動の誤り（引数がない、ファイルを読めない）の終了コード。Python 版と同じ。
 const EXIT_USAGE: u8 = 2;
 
-/// 深い入れ子を読むためのスタックの大きさ。Python 版は再帰の上限を50万にしており、
-/// 同じ深さまで読めるようにする（使わない分は実際には確保されない）。
-const STACK_SIZE: usize = 1 << 30;
+/// 深い入れ子を読み、計算するためのスタックの大きさ（使わない分は実際には確保されない）。
+/// 入れ子は、構文解析と実行の歩数の上限で、スタックがあふれる前に Error にする。
+const STACK_SIZE: usize = 4 << 30;
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
