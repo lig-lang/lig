@@ -1,0 +1,7 @@
+operator twice (num) as (n)
+    return n * 2
+0 ! = twice 4
+operator (num) ! as (n)
+    return n + 1
+print(tostr(0 !))
+print(tostr(3 !))
