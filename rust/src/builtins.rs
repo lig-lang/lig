@@ -1,7 +1,7 @@
 //! 組み込みの関数（Python 版の builtins.py と同じ動きと Error の文）。
 //!
-//! 段階2の途中：数・str・ベクトルの基本の関数だけを置く。ほかの組み込みの関数は
-//! 後から足し、まだないものを使うプログラムは「まだ実行しない」として扱う。
+//! 入出力の関数（段階5）と pad（表示幅の表と一緒に作る）は、まだない。まだないものを
+//! 使うプログラムは「まだ実行しない」として扱う。
 
 use std::rc::Rc;
 
@@ -19,21 +19,68 @@ pub enum Builtin {
     Count,
     Set,
     Append,
+    Contains,
+    Find,
+    Replace,
+    Split,
+    Join,
+    Upper,
+    Lower,
+    Trim,
+    Startswith,
+    Endswith,
+    Abs,
+    Floor,
+    Ceil,
+    Round,
+    Sqrt,
+    Min,
+    Max,
+    Sum,
+    Sort,
+    Reverse,
+    Random,
+    Randint,
+    Seed,
 }
+
+const ALL: [Builtin; 31] = [
+    Builtin::Print,
+    Builtin::Tostr,
+    Builtin::Cantostr,
+    Builtin::Tonum,
+    Builtin::Cantonum,
+    Builtin::Count,
+    Builtin::Set,
+    Builtin::Append,
+    Builtin::Contains,
+    Builtin::Find,
+    Builtin::Replace,
+    Builtin::Split,
+    Builtin::Join,
+    Builtin::Upper,
+    Builtin::Lower,
+    Builtin::Trim,
+    Builtin::Startswith,
+    Builtin::Endswith,
+    Builtin::Abs,
+    Builtin::Floor,
+    Builtin::Ceil,
+    Builtin::Round,
+    Builtin::Sqrt,
+    Builtin::Min,
+    Builtin::Max,
+    Builtin::Sum,
+    Builtin::Sort,
+    Builtin::Reverse,
+    Builtin::Random,
+    Builtin::Randint,
+    Builtin::Seed,
+];
 
 impl Builtin {
     pub fn from_name(name: &str) -> Option<Builtin> {
-        Some(match name {
-            "print" => Builtin::Print,
-            "tostr" => Builtin::Tostr,
-            "cantostr" => Builtin::Cantostr,
-            "tonum" => Builtin::Tonum,
-            "cantonum" => Builtin::Cantonum,
-            "count" => Builtin::Count,
-            "set" => Builtin::Set,
-            "append" => Builtin::Append,
-            _ => return None,
-        })
+        ALL.into_iter().find(|b| b.name() == name)
     }
 
     pub fn name(self) -> &'static str {
@@ -46,6 +93,29 @@ impl Builtin {
             Builtin::Count => "count",
             Builtin::Set => "set",
             Builtin::Append => "append",
+            Builtin::Contains => "contains",
+            Builtin::Find => "find",
+            Builtin::Replace => "replace",
+            Builtin::Split => "split",
+            Builtin::Join => "join",
+            Builtin::Upper => "upper",
+            Builtin::Lower => "lower",
+            Builtin::Trim => "trim",
+            Builtin::Startswith => "startswith",
+            Builtin::Endswith => "endswith",
+            Builtin::Abs => "abs",
+            Builtin::Floor => "floor",
+            Builtin::Ceil => "ceil",
+            Builtin::Round => "round",
+            Builtin::Sqrt => "sqrt",
+            Builtin::Min => "min",
+            Builtin::Max => "max",
+            Builtin::Sum => "sum",
+            Builtin::Sort => "sort",
+            Builtin::Reverse => "reverse",
+            Builtin::Random => "random",
+            Builtin::Randint => "randint",
+            Builtin::Seed => "seed",
         }
     }
 
@@ -53,6 +123,7 @@ impl Builtin {
     pub fn named(self) -> &'static [&'static str] {
         match self {
             Builtin::Tostr => &["digits", "sep"],
+            Builtin::Min | Builtin::Max | Builtin::Sort => &["key"],
             _ => &[],
         }
     }
@@ -295,6 +366,151 @@ pub fn tostr_named(v: &Value, digits: Option<&Value>, sep: Option<&Value>) -> Li
         Some(s) => num::group_digits(&text, &s),
         None => text,
     })
+}
+
+/// str の引数を n 個受け取る（仕様 10）。
+pub fn str_args<'v>(name: &str, args: &'v [Value], n: usize) -> LigResult<Vec<&'v LStr>> {
+    arity(name, args, n)?;
+    let mut out = Vec::with_capacity(n);
+    for a in args {
+        expect(name, a, &["str"])?;
+        if let Value::Str(s) = a {
+            out.push(&**s);
+        }
+    }
+    Ok(out)
+}
+
+/// s の中で t が最初に出る位置（文字の番号）。
+pub fn find(s: &LStr, t: &LStr) -> Option<usize> {
+    let (s, t): (Vec<char>, Vec<char>) = (s.chars().collect(), t.chars().collect());
+    if t.is_empty() {
+        return Some(0);
+    }
+    if t.len() > s.len() {
+        return None;
+    }
+    (0..=s.len() - t.len()).find(|&i| s[i..i + t.len()] == t[..])
+}
+
+/// s を sep で分ける（Python の `str.split(sep)` と同じ。sep は空でない）。
+pub fn split(s: &LStr, sep: &LStr) -> Vec<LStr> {
+    let (s, sep): (Vec<char>, Vec<char>) = (s.chars().collect(), sep.chars().collect());
+    let mut out = Vec::new();
+    let mut start = 0;
+    let mut i = 0;
+    while i + sep.len() <= s.len() {
+        if s[i..i + sep.len()] == sep[..] {
+            out.push(LStr::from_chars(s[start..i].to_vec()));
+            i += sep.len();
+            start = i;
+        } else {
+            i += 1;
+        }
+    }
+    out.push(LStr::from_chars(s[start..].to_vec()));
+    out
+}
+
+/// s の中の old をすべて new に置き換える（左から、重ならないように）。
+pub fn replace(s: &LStr, old: &LStr, new: &LStr) -> LStr {
+    let parts = split(s, old);
+    let new: Vec<char> = new.chars().collect();
+    let mut out: Vec<char> = Vec::new();
+    for (k, p) in parts.iter().enumerate() {
+        if k > 0 {
+            out.extend_from_slice(&new);
+        }
+        out.extend(p.chars());
+    }
+    LStr::from_chars(out)
+}
+
+/// Unicode の White_Space の性質を持つ文字（PropList.txt。仕様 10、#57）。
+const WHITE_SPACE: &[char] = &[
+    '\u{0009}', '\u{000a}', '\u{000b}', '\u{000c}', '\u{000d}', '\u{0020}', '\u{0085}', '\u{00a0}',
+    '\u{1680}', '\u{2000}', '\u{2001}', '\u{2002}', '\u{2003}', '\u{2004}', '\u{2005}', '\u{2006}',
+    '\u{2007}', '\u{2008}', '\u{2009}', '\u{200a}', '\u{2028}', '\u{2029}', '\u{202f}', '\u{205f}',
+    '\u{3000}',
+];
+
+pub fn trim(s: &LStr) -> LStr {
+    let chars: Vec<char> = s.chars().collect();
+    let start = chars
+        .iter()
+        .position(|c| !WHITE_SPACE.contains(c))
+        .unwrap_or(chars.len());
+    let end = chars
+        .iter()
+        .rposition(|c| !WHITE_SPACE.contains(c))
+        .map_or(start, |i| i + 1);
+    LStr::from_chars(chars[start..end].to_vec())
+}
+
+/// upper・lower は、SpecialCasing の言語によらない対応と、語の終わりのシグマを含む
+/// （仕様 10、#57）。Rust の標準の関数がこれに当たる。
+pub fn upper(s: &LStr) -> LStr {
+    LStr::from_str(&s.to_string_lossless().to_uppercase())
+}
+
+pub fn lower(s: &LStr) -> LStr {
+    LStr::from_str(&s.to_string_lossless().to_lowercase())
+}
+
+pub fn starts_with(s: &LStr, t: &LStr) -> bool {
+    t.len() <= s.len() && s.chars().zip(t.chars()).all(|(a, b)| a == b)
+}
+
+pub fn ends_with(s: &LStr, t: &LStr) -> bool {
+    let (s, t): (Vec<char>, Vec<char>) = (s.chars().collect(), t.chars().collect());
+    t.len() <= s.len() && s[s.len() - t.len()..] == t[..]
+}
+
+pub fn num_arg(name: &str, args: &[Value]) -> LigResult<Num> {
+    arity(name, args, 1)?;
+    expect(name, &args[0], &["num"])?;
+    match args[0] {
+        Value::Num(n) => Ok(n),
+        _ => unreachable!(),
+    }
+}
+
+/// floor・ceil・round の結果を整数にする（範囲を超えたら Error）。
+pub fn real_to_int(x: f64) -> LigResult<Num> {
+    const TWO_63: f64 = 9_223_372_036_854_775_808.0;
+    if (-TWO_63..TWO_63).contains(&x) {
+        Ok(Num::Int(x as i64))
+    } else {
+        Err(LigError::new(num::INT_RANGE_ERROR))
+    }
+}
+
+/// vec の要素、または str の1文字ずつ。
+pub fn elements(name: &str, v: &Value) -> LigResult<Vec<Value>> {
+    expect(name, v, &["vec", "str"])?;
+    Ok(match v {
+        Value::Vec(d) => d.items.clone(),
+        Value::Str(s) => s
+            .chars()
+            .map(|c| Value::str(LStr::from_chars(vec![c])))
+            .collect(),
+        _ => unreachable!(),
+    })
+}
+
+/// min・max・sort に渡す要素は、すべて num か、すべて str とする（整数と実数は混ざってよい）。
+pub fn all_num_or_all_str(items: &[Value]) -> bool {
+    items.iter().all(|x| matches!(x, Value::Num(_)))
+        || items.iter().all(|x| matches!(x, Value::Str(_)))
+}
+
+/// num どうし、str どうしの順番（all_num_or_all_str を確かめた後で使う）。
+pub fn order(a: &Value, b: &Value) -> std::cmp::Ordering {
+    match (a, b) {
+        (Value::Num(x), Value::Num(y)) => x.cmp(*y),
+        (Value::Str(x), Value::Str(y)) => x.cmp(y),
+        _ => std::cmp::Ordering::Equal,
+    }
 }
 
 #[cfg(test)]

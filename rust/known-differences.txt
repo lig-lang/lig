@@ -9,14 +9,8 @@ bench/print
 bench/real
 bench/sort
 bench/strcat
-cases/numbers/division_is_real
 cases/numbers/one_value_definition_equality
 cases/numbers/real_condition
-cases/numbers/real_seed
-cases/numbers/round_half_away
-cases/numbers/sum_kinds
-cases/numbers/sum_order
-cases/numbers/sum_overflow_before_real
 cases/vectors/named_equality_definition
 examples/guess
 examples/guess-real-seed
