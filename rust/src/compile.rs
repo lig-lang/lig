@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use crate::ast::{self, Element, Expr, ExprKind, IndexArg, Program, Range, StmtKind};
+use crate::ast::{self, Element, Expr, ExprKind, Fixity, IndexArg, Program, Range, StmtKind};
 use crate::builtins::Builtin;
 use crate::error::LigError;
 use crate::names;
@@ -61,6 +61,8 @@ pub enum CmpOp {
     Gt,
     Le,
     Ge,
+    /// 利用者が comparison で定義した記号・言葉（演算子の表の番号）
+    User(usize),
 }
 
 impl CmpOp {
@@ -72,6 +74,7 @@ impl CmpOp {
             CmpOp::Gt => ">",
             CmpOp::Le => "<=",
             CmpOp::Ge => ">=",
+            CmpOp::User(_) => "?",
         }
     }
 }
@@ -119,9 +122,13 @@ pub enum Op {
     Vector(Vec<CElem>),
     Index(Box<Code>, Box<CIndex>),
     Call(Box<Code>, Vec<CElem>),
-    Unary(bool, Box<Code>),
-    Binary(BinOp, Box<Code>, Box<Code>),
-    Compare(Vec<CmpOp>, Vec<Code>),
+    /// 前置きの `-`（true）・`+`。演算子の表の番号は、利用者の定義があるときだけ
+    Unary(bool, Option<usize>, Box<Code>),
+    Binary(BinOp, Option<usize>, Box<Code>, Box<Code>),
+    /// 比較の並び。組み込みの記号にも、利用者の定義があれば表の番号を持つ
+    Compare(Vec<(CmpOp, Option<usize>)>, Vec<Code>),
+    /// 利用者の記号・言葉の演算子（演算子の表の番号）
+    Operator(usize, Vec<Code>),
     And(Box<Code>, Box<Code>),
     Or(Box<Code>, Box<Code>),
     Not(Box<Code>),
@@ -237,8 +244,27 @@ impl Stmt {
     }
 }
 
+/// 演算子の定義（仕様 6）。実行前に、書いた順にまとめて登録する。
+pub enum OpReg {
+    Func {
+        id: usize,
+        code: Rc<FuncCode>,
+        line: u32,
+    },
+    /// 1つの値だけの定義。左辺の引数と右辺は、登録するときに計算する
+    Value {
+        id: usize,
+        operands: Vec<Code>,
+        value: Code,
+        line: u32,
+    },
+}
+
 /// 実行前に作る表。
 pub struct Compiled {
+    /// 演算子の表：番号 → (記号, 置き方)
+    pub op_keys: Vec<(String, Fixity)>,
+    pub op_regs: Vec<OpReg>,
     pub stmts: Vec<Stmt>,
     /// ファイルの最上位の変数と関数の数
     pub n_vars: usize,
@@ -250,6 +276,11 @@ struct Compiler {
     scopes: Scopes,
     /// 今読んでいる範囲
     scope: Rc<Scope>,
+    /// 演算子の表：(記号, 置き方) → 番号
+    op_ids: HashMap<(String, Fixity), usize>,
+    op_keys: Vec<(String, Fixity)>,
+    /// ファイルの中で定義（または1つの値だけの定義）がある演算子
+    op_defined: Vec<bool>,
     syms: HashMap<String, SymId>,
     sym_names: Vec<String>,
 }
@@ -263,11 +294,26 @@ pub fn compile(program: &Program) -> Result<Compiled, CompileFail> {
     let mut c = Compiler {
         scopes,
         scope: top.clone(),
+        op_ids: HashMap::new(),
+        op_keys: Vec::new(),
+        op_defined: Vec::new(),
         syms: HashMap::new(),
         sym_names: Vec::new(),
     };
+    // 演算子は、使う式より先に表の番号を決める（実行前にまとめて登録する。仕様 6）
+    for s in &program.body {
+        if let StmtKind::OperatorDef { symbol, fixity, .. }
+        | StmtKind::OpValueDef { symbol, fixity, .. } = &s.kind
+        {
+            let id = c.op_id(symbol, *fixity);
+            c.op_defined[id] = true;
+        }
+    }
+    let op_regs = c.operators(&program.body)?;
     let stmts = c.block(&program.body)?;
     Ok(Compiled {
+        op_keys: c.op_keys,
+        op_regs,
         stmts,
         n_vars: top.variables.len(),
         n_funcs: top.functions.len(),
@@ -290,9 +336,104 @@ impl Compiler {
     fn block(&mut self, body: &[ast::Stmt]) -> Result<Vec<Stmt>, NotImplemented> {
         let mut out = Vec::with_capacity(body.len());
         for s in body {
+            if matches!(
+                s.kind,
+                StmtKind::OperatorDef { .. } | StmtKind::OpValueDef { .. }
+            ) {
+                continue; // 実行前に登録済み
+            }
             out.push(self.stmt(s)?);
         }
         Ok(out)
+    }
+
+    fn op_id(&mut self, symbol: &str, fixity: Fixity) -> usize {
+        let key = (symbol.to_string(), fixity);
+        if let Some(&id) = self.op_ids.get(&key) {
+            return id;
+        }
+        let id = self.op_keys.len();
+        self.op_ids.insert(key.clone(), id);
+        self.op_keys.push(key);
+        self.op_defined.push(false);
+        id
+    }
+
+    /// 組み込みの記号の演算子に、利用者の定義があれば、その番号。
+    fn defined_op(&self, symbol: &str, fixity: Fixity) -> Option<usize> {
+        self.op_ids
+            .get(&(symbol.to_string(), fixity))
+            .copied()
+            .filter(|&id| self.op_defined[id])
+    }
+
+    /// 演算子の定義を、書いた順に集める（ファイルの最上位だけに書ける）。
+    fn operators(&mut self, body: &[ast::Stmt]) -> Result<Vec<OpReg>, NotImplemented> {
+        let mut out = Vec::new();
+        for s in body {
+            match &s.kind {
+                StmtKind::OperatorDef {
+                    symbol,
+                    fixity,
+                    sets,
+                    params,
+                    body,
+                    exported,
+                } => {
+                    if *exported {
+                        return not_yet("export");
+                    }
+                    let id = self.op_id(symbol, *fixity);
+                    let code = self.function_code(s, sets, params, body)?;
+                    out.push(OpReg::Func {
+                        id,
+                        code,
+                        line: s.line,
+                    });
+                }
+                StmtKind::OpValueDef {
+                    symbol,
+                    fixity,
+                    operands,
+                    value,
+                } => {
+                    let id = self.op_id(symbol, *fixity);
+                    let mut codes = Vec::new();
+                    for o in operands {
+                        codes.push(self.expr(o)?);
+                    }
+                    out.push(OpReg::Value {
+                        id,
+                        operands: codes,
+                        value: self.expr(value)?,
+                        line: s.line,
+                    });
+                }
+                _ => {}
+            }
+        }
+        Ok(out)
+    }
+
+    /// 関数・演算子の本体を、その範囲の表で実行の手順にする。
+    fn function_code(
+        &mut self,
+        s: &ast::Stmt,
+        sets: &[String],
+        params: &[String],
+        body: &[ast::Stmt],
+    ) -> Result<Rc<FuncCode>, NotImplemented> {
+        let inner = self.scopes[&stmt_key(s)].clone();
+        let saved = std::mem::replace(&mut self.scope, inner.clone());
+        let body = self.block(body);
+        self.scope = saved;
+        Ok(Rc::new(FuncCode {
+            sets: sets.to_vec(),
+            params: params.to_vec(),
+            n_vars: inner.variables.len(),
+            n_funcs: inner.functions.len(),
+            body: body?,
+        }))
     }
 
     fn own_place(&self, name: &str) -> Place {
@@ -419,19 +560,10 @@ impl Compiler {
                 if *exported {
                     return not_yet("export");
                 }
-                let inner = self.scopes[&stmt_key(s)].clone();
-                let saved = std::mem::replace(&mut self.scope, inner.clone());
-                let body = self.block(body);
-                self.scope = saved;
+                let code = self.function_code(s, sets, params, body)?;
                 Ok(Stmt::FunctionDef {
                     slot: self.scope.function_slot(name).unwrap_or(0),
-                    code: Rc::new(FuncCode {
-                        sets: sets.clone(),
-                        params: params.clone(),
-                        n_vars: inner.variables.len(),
-                        n_funcs: inner.functions.len(),
-                        body: body?,
-                    }),
+                    code,
                     line: s.line,
                 })
             }
@@ -463,7 +595,7 @@ impl Compiler {
                 line: s.line,
             }),
             StmtKind::OperatorDef { .. } | StmtKind::OpValueDef { .. } => {
-                not_yet("user-defined operators")
+                unreachable!("operators are registered before running")
             }
         }
     }
@@ -545,7 +677,11 @@ impl Compiler {
             ExprKind::Call { func, args, .. } => {
                 Op::Call(Box::new(self.expr(func)?), self.elements(args)?)
             }
-            ExprKind::Unary { op, operand } => Op::Unary(op == "-", Box::new(self.expr(operand)?)),
+            ExprKind::Unary { op, operand } => Op::Unary(
+                op == "-",
+                self.defined_op(op, Fixity::Prefix),
+                Box::new(self.expr(operand)?),
+            ),
             ExprKind::Binary { op, left, right } => {
                 let op = match op.as_str() {
                     "+" => BinOp::Add,
@@ -555,20 +691,32 @@ impl Compiler {
                     "%" => BinOp::Rem,
                     _ => BinOp::Pow,
                 };
-                Op::Binary(op, Box::new(self.expr(left)?), Box::new(self.expr(right)?))
+                Op::Binary(
+                    op,
+                    self.defined_op(op.symbol(), Fixity::Infix),
+                    Box::new(self.expr(left)?),
+                    Box::new(self.expr(right)?),
+                )
             }
             ExprKind::Compare { ops, operands } => {
-                let ops = ops
-                    .iter()
-                    .map(|o| match o.as_str() {
+                let mut cops = Vec::with_capacity(ops.len());
+                for o in ops {
+                    let op = match o.as_str() {
                         "==" => CmpOp::Eq,
                         "!=" => CmpOp::Ne,
                         "<" => CmpOp::Lt,
                         ">" => CmpOp::Gt,
                         "<=" => CmpOp::Le,
-                        _ => CmpOp::Ge,
-                    })
-                    .collect();
+                        ">=" => CmpOp::Ge,
+                        _ => CmpOp::User(self.op_id(o, Fixity::Comparison)),
+                    };
+                    let id = match op {
+                        CmpOp::User(id) => Some(id),
+                        _ => self.defined_op(o, Fixity::Comparison),
+                    };
+                    cops.push((op, id));
+                }
+                let ops = cops;
                 let mut codes = Vec::new();
                 for o in operands {
                     codes.push(self.expr(o)?);
@@ -584,7 +732,18 @@ impl Compiler {
                 }
             }
             ExprKind::Not(operand) => Op::Not(Box::new(self.expr(operand)?)),
-            ExprKind::OpCall { .. } => return not_yet("user-defined operators"),
+            ExprKind::OpCall {
+                symbol,
+                fixity,
+                operands,
+            } => {
+                let id = self.op_id(symbol, *fixity);
+                let mut codes = Vec::with_capacity(operands.len());
+                for o in operands {
+                    codes.push(self.expr(o)?);
+                }
+                Op::Operator(id, codes)
+            }
         };
         Ok(Code { op, line: e.line })
     }
