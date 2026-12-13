@@ -5,8 +5,8 @@
 //!
 //! 動き・Error の文・行番号は Python 版の interpreter.py と同じにする。
 //! - Error の行は、いちばん内側の式の節の行（Python 版の `evaluate`）、なければ文の行。
-//! - 入れ子が深すぎるときの上限は、Python 版の再帰の上限と同じ数え方で決める
-//!   （式の節1つが Python の関数3段に当たる）。
+//! - 入れ子が深すぎるときは Python 版と同じ文の Error にする。正確な段数は処理系ごとに
+//!   違ってよく、仕様は「少なくとも1万段までは動く」とだけ決めている（#21 の B9）。
 //!
 //! 段階2の途中：最上位の `=` と式の文、組み込みの演算子、数・str・ベクトル・一部の
 //! 組み込みの関数を実行する。それ以外（制御構文・関数・演算子の定義など）は、
@@ -413,14 +413,13 @@ fn ops_need_user(_codes: &[Code]) -> bool {
     false
 }
 
-/// Python の再帰の上限（Python 版は実行の間 50万にする）と、文を実行し始めるまでに
-/// Python 版が使っている呼び出しの段。
-const RECURSION_LIMIT: usize = 500_000;
-const BASE_FRAMES: usize = 8;
-/// 式の節1つの計算に当たる Python 版の呼び出しの段（value → evaluate → eval_…）。
+/// 実行の深さの上限（歩数）。式の節1つを3歩、引数のベクトルなどを1歩と数える。
+/// 1万段の入れ子を十分に超えて計算でき、スタック（4 GiB）にも余裕がある。
+const RECURSION_LIMIT: usize = 400_000;
+const BASE_FRAMES: usize = 0;
 const FRAMES_PER_NODE: usize = 3;
 
-/// 入れ子が深すぎるとき（Python の RecursionError）。文の所で Error にする。
+/// 入れ子が深すぎるとき（Python 版の RecursionError に当たる）。文の所で Error にする。
 enum Fail {
     Lig(LigError),
     Deep,
@@ -503,10 +502,7 @@ impl<'a> Interp<'a> {
                 }
             }
             Stmt::Expr { value, .. } => {
-                self.frames -= 1; // 式の文は value を通らず evaluate から始まる
-                let r = self.evaluate(value);
-                self.frames += 1;
-                r?;
+                self.evaluate(value)?;
             }
             Stmt::Update {
                 slot,
@@ -538,7 +534,7 @@ impl<'a> Interp<'a> {
             )));
         }
         // 後に続く引数を計算し終えてから、置き場所の値を取り出す（docs/performance.md の5章）。
-        // Python 版では value(呼び出し) と eval_Vector の4段を経て計算する。
+        // 呼び出しと引数のベクトルの分を数える。
         self.frames += FRAMES_PER_NODE + 1;
         let mut values = Vec::with_capacity(rest.len());
         let mut failed = None;
@@ -626,7 +622,7 @@ impl<'a> Interp<'a> {
             Op::Index(target, index) => self.index(target, index),
             Op::Call(func, args) => {
                 let f = self.value(func)?;
-                // 引数は eval_Vector を通るので、Python 版では1段深い
+                // 引数のベクトルを作る所を1歩と数える
                 self.frames += 1;
                 let args = self.vector(args);
                 self.frames -= 1;

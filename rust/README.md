@@ -44,6 +44,6 @@ timeout 60 python tests/difftest.py --candidate rust/target/release/lig path/to/
 - 実行：最上位の `=` と式の文、組み込みの演算子、数（64ビットの整数と double の実数）、str、ベクトル。
 - 組み込みの関数：入出力（段階5）と `pad` を除くもの。`"key":` には、今は組み込みの関数を渡せる（利用者の関数は段階3）。乱数は仕様10の手順（#59）で、同じ種なら Python 版と同じ並びになる。
 - ベクトルと str は `Rc` で渡し、`x = append(x, …)`・`x = set(x, …)` では、ほかに同じ置き場所を使うものがなければその場で変える（docs/performance.md の5章）。
-- 入れ子が深すぎるときの上限は、構文解析も実行も、Python 版と同じ数え方で決める。
+- 入れ子は、構文解析も実行も1万段を超えて動き、深すぎるときは Python 版と同じ文の Error にする（正確な段数は処理系ごとに違ってよい。#21 の B9）。
 
 まだ作っていないもの（制御構文・関数・演算子の定義・入出力の関数・`pad`・import）を使うプログラムは、実行せずに `running programs that use … is not implemented yet` を出して、終了コード 2 で終わる。
