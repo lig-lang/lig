@@ -43,9 +43,20 @@ pub enum Builtin {
     Randint,
     Seed,
     Pad,
+    // 入出力（仕様 9。io.rs）
+    Put,
+    Warn,
+    Input,
+    Readfile,
+    Readlines,
+    Writefile,
+    Appendfile,
+    Exists,
+    Args,
+    Exit,
 }
 
-const ALL: [Builtin; 32] = [
+const ALL: [Builtin; 42] = [
     Builtin::Print,
     Builtin::Tostr,
     Builtin::Cantostr,
@@ -78,6 +89,16 @@ const ALL: [Builtin; 32] = [
     Builtin::Randint,
     Builtin::Seed,
     Builtin::Pad,
+    Builtin::Put,
+    Builtin::Warn,
+    Builtin::Input,
+    Builtin::Readfile,
+    Builtin::Readlines,
+    Builtin::Writefile,
+    Builtin::Appendfile,
+    Builtin::Exists,
+    Builtin::Args,
+    Builtin::Exit,
 ];
 
 impl Builtin {
@@ -119,6 +140,16 @@ impl Builtin {
             Builtin::Randint => "randint",
             Builtin::Seed => "seed",
             Builtin::Pad => "pad",
+            Builtin::Put => "put",
+            Builtin::Warn => "warn",
+            Builtin::Input => "input",
+            Builtin::Readfile => "readfile",
+            Builtin::Readlines => "readlines",
+            Builtin::Writefile => "writefile",
+            Builtin::Appendfile => "appendfile",
+            Builtin::Exists => "exists",
+            Builtin::Args => "args",
+            Builtin::Exit => "exit",
         }
     }
 

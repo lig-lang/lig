@@ -1,14 +1,5 @@
 # Python 版と出力がまだ違ってよいプログラム（tests/difftest.py、AGENTS.md）。
 # 段階ごとに減らす。同じになったプログラムは、同じ PR で消す。
-bench/append
-bench/fib
-bench/lookup
-bench/loop
-bench/memo
-bench/print
-bench/real
-bench/sort
-bench/strcat
 examples/guess
 examples/guess-real-seed
 examples/kakeibo-summary
