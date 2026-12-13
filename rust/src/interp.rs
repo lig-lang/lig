@@ -317,10 +317,11 @@ impl<'a> Interp<'a> {
             let Def::Func(code, _) = d else {
                 continue;
             };
-            if let Some(bound) = bind(code, &operands, &[]) {
+            if fits(code, &operands, &[]) {
                 // 本体は、定義を書いたファイルの最上位を外側として実行する
                 let top = self.modules[code.module].top.clone();
-                return self.invoke(code, &top, bound);
+                let vars = bind(code, operands, Vec::new());
+                return self.invoke(code, &top, vars);
             }
         }
         let (symbol, fixity) = &self.m().op_keys[id];
@@ -658,6 +659,23 @@ impl<'a> Interp<'a> {
             Op::Vector(elements) => Ok(Value::Vec(Rc::new(self.vector(elements)?))),
             Op::Index(target, index) => self.index(target, index),
             Op::Call(func, args) => {
+                // 利用者の関数を名前で呼ぶときは、関数の値を作らずに呼ぶ（呼び出しを軽くする）
+                if let Op::Func(name) = &func.op {
+                    let r = FuncRef {
+                        frame: self.frame.up(name.depth),
+                        name: name.clone(),
+                    };
+                    if !r.has_definitions() {
+                        return Err(Fail::Lig(LigError::at(
+                            format!("the function {} is not defined yet", py_repr(&name.name)),
+                            func.line,
+                        )));
+                    }
+                    self.frames += 1;
+                    let args = self.vector(args);
+                    self.frames -= 1;
+                    return self.call_user(&r, args?);
+                }
                 let f = self.value(func)?;
                 // 引数のベクトルを作る所を1歩と数える
                 self.frames += 1;
@@ -1086,29 +1104,34 @@ impl<'a> Interp<'a> {
     /// まず1つの値だけの定義から値がぴったり合うものを、なければ集合で受ける定義
     /// から集合が合うものを、それぞれ先に定義したもの（内側の範囲から）から探す。
     fn call_user(&mut self, f: &FuncRef, args: VecData) -> R<Value> {
-        let mut positional = Vec::with_capacity(args.items.len());
         let mut named: Vec<(Rc<LStr>, Value)> = Vec::new();
-        let names = args.names;
-        for (i, item) in args.items.into_iter().enumerate() {
-            match names.as_ref().and_then(|n| n[i].clone()) {
-                None => {
-                    if !named.is_empty() {
-                        return err("arguments without names must come before named ones");
+        let positional = match args.names {
+            // 名前付きの引数がなければ、引数のベクトルをそのまま使う
+            None => args.items,
+            Some(names) => {
+                let mut positional = Vec::with_capacity(args.items.len());
+                for (item, name) in args.items.into_iter().zip(names) {
+                    match name {
+                        None => {
+                            if !named.is_empty() {
+                                return err("arguments without names must come before named ones");
+                            }
+                            positional.push(item);
+                        }
+                        Some(name) => named.push((name, item)),
                     }
-                    positional.push(item);
                 }
-                Some(name) => named.push((name, item)),
+                positional
             }
-        }
+        };
         if named.is_empty()
             && let Some(v) = f.find_value(&positional)
         {
             return Ok(v);
         }
-        for (code, frame) in &f.functions() {
-            if let Some(bound) = bind(code, &positional, &named) {
-                return self.invoke(code, frame, bound);
-            }
+        if let Some((code, frame)) = f.choose(|code| fits(code, &positional, &named)) {
+            let vars = bind(&code, positional, named);
+            return self.invoke(&code, &frame, vars);
         }
         let mut shown: Vec<String> = positional
             .iter()
@@ -1124,14 +1147,9 @@ impl<'a> Interp<'a> {
         ))
     }
 
-    fn invoke(&mut self, code: &FuncCode, outer: &Rc<Frame>, bound: Vec<Value>) -> R<Value> {
-        let frame = Frame::new(code.n_vars, code.n_funcs, Some(outer.clone()));
-        {
-            let mut vars = frame.vars.borrow_mut();
-            for (slot, v) in bound.into_iter().enumerate() {
-                vars[slot] = Some(v);
-            }
-        }
+    /// 定義の本体を実行する。vars は、引数を先頭に並べた変数の置き場所（bind が作る）。
+    fn invoke(&mut self, code: &FuncCode, outer: &Rc<Frame>, vars: Vec<Option<Value>>) -> R<Value> {
+        let frame = Frame::with_vars(vars, code.n_funcs, Some(outer.clone()));
         let saved = std::mem::replace(&mut self.frame, frame);
         // 別のファイルの関数・演算子は、そのファイルの中で実行する（仕様 11）
         let saved_module = std::mem::replace(&mut self.current, code.module);
@@ -1729,34 +1747,49 @@ fn same_object(a: &Value, b: &Value) -> bool {
     }
 }
 
-/// 引数を as の名前に当てはめる。数・名前・集合が合わなければ None。
-/// 返す値は、引数の名前の順（本体の置き場所の番号の順）に並ぶ。
-fn bind(code: &FuncCode, positional: &[Value], named: &[(Rc<LStr>, Value)]) -> Option<Vec<Value>> {
+/// 引数が定義に合うか（数・名前・集合）。値は写さない。
+fn fits(code: &FuncCode, positional: &[Value], named: &[(Rc<LStr>, Value)]) -> bool {
     let n = code.params.len();
     if positional.len() + named.len() != n {
-        return None;
+        return false;
     }
-    let mut bound: Vec<Option<Value>> = vec![None; n];
-    for (i, v) in positional.iter().enumerate() {
-        bound[i] = Some(v.clone());
+    for (v, set) in positional.iter().zip(&code.sets) {
+        if v.type_name() != set {
+            return false;
+        }
     }
+    let mut seen = vec![false; n];
+    seen[..positional.len()].iter_mut().for_each(|s| *s = true);
     for (name, v) in named {
         let name = name.to_string_lossless();
-        let i = code.params.iter().position(|p| *p == name)?;
-        if bound[i].is_some() {
-            return None;
+        let Some(i) = code.params.iter().position(|p| *p == name) else {
+            return false;
+        };
+        if seen[i] || v.type_name() != code.sets[i] {
+            return false;
         }
-        bound[i] = Some(v.clone());
+        seen[i] = true;
     }
-    let mut out = Vec::with_capacity(n);
-    for (b, set) in bound.into_iter().zip(&code.sets) {
-        let v = b?;
-        if v.type_name() != set {
-            return None;
+    true
+}
+
+/// 合うと確かめた引数を、as の名前の順（本体の置き場所の順）に並べ、変数の置き場所
+/// 全体を作る。
+fn bind(
+    code: &FuncCode,
+    positional: Vec<Value>,
+    named: Vec<(Rc<LStr>, Value)>,
+) -> Vec<Option<Value>> {
+    let mut vars: Vec<Option<Value>> = Vec::with_capacity(code.n_vars);
+    vars.extend(positional.into_iter().map(Some));
+    vars.resize(code.n_vars.max(code.params.len()), None);
+    for (name, v) in named {
+        let name = name.to_string_lossless();
+        if let Some(i) = code.params.iter().position(|p| *p == name) {
+            vars[i] = Some(v);
         }
-        out.push(v);
     }
-    Some(out)
+    vars
 }
 
 /// 条件に使える値は bool と、整数の 0・1 だけ（仕様 7）。

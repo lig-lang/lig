@@ -90,6 +90,19 @@ impl Frame {
         })
     }
 
+    /// 変数の置き場所を、作ったベクトルのまま使う。
+    pub fn with_vars(
+        vars: Vec<Option<Value>>,
+        n_funcs: usize,
+        parent: Option<Rc<Frame>>,
+    ) -> Rc<Frame> {
+        Rc::new(Frame {
+            vars: RefCell::new(vars),
+            defs: RefCell::new(vec![DefList::default(); n_funcs]),
+            parent,
+        })
+    }
+
     /// depth 段外の frame。
     pub fn up(self: &Rc<Frame>, depth: usize) -> Rc<Frame> {
         let mut f = self.clone();
@@ -119,21 +132,23 @@ impl FuncRef {
         None
     }
 
-    /// 集合で受ける定義を、内側の範囲から順に、それぞれ定義した順に集める。定義を
-    /// 実行した frame も返す（`function` の本体の外側になる）。
-    pub fn functions(&self) -> Vec<(Rc<FuncCode>, Rc<Frame>)> {
-        let mut out = Vec::new();
+    /// 集合で受ける定義を、内側の範囲から順に、それぞれ定義した順に見て、fits に合う
+    /// 最初のものを返す。定義を実行した frame も返す（`function` の本体の外側になる）。
+    /// 本体を実行すると定義が増えることがあるので、ここでは借りを返してから戻る。
+    pub fn choose(&self, fits: impl Fn(&FuncCode) -> bool) -> Option<(Rc<FuncCode>, Rc<Frame>)> {
         for &(up, slot) in &self.name.chain {
             let f = self.frame.up(up);
             let defs = f.defs.borrow();
             for d in &defs[slot] {
-                if let Def::Func(code, home) = d {
+                if let Def::Func(code, home) = d
+                    && fits(code)
+                {
                     let home = home.clone().unwrap_or_else(|| f.clone());
-                    out.push((code.clone(), home));
+                    return Some((code.clone(), home));
                 }
             }
         }
-        out
+        None
     }
 
     pub fn has_definitions(&self) -> bool {
