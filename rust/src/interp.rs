@@ -18,7 +18,7 @@ use crate::compile::{
     BinOp, CElem, CIndex, CmpOp, Code, Compiled, FuncCode, Op, OpReg, Place, Stmt, Target,
 };
 use crate::error::{LigError, LigResult, py_repr};
-use crate::frame::{Def, Frame, FuncRef};
+use crate::frame::{Def, DefList, Frame, FuncRef};
 use crate::num::{self, Num};
 use crate::rng::LigRandom;
 use crate::value::{LStr, Value, VecData, equal};
@@ -100,9 +100,9 @@ struct ModuleRt {
     top: Rc<Frame>,
     /// 演算子の表：番号 → (記号, 置き方) と、登録した定義の並び（書いた順）
     op_keys: Vec<(String, Fixity)>,
-    operators: Vec<Vec<Def>>,
+    operators: Vec<DefList>,
     /// 読み込んだファイルの演算子の定義（import した順。仕様 11）
-    imported_ops: Vec<Vec<Def>>,
+    imported_ops: Vec<DefList>,
     /// 直接読み込んだファイルにあるが export していない関数 → そのファイル
     not_exported: HashMap<String, String>,
     /// 最上位の関数の名前（置き場所の順）
@@ -203,7 +203,7 @@ impl<'a> Interp<'a> {
         }
         let top = Frame::new(compiled.n_vars, compiled.n_funcs, Some(imported));
         // 読み込んだ演算子を、import した順に、その中の定義順で並べる（仕様 11）
-        let mut imported_ops = vec![Vec::new(); compiled.op_keys.len()];
+        let mut imported_ops = vec![DefList::default(); compiled.op_keys.len()];
         for (id, (symbol, fixity)) in compiled.op_keys.iter().enumerate() {
             let symbol_op = crate::lexer::SYMBOL_OPERATORS.contains(&symbol.as_str());
             if !symbol_op && !module.imported_operator_names.contains(symbol) {
@@ -223,7 +223,7 @@ impl<'a> Interp<'a> {
         self.modules.push(ModuleRt {
             name: module.name,
             top: top.clone(),
-            operators: vec![Vec::new(); compiled.op_keys.len()],
+            operators: vec![DefList::default(); compiled.op_keys.len()],
             op_keys: compiled.op_keys,
             imported_ops,
             not_exported: module.not_exported,
@@ -306,16 +306,13 @@ impl<'a> Interp<'a> {
     fn call_operator(&mut self, id: usize, operands: Vec<Value>) -> R<Value> {
         // 自分のファイルの定義、次に読み込んだファイルの定義（仕様 11）
         let m = self.m();
-        let mut definitions = m.operators[id].clone();
-        definitions.extend(m.imported_ops[id].iter().cloned());
-        for d in &definitions {
-            if let Def::Value(values, result) = d
-                && values.len() == operands.len()
-                && operands.iter().zip(values.iter()).all(|(a, b)| equal(a, b))
-            {
-                return Ok(result.clone());
+        for list in [&m.operators[id], &m.imported_ops[id]] {
+            if let Some(v) = list.find_value(&operands) {
+                return Ok(v.clone());
             }
         }
+        let mut definitions: Vec<Def> = m.operators[id].to_vec();
+        definitions.extend(m.imported_ops[id].iter().cloned());
         for d in &definitions {
             let Def::Func(code, _) = d else {
                 continue;
@@ -1103,24 +1100,12 @@ impl<'a> Interp<'a> {
                 Some(name) => named.push((name, item)),
             }
         }
-        let definitions = f.definitions();
-        if named.is_empty() {
-            for (d, _) in &definitions {
-                if let Def::Value(values, result) = d
-                    && values.len() == positional.len()
-                    && positional
-                        .iter()
-                        .zip(values.iter())
-                        .all(|(a, b)| equal(a, b))
-                {
-                    return Ok(result.clone());
-                }
-            }
+        if named.is_empty()
+            && let Some(v) = f.find_value(&positional)
+        {
+            return Ok(v);
         }
-        for (d, frame) in &definitions {
-            let Def::Func(code, _) = d else {
-                continue;
-            };
+        for (code, frame) in &f.functions() {
             if let Some(bound) = bind(code, &positional, &named) {
                 return self.invoke(code, frame, bound);
             }

@@ -7,7 +7,9 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::compile::{FuncCode, FuncName};
-use crate::value::Value;
+use std::collections::HashMap;
+
+use crate::value::{Key, Value, key};
 
 /// 関数の定義の1つ。定義の文を実行した順に並ぶ。
 #[derive(Clone)]
@@ -19,9 +21,63 @@ pub enum Def {
     Value(Rc<[Value]>, Value),
 }
 
+/// 1つの名前の定義の並び（定義の文を実行した順）。1つの値だけの定義は、値から結果を
+/// 引く辞書も持つ（docs/performance.md の 3.3節）。同じ値の定義が重なったときは、
+/// 先に定義したものを使う。
+#[derive(Clone, Default)]
+pub struct DefList {
+    items: Vec<Def>,
+    index: HashMap<Vec<Key>, usize>,
+}
+
+impl DefList {
+    pub fn push(&mut self, d: Def) {
+        if let Def::Value(args, _) = &d {
+            let k: Vec<Key> = args.iter().map(key).collect();
+            let at = self.items.len();
+            self.index.entry(k).or_insert(at);
+        }
+        self.items.push(d);
+    }
+
+    pub fn extend(&mut self, defs: impl IntoIterator<Item = Def>) {
+        for d in defs {
+            self.push(d);
+        }
+    }
+
+    /// 引数の値がぴったり合う、1つの値だけの定義の結果。
+    pub fn find_value(&self, args: &[Value]) -> Option<&Value> {
+        if self.index.is_empty() {
+            return None;
+        }
+        let k: Vec<Key> = args.iter().map(key).collect();
+        let at = *self.index.get(&k)?;
+        match &self.items[at] {
+            Def::Value(_, result) => Some(result),
+            Def::Func(..) => None,
+        }
+    }
+}
+
+impl std::ops::Deref for DefList {
+    type Target = [Def];
+    fn deref(&self) -> &[Def] {
+        &self.items
+    }
+}
+
+impl<'a> IntoIterator for &'a DefList {
+    type Item = &'a Def;
+    type IntoIter = std::slice::Iter<'a, Def>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.items.iter()
+    }
+}
+
 pub struct Frame {
     pub vars: RefCell<Vec<Option<Value>>>,
-    pub defs: RefCell<Vec<Vec<Def>>>,
+    pub defs: RefCell<Vec<DefList>>,
     pub parent: Option<Rc<Frame>>,
 }
 
@@ -29,7 +85,7 @@ impl Frame {
     pub fn new(n_vars: usize, n_funcs: usize, parent: Option<Rc<Frame>>) -> Rc<Frame> {
         Rc::new(Frame {
             vars: RefCell::new(vec![None; n_vars]),
-            defs: RefCell::new(vec![Vec::new(); n_funcs]),
+            defs: RefCell::new(vec![DefList::default(); n_funcs]),
             parent,
         })
     }
@@ -52,19 +108,29 @@ pub struct FuncRef {
 }
 
 impl FuncRef {
-    /// 定義を、内側の範囲から順に、それぞれ定義した順に集める。定義を実行した
-    /// frame も返す（`function` の本体の外側になる）。
-    pub fn definitions(&self) -> Vec<(Def, Rc<Frame>)> {
+    /// 引数の値がぴったり合う、1つの値だけの定義の結果。内側の範囲から順に探す。
+    pub fn find_value(&self, args: &[Value]) -> Option<Value> {
+        for &(up, slot) in &self.name.chain {
+            let f = self.frame.up(up);
+            if let Some(v) = f.defs.borrow()[slot].find_value(args) {
+                return Some(v.clone());
+            }
+        }
+        None
+    }
+
+    /// 集合で受ける定義を、内側の範囲から順に、それぞれ定義した順に集める。定義を
+    /// 実行した frame も返す（`function` の本体の外側になる）。
+    pub fn functions(&self) -> Vec<(Rc<FuncCode>, Rc<Frame>)> {
         let mut out = Vec::new();
         for &(up, slot) in &self.name.chain {
             let f = self.frame.up(up);
             let defs = f.defs.borrow();
             for d in &defs[slot] {
-                let home = match d {
-                    Def::Func(_, Some(home)) => home.clone(),
-                    _ => f.clone(),
-                };
-                out.push((d.clone(), home));
+                if let Def::Func(code, home) = d {
+                    let home = home.clone().unwrap_or_else(|| f.clone());
+                    out.push((code.clone(), home));
+                }
             }
         }
         out
@@ -282,6 +348,28 @@ mod tests {
 
     fn vec_of(items: Vec<Value>) -> Value {
         Value::Vec(Rc::new(crate::value::VecData { items, names: None }))
+    }
+
+    #[test]
+    fn value_definitions_keep_the_first_match() {
+        let mut list = DefList::default();
+        list.push(Def::Value(vec![Value::int(1)].into(), Value::int(10)));
+        list.push(Def::Value(
+            vec![Value::Num(crate::num::Num::Real(1.0))].into(),
+            Value::int(20),
+        ));
+        list.push(Def::Value(vec![Value::int(2)].into(), Value::int(30)));
+        assert!(matches!(
+            list.find_value(&[Value::Num(crate::num::Num::Real(1.0))]),
+            Some(Value::Num(crate::num::Num::Int(10)))
+        ));
+        assert!(matches!(
+            list.find_value(&[Value::int(2)]),
+            Some(Value::Num(crate::num::Num::Int(30)))
+        ));
+        assert!(list.find_value(&[Value::int(3)]).is_none());
+        assert!(list.find_value(&[Value::int(1), Value::int(1)]).is_none());
+        assert_eq!(list.len(), 3);
     }
 
     #[test]

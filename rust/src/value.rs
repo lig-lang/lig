@@ -252,3 +252,114 @@ impl VecData {
         }
     }
 }
+
+/// 1つの値だけの定義を引く辞書の鍵（docs/performance.md の 3.3節）。
+///
+/// `equal` で等しい値は、同じ鍵になる。整数と、整数に等しい実数は同じ鍵にする
+/// （`1 == 1.0`。#58）。関数の値は、見つけた frame と名前で比べる（`equal` と同じ）。
+/// frame は辞書に入れた引数の値が持ち続けるので、その場所が別の frame に使われることはない。
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Key {
+    Int(i64),
+    Real(u64),
+    Bool(bool),
+    Str(String),
+    Sym(SymId),
+    Vec(Vec<Key>, Option<Vec<Option<String>>>),
+    Builtin(u8),
+    Func(usize, String),
+    Nothing,
+}
+
+pub fn key(v: &Value) -> Key {
+    match v {
+        Value::Num(Num::Int(i)) => Key::Int(*i),
+        Value::Num(Num::Real(f)) => {
+            // 整数に等しい実数は、整数の鍵にする（2^63 以上は整数の範囲にない）
+            if f.fract() == 0.0 && *f >= -9223372036854775808.0 && *f < 9223372036854775808.0 {
+                Key::Int(*f as i64)
+            } else {
+                Key::Real(f.to_bits())
+            }
+        }
+        Value::Bool(b) => Key::Bool(*b),
+        Value::Str(s) => Key::Str(s.to_string_lossless()),
+        Value::Sym(id) => Key::Sym(*id),
+        Value::Vec(v) => Key::Vec(
+            v.items.iter().map(key).collect(),
+            // 名前の並びがあっても、すべて名前なしなら、名前の並びがないのと同じ
+            v.names
+                .as_ref()
+                .filter(|names| names.iter().any(Option::is_some))
+                .map(|names| {
+                    names
+                        .iter()
+                        .map(|n| n.as_ref().map(|s| s.to_string_lossless()))
+                        .collect()
+                }),
+        ),
+        Value::Builtin(b) => Key::Builtin(*b as u8),
+        Value::Func(f) => Key::Func(Rc::as_ptr(&f.frame) as usize, f.name.name.to_string()),
+        Value::Nothing => Key::Nothing,
+    }
+}
+
+#[cfg(test)]
+mod key_tests {
+    use super::*;
+
+    fn vec_of(items: Vec<Value>, names: Option<Vec<Option<&str>>>) -> Value {
+        Value::Vec(Rc::new(VecData {
+            items,
+            names: names.map(|ns| {
+                ns.into_iter()
+                    .map(|n| n.map(|s| Rc::new(LStr::from_str(s))))
+                    .collect()
+            }),
+        }))
+    }
+
+    #[test]
+    fn equal_values_have_equal_keys() {
+        let pairs = [
+            (Value::int(1), Value::Num(Num::Real(1.0))),
+            (Value::int(-3), Value::Num(Num::Real(-3.0))),
+            (
+                Value::str(LStr::from_str("日本")),
+                Value::str(LStr::from_str("日本")),
+            ),
+            (
+                vec_of(vec![Value::int(1)], None),
+                vec_of(vec![Value::Num(Num::Real(1.0))], Some(vec![None])),
+            ),
+            (
+                vec_of(vec![Value::int(1)], Some(vec![Some("x")])),
+                vec_of(vec![Value::Num(Num::Real(1.0))], Some(vec![Some("x")])),
+            ),
+        ];
+        for (a, b) in &pairs {
+            assert!(equal(a, b));
+            assert_eq!(key(a), key(b));
+        }
+        let different = [
+            (Value::int(1), Value::Num(Num::Real(1.5))),
+            (Value::int(1), Value::Bool(true)),
+            (
+                vec_of(vec![Value::int(1)], Some(vec![Some("x")])),
+                vec_of(vec![Value::int(1)], Some(vec![Some("y")])),
+            ),
+            (
+                vec_of(vec![Value::int(1)], Some(vec![Some("x")])),
+                vec_of(vec![Value::int(1)], None),
+            ),
+            (
+                Value::Num(Num::Real(9223372036854775808.0)),
+                Value::int(i64::MAX),
+            ),
+        ];
+        for (a, b) in &different {
+            assert!(!equal(a, b));
+            assert_ne!(key(a), key(b));
+        }
+    }
+}
