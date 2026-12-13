@@ -1,0 +1,6 @@
+f(["x": 1]) = "named"
+function f(vec) as (v)
+    return "other"
+print(f(["x": 1]))
+print(f([1]))
+print(f(["y": 1]))
