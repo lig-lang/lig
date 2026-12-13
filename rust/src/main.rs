@@ -1,8 +1,7 @@
 //! lig の処理系（Rust 版）。`lig program.lig [引数…]` で実行する（#69）。
 //!
-//! 段階2の途中：字句解析・構文解析と、最上位の `=`・式の文・組み込みの演算子・
-//! 数・str・ベクトル・一部の組み込みの関数の実行まで作った。まだ作っていないものを
-//! 使うプログラムは、実行せずに「まだ実行しない」と出して終わる。
+//! 段階5の途中：import のほかは、仕様のすべてを実行する。import を使うプログラムは、
+//! 実行せずに「まだ実行しない」と出して終わる。
 
 #![forbid(unsafe_code)]
 
@@ -10,6 +9,7 @@ mod ast;
 mod builtins;
 mod compile;
 mod error;
+mod files;
 mod frame;
 mod interp;
 mod lexer;
@@ -34,7 +34,7 @@ const EXIT_USAGE: u8 = 2;
 const STACK_SIZE: usize = 4 << 30;
 
 fn main() -> ExitCode {
-    let args: Vec<String> = env::args().skip(1).collect();
+    let args: Vec<std::ffi::OsString> = env::args_os().skip(1).collect();
     let worker = std::thread::Builder::new()
         .stack_size(STACK_SIZE)
         .spawn(move || run(&args, &mut io::stderr()));
@@ -46,7 +46,7 @@ fn main() -> ExitCode {
 }
 
 /// 引数を受け取り、終了コードを返す。エラー出力は `err` に書く。
-fn run(args: &[String], err: &mut dyn Write) -> u8 {
+fn run(args: &[std::ffi::OsString], err: &mut dyn Write) -> u8 {
     let Some(path) = args.first() else {
         let _ = writeln!(err, "usage: lig program.lig [args...]");
         return EXIT_USAGE;
@@ -55,7 +55,12 @@ fn run(args: &[String], err: &mut dyn Write) -> u8 {
     let data = match fs::read(path) {
         Ok(bytes) => bytes,
         Err(e) => {
-            let _ = writeln!(err, "cannot read {path}: {}", describe(&e));
+            let _ = writeln!(
+                err,
+                "cannot read {}: {}",
+                path.to_string_lossy(),
+                describe(&e)
+            );
             return EXIT_USAGE;
         }
     };
@@ -81,15 +86,33 @@ fn run(args: &[String], err: &mut dyn Write) -> u8 {
     // 端末に出すときは print のたびに出し、そうでなければためてよい（仕様 9、#57）
     let flush_each = stdout.is_terminal();
     let mut out = io::BufWriter::new(stdout.lock());
-    let result = interp::Interp::new(&mut out, flush_each).run(compiled);
+    // UTF-8 として正しくないバイトは U+FFFD にする（#36 I11）
+    let program_args = args[1..].iter().map(|a| arg_text(a)).collect();
+    let result = interp::Interp::new(&mut out, flush_each)
+        .with_args(program_args)
+        .run(compiled);
     // ためた出力を、終わる前と Error を書く前に出し切る
     let _ = out.flush();
     match result {
-        Ok(()) => 0,
+        Ok(interp::Finish::Done) => 0,
+        Ok(interp::Finish::Exit(code)) => code,
         Err(e) => {
             let _ = writeln!(err, "Error: {e}");
             1
         }
+    }
+}
+
+/// 引数の str。UTF-8 として正しくないバイトは U+FFFD にする。
+fn arg_text(a: &std::ffi::OsStr) -> String {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        String::from_utf8_lossy(a.as_bytes()).into_owned()
+    }
+    #[cfg(not(unix))]
+    {
+        a.to_string_lossy().into_owned()
     }
 }
 
@@ -115,7 +138,7 @@ mod tests {
     use super::*;
 
     fn run_with(args: &[&str]) -> (u8, String) {
-        let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+        let args: Vec<std::ffi::OsString> = args.iter().map(|s| s.into()).collect();
         let mut err = Vec::new();
         let code = run(&args, &mut err);
         (code, String::from_utf8(err).unwrap())

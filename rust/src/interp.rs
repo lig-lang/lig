@@ -32,6 +32,8 @@ const FRAMES_PER_NODE: usize = 3;
 enum Fail {
     Lig(LigError),
     Deep,
+    /// exit(n)：終了コード n で終わる（仕様 9）
+    Exit(u8),
 }
 
 impl From<LigError> for Fail {
@@ -87,6 +89,14 @@ pub struct Interp<'a> {
     top: Rc<Frame>,
     frames: usize,
     random: LigRandom,
+    /// args() が返す、起動するときに渡された引数（仕様 9）
+    args: Vec<String>,
+}
+
+/// 実行の終わり方。
+pub enum Finish {
+    Done,
+    Exit(u8),
 }
 
 impl<'a> Interp<'a> {
@@ -101,10 +111,16 @@ impl<'a> Interp<'a> {
             top: Frame::new(0, 0, None),
             frames: BASE_FRAMES,
             random: LigRandom::new(),
+            args: Vec::new(),
         }
     }
 
-    pub fn run(&mut self, compiled: Compiled) -> LigResult<()> {
+    pub fn with_args(mut self, args: Vec<String>) -> Self {
+        self.args = args;
+        self
+    }
+
+    pub fn run(&mut self, compiled: Compiled) -> LigResult<Finish> {
         self.frame = Frame::new(compiled.n_vars, compiled.n_funcs, None);
         self.top = self.frame.clone();
         self.sym_names = compiled.sym_names;
@@ -114,7 +130,8 @@ impl<'a> Interp<'a> {
             .register_operators(&compiled.op_regs)
             .and_then(|_| self.execute_block(&compiled.stmts));
         match result {
-            Ok(_) => Ok(()),
+            Ok(_) => Ok(Finish::Done),
+            Err(Fail::Exit(code)) => Ok(Finish::Exit(code)),
             Err(Fail::Lig(e)) => Err(e),
             // 文の所で行番号付きの Error にしているので、ここには来ない
             Err(Fail::Deep) => Err(LigError::new("the program is nested too deeply")),
@@ -241,6 +258,7 @@ impl<'a> Interp<'a> {
                 "the program is nested too deeply",
                 s.line(),
             ))),
+            Err(exit) => Err(exit),
         }
     }
 
@@ -1036,6 +1054,113 @@ impl<'a> Interp<'a> {
         }
     }
 
+    /// 入出力の組み込みの関数（仕様 9。Python 版の io_builtins.py）。
+    fn call_io(&mut self, b: Builtin, args: Vec<Value>) -> R<Value> {
+        let name = b.name();
+        let text = |i: usize| match &args[i] {
+            Value::Str(s) => s.to_string_lossless(),
+            _ => String::new(),
+        };
+        match b {
+            Builtin::Put => {
+                builtins::arity(name, &args, 1)?;
+                builtins::expect(name, &args[0], &["str"])?;
+                if let Value::Str(s) = &args[0] {
+                    let _ = self.write_str(s);
+                }
+                if self.flush_each {
+                    let _ = self.out.flush(); // 端末なら呼び出すたびにすぐ出す（仕様 9、#57）
+                }
+                Ok(Value::Nothing)
+            }
+            Builtin::Warn => {
+                builtins::arity(name, &args, 1)?;
+                builtins::expect(name, &args[0], &["str"])?;
+                // ためた出力を先に出し、書いた順に並べる（仕様 9、#57）
+                let _ = self.out.flush();
+                let mut err = std::io::stderr().lock();
+                let _ = err.write_all(text(0).as_bytes());
+                let _ = err.write_all(b"\n");
+                let _ = err.flush();
+                Ok(Value::Nothing)
+            }
+            Builtin::Input => {
+                if args.len() > 1 {
+                    return err(format!(
+                        "input takes 0 or 1 argument(s), got {}",
+                        args.len()
+                    ));
+                }
+                if let Some(prompt) = args.first() {
+                    builtins::expect(name, prompt, &["str"])?;
+                    if let Value::Str(s) = prompt {
+                        let _ = self.write_str(s);
+                    }
+                }
+                let _ = self.out.flush();
+                let line = crate::files::read_line(&mut std::io::stdin().lock());
+                Ok(match line {
+                    Ok(Some(bytes)) => match String::from_utf8(bytes) {
+                        Ok(t) => crate::files::ok(Some(Value::str(LStr::from_str(&t)))),
+                        Err(_) => crate::files::failed("not valid UTF-8"),
+                    },
+                    Ok(None) => crate::files::failed("end of input"),
+                    Err(e) => crate::files::failed(&crate::files::reason(&e)),
+                })
+            }
+            Builtin::Readfile | Builtin::Readlines | Builtin::Exists => {
+                builtins::arity(name, &args, 1)?;
+                builtins::expect(name, &args[0], &["str"])?;
+                let path = text(0);
+                Ok(match b {
+                    Builtin::Readfile => crate::files::readfile(&path),
+                    Builtin::Readlines => crate::files::readlines(&path),
+                    _ => Value::Bool(crate::files::exists(&path)),
+                })
+            }
+            Builtin::Writefile | Builtin::Appendfile => {
+                builtins::arity(name, &args, 2)?;
+                builtins::expect(name, &args[0], &["str"])?;
+                builtins::expect(name, &args[1], &["str"])?;
+                Ok(crate::files::write(
+                    &text(0),
+                    &text(1),
+                    b == Builtin::Appendfile,
+                ))
+            }
+            Builtin::Args => {
+                builtins::arity(name, &args, 0)?;
+                let items = self
+                    .args
+                    .iter()
+                    .map(|a| Value::str(LStr::from_str(a)))
+                    .collect();
+                Ok(Value::Vec(Rc::new(VecData { items, names: None })))
+            }
+            _ => {
+                builtins::arity(name, &args, 1)?;
+                let n = &args[0];
+                let Value::Num(x) = n else {
+                    return err(format!("exit: expected num, got {}", n.type_name()));
+                };
+                let Num::Int(code) = x else {
+                    return Err(Fail::Lig(builtins::integer_error(
+                        "exit code",
+                        n,
+                        "an integer from 0 to 255",
+                    )));
+                };
+                if !(0..=255).contains(code) {
+                    return err(format!(
+                        "exit code must be an integer from 0 to 255, got {}",
+                        num::num_to_str(*x)
+                    ));
+                }
+                Err(Fail::Exit(*code as u8))
+            }
+        }
+    }
+
     fn call_builtin(
         &mut self,
         b: Builtin,
@@ -1044,6 +1169,16 @@ impl<'a> Interp<'a> {
     ) -> R<Value> {
         let name = b.name();
         match b {
+            Builtin::Put
+            | Builtin::Warn
+            | Builtin::Input
+            | Builtin::Readfile
+            | Builtin::Readlines
+            | Builtin::Writefile
+            | Builtin::Appendfile
+            | Builtin::Exists
+            | Builtin::Args
+            | Builtin::Exit => self.call_io(b, args),
             Builtin::Print => {
                 builtins::arity(name, &args, 1)?;
                 builtins::expect(name, &args[0], &["str"])?;
