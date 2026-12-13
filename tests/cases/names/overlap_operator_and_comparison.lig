@@ -1,0 +1,4 @@
+comparison (num) lt (num) as (a, b)
+    return true
+operator (num) lt (num) as (a, b)
+    return 1

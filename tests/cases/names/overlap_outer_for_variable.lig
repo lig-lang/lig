@@ -1,0 +1,4 @@
+for z in []
+    print(1)
+function f()
+    outer z = 1

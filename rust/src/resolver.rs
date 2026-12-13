@@ -21,7 +21,55 @@ pub struct Scope {
     /// 読み込んだ名前の範囲か
     pub imported: bool,
     pub owners: HashMap<String, String>,
+    /// 名前が最初に出た所（#88）。変数は 名前 → (種類, 行)、関数は 名前 → 行
+    pub origins: HashMap<String, (&'static str, u32)>,
+    pub function_lines: HashMap<String, u32>,
     pub parent: Option<Rc<Scope>>,
+}
+
+// 名前の重なりの Error に書く、もう一方の所の種類（仕様 8、#88）
+const ASSIGNED: &str = "assigned";
+const FOR_VARIABLE: &str = "for variable";
+const ARGUMENT: &str = "argument name";
+const FUNCTION: &str = "function defined";
+
+/// 名前の重なりの Error に足す、もう一方の行（仕様 8、#88）。
+pub fn origin_text(kind: &str, line: u32) -> String {
+    format!(" ({kind} on line {line})")
+}
+
+/// 外の範囲の変数 name が作られた所。
+/// 読み込んだ変数なら、行の代わりに export したファイルを示す（仕様 8・11、#88）。
+fn outer_origin(name: &str, parent: &Option<Rc<Scope>>) -> String {
+    match owner_of_variable(name, parent) {
+        Some(s) if s.imported => format!(
+            " (variable of {})",
+            s.owners.get(name).cloned().unwrap_or_default()
+        ),
+        Some(s) => s
+            .origins
+            .get(name)
+            .map(|(k, l)| origin_text(k, *l))
+            .unwrap_or_default(),
+        None => String::new(),
+    }
+}
+
+/// 関数 name が定義された所。own（この範囲の関数）を先に見る。
+fn function_origin(name: &str, parent: &Option<Rc<Scope>>, own: Option<&Ordered>) -> String {
+    if let Some(at) = own.and_then(|o| o.get(name)) {
+        return origin_text(FUNCTION, at);
+    }
+    let mut s = scope_of_function(name, parent);
+    while let Some(scope) = &s {
+        if !scope.imported {
+            break;
+        }
+        s = scope_of_function(name, &scope.parent);
+    }
+    s.and_then(|scope| scope.function_lines.get(name).copied())
+        .map(|at| origin_text(FUNCTION, at))
+        .unwrap_or_default()
 }
 
 impl Scope {
@@ -57,6 +105,8 @@ fn imported_scope() -> Rc<Scope> {
         loop_variables: HashSet::new(),
         imported: true,
         owners: HashMap::new(),
+        origins: HashMap::new(),
+        function_lines: HashMap::new(),
         parent: None,
     })
 }
@@ -138,6 +188,7 @@ fn build_scope(
 ) -> LigResult<Rc<Scope>> {
     let mut found = Found::default();
     collect(body, &mut found, &[])?;
+    let from_function = |name: &str| function_origin(name, &parent, Some(&found.functions));
 
     let mut outer_vars: HashSet<String> = HashSet::new();
     let mut outer_funcs: HashSet<String> = HashSet::new();
@@ -176,9 +227,10 @@ fn build_scope(
                 // 外の名前に書くときは outer を付ける（仕様 5、#45 の7）
                 return err(
                     format!(
-                        "{} is an outer variable; write 'outer {} = …' to define it again outside",
+                        "{} is an outer variable; write 'outer {} = …' to define it again outside{}",
                         py_repr(name),
-                        name
+                        name,
+                        outer_origin(name, &parent)
                     ),
                     *at,
                 );
@@ -207,9 +259,10 @@ fn build_scope(
             return err(
                 format!(
                     "{} is an outer function; write 'outer {}(…) = …' to add a one-value \
-                     definition to it",
+                     definition to it{}",
                     py_repr(name),
-                    name
+                    name,
+                    function_origin(name, &parent, None)
                 ),
                 *at,
             );
@@ -254,8 +307,9 @@ fn build_scope(
         if outer_vars.contains(name) {
             return err(
                 format!(
-                    "the argument name {} is already a variable outside the function",
-                    py_repr(name)
+                    "the argument name {} is already a variable outside the function{}",
+                    py_repr(name),
+                    outer_origin(name, &parent)
                 ),
                 line,
             );
@@ -274,8 +328,9 @@ fn build_scope(
         if outer_funcs.contains(name) || found.functions.contains(name) {
             return err(
                 format!(
-                    "{} is a function and cannot be a for variable",
-                    py_repr(name)
+                    "{} is a function and cannot be a for variable{}",
+                    py_repr(name),
+                    from_function(name)
                 ),
                 *at,
             );
@@ -291,10 +346,16 @@ fn build_scope(
             );
         }
         if outer_vars.contains(name) || params.contains(name) {
+            let other = if outer_vars.contains(name) {
+                outer_origin(name, &parent)
+            } else {
+                origin_text(ARGUMENT, line)
+            };
             return err(
                 format!(
-                    "the for variable {} is already a variable outside the loop",
-                    py_repr(name)
+                    "the for variable {} is already a variable outside the loop{}",
+                    py_repr(name),
+                    other
                 ),
                 *at,
             );
@@ -315,10 +376,20 @@ fn build_scope(
             || found.assigned.contains(name)
             || found.loop_names.contains(name)
         {
+            let other = if outer_vars.contains(name) {
+                outer_origin(name, &parent)
+            } else if params.contains(name) {
+                origin_text(ARGUMENT, line)
+            } else if let Some(l) = found.assigned.get(name) {
+                origin_text(ASSIGNED, l)
+            } else {
+                origin_text(FOR_VARIABLE, found.loop_names.get(name).unwrap_or(0))
+            };
             return err(
                 format!(
-                    "{} is a variable and cannot also be a function",
-                    py_repr(name)
+                    "{} is a variable and cannot also be a function{}",
+                    py_repr(name),
+                    other
                 ),
                 *at,
             );
@@ -329,8 +400,9 @@ fn build_scope(
         if is_func(name) {
             return err(
                 format!(
-                    "{} is a function and cannot be assigned with =",
-                    py_repr(name)
+                    "{} is a function and cannot be assigned with ={}",
+                    py_repr(name),
+                    from_function(name)
                 ),
                 *at,
             );
@@ -339,7 +411,11 @@ fn build_scope(
     for name in params {
         if is_func(name) {
             return err(
-                format!("the argument name {} is a function", py_repr(name)),
+                format!(
+                    "the argument name {} is a function{}",
+                    py_repr(name),
+                    from_function(name)
+                ),
                 line,
             );
         }
@@ -369,6 +445,18 @@ fn build_scope(
         .map(|(n, _)| n.clone())
         .filter(|n| !outer_vars.contains(n))
         .collect();
+    let mut origins = HashMap::new();
+    for n in &own {
+        let origin = if params.contains(n) {
+            (ARGUMENT, line)
+        } else if let Some(at) = found.assigned.get(n) {
+            (ASSIGNED, at)
+        } else {
+            (FOR_VARIABLE, found.loop_names.get(n).unwrap_or(0))
+        };
+        origins.insert(n.clone(), origin);
+    }
+    let function_lines = found.functions.names.iter().cloned().collect();
     let scope = Rc::new(Scope {
         variables: own,
         functions: found
@@ -380,6 +468,8 @@ fn build_scope(
         loop_variables,
         imported: false,
         owners: HashMap::new(),
+        origins,
+        function_lines,
         parent,
     });
     for def in &found.definitions {
@@ -412,19 +502,31 @@ fn check_outer_variable(name: &str, at: u32, parent: &Option<Rc<Scope>>) -> LigR
     let mut s = parent.clone();
     while let Some(scope) = s {
         if scope.loop_variables.contains(name) {
+            let other = scope
+                .origins
+                .get(name)
+                .map(|(k, l)| origin_text(k, *l))
+                .unwrap_or_default();
             return err(
                 format!(
-                    "{} is a for variable outside; outer cannot define it",
-                    py_repr(name)
+                    "{} is a for variable outside; outer cannot define it{}",
+                    py_repr(name),
+                    other
                 ),
                 at,
             );
         }
         if scope.has_function(name) {
+            let other = scope
+                .function_lines
+                .get(name)
+                .map(|l| origin_text(FUNCTION, *l))
+                .unwrap_or_default();
             return err(
                 format!(
-                    "{} is a function and cannot be assigned with =",
-                    py_repr(name)
+                    "{} is a function and cannot be assigned with ={}",
+                    py_repr(name),
+                    other
                 ),
                 at,
             );
@@ -441,7 +543,8 @@ fn check_outer_variable(name: &str, at: u32, parent: &Option<Rc<Scope>>) -> LigR
 }
 
 /// 文の並びから、この範囲で作る名前を集める（中の関数の本体には入らない）。
-fn collect<'a>(body: &'a [Stmt], found: &mut Found<'a>, active: &[String]) -> LigResult<()> {
+/// active は、外側の for の変数と、その for の行。
+fn collect<'a>(body: &'a [Stmt], found: &mut Found<'a>, active: &[(String, u32)]) -> LigResult<()> {
     for stmt in body {
         match &stmt.kind {
             StmtKind::Assign {
@@ -484,16 +587,20 @@ fn collect<'a>(body: &'a [Stmt], found: &mut Found<'a>, active: &[String]) -> Li
             } => {
                 let names: Vec<String> = key.iter().chain(std::iter::once(name)).cloned().collect();
                 for n in &names {
-                    if active.contains(n) {
+                    if let Some((_, at)) = active.iter().find(|(a, _)| a == n) {
                         return err(
-                            format!("the nested for reuses the variable {}", py_repr(n)),
+                            format!(
+                                "the nested for reuses the variable {}{}",
+                                py_repr(n),
+                                origin_text(FOR_VARIABLE, *at)
+                            ),
                             stmt.line,
                         );
                     }
                     found.loop_names.set_default(n, stmt.line);
                 }
-                let mut inner: Vec<String> = active.to_vec();
-                inner.extend(names);
+                let mut inner: Vec<(String, u32)> = active.to_vec();
+                inner.extend(names.into_iter().map(|n| (n, stmt.line)));
                 collect(body, found, &inner)?;
             }
             _ => {}
