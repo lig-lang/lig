@@ -1,0 +1,19 @@
+// s = s + t は、s を先に読み、t を計算した後で足す。ほかの変数が同じ str を
+// 持っていても、その変数は変わらない（仕様 2・3）。
+s = "ab"
+function change()
+    outer s = "zz"
+    return "c"
+s = s + change()
+print(s)
+t = "x"
+t = t + "日本"
+t = t + "y"
+u = t
+u = u + "!"
+print(t)
+print(u)
+print(tostr(count(u)))
+n = 1
+n = n + 2.5
+print(tostr(n))

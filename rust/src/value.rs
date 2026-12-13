@@ -180,6 +180,19 @@ impl LStr {
         }
     }
 
+    /// 後ろに足す（`s = s + t` をその場で行う。docs/performance.md の5章）。
+    pub fn push_str(&mut self, other: &LStr) {
+        match (&mut *self, other) {
+            (LStr::Ascii(a), LStr::Ascii(b)) => a.push_str(b),
+            (LStr::Wide(v), _) => v.extend(other.chars()),
+            (LStr::Ascii(_), LStr::Wide(_)) => {
+                let mut v: Vec<char> = self.chars().collect();
+                v.extend(other.chars());
+                *self = LStr::Wide(v);
+            }
+        }
+    }
+
     pub fn concat(&self, other: &LStr) -> LStr {
         match (self, other) {
             (LStr::Ascii(a), LStr::Ascii(b)) => {
@@ -301,6 +314,19 @@ pub fn keys(args: &[Value]) -> Option<Vec<Key>> {
 #[cfg(test)]
 mod key_tests {
     use super::*;
+
+    #[test]
+    fn push_str_keeps_characters() {
+        let mut a = LStr::from_str("ab");
+        a.push_str(&LStr::from_str("c"));
+        assert!(matches!(&a, LStr::Ascii(s) if s == "abc"));
+        a.push_str(&LStr::from_str("日本"));
+        assert_eq!(a, LStr::from_str("abc日本"));
+        assert_eq!(a.len(), 5);
+        a.push_str(&LStr::from_str("d"));
+        assert_eq!(a, LStr::from_str("abc日本d"));
+        assert_eq!(a.len(), 6);
+    }
 
     fn vec_of(items: Vec<Value>, names: Option<Vec<Option<&str>>>) -> Value {
         Value::Vec(Rc::new(VecData {

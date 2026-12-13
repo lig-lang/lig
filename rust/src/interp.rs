@@ -377,6 +377,13 @@ impl<'a> Interp<'a> {
                 call_line,
                 ..
             } => self.update(place, *func, rest, *name_line, *call_line)?,
+            Stmt::Concat {
+                place,
+                rest,
+                name_line,
+                plus_line,
+                ..
+            } => self.concat(place, rest, *name_line, *plus_line)?,
             Stmt::If {
                 branches, orelse, ..
             } => {
@@ -520,6 +527,49 @@ impl<'a> Interp<'a> {
     fn store(&self, p: &Place, v: Value) {
         let frame = self.frame.up(p.depth);
         frame.vars.borrow_mut()[p.slot] = Some(v);
+    }
+
+    /// `s = s + t`。左の s を先に読み、t を計算した後で、置き場所がまだ同じ str を
+    /// 指していれば、置き場所の分を手放してその場で足す（`update` と同じ考え方）。
+    /// str どうしでなければ、普通の `+` と同じに計算する。
+    fn concat(&mut self, place: &Place, rest: &Code, name_line: u32, plus_line: u32) -> R<()> {
+        let first = self.frame.up(place.depth).vars.borrow()[place.slot].clone();
+        let Some(mut target) = first else {
+            return Err(Fail::Lig(LigError::at(
+                format!("the variable {} has no value yet", py_repr(&place.name)),
+                name_line,
+            )));
+        };
+        // `+` の節の分を数える
+        self.frames += FRAMES_PER_NODE;
+        let other = self.value(rest);
+        self.frames -= FRAMES_PER_NODE;
+        let other = other?;
+        let frame = self.frame.up(place.depth);
+        if let (Value::Str(_), Value::Str(t)) = (&target, &other) {
+            let taken = {
+                let mut vars = frame.vars.borrow_mut();
+                if vars[place.slot]
+                    .as_ref()
+                    .is_some_and(|now| same_object(now, &target))
+                {
+                    vars[place.slot].take()
+                } else {
+                    None
+                }
+            };
+            drop(taken);
+            if let Value::Str(s) = &mut target {
+                Rc::make_mut(s).push_str(t);
+            }
+            frame.vars.borrow_mut()[place.slot] = Some(target);
+            return Ok(());
+        }
+        let result = self
+            .binary(BinOp::Add, target, other)
+            .map_err(|f| f.with_line(plus_line))?;
+        frame.vars.borrow_mut()[place.slot] = Some(result);
+        Ok(())
     }
 
     fn update(

@@ -198,6 +198,16 @@ pub enum Stmt {
         call_line: u32,
         line: u32,
     },
+    /// `s = s + t`。s がほかで使われていなければ、その場で後ろに足す（5章）。
+    /// 利用者が `+` を定義したファイルでは使わない。
+    Concat {
+        place: Place,
+        rest: Code,
+        /// 右辺の s の節の行と、`+` の節の行
+        name_line: u32,
+        plus_line: u32,
+        line: u32,
+    },
     If {
         branches: Vec<(Code, Vec<Stmt>)>,
         orelse: Option<Vec<Stmt>>,
@@ -247,6 +257,7 @@ impl Stmt {
             Stmt::Assign { line, .. }
             | Stmt::Expr { line, .. }
             | Stmt::Update { line, .. }
+            | Stmt::Concat { line, .. }
             | Stmt::If { line, .. }
             | Stmt::While { line, .. }
             | Stmt::For { line, .. }
@@ -650,13 +661,27 @@ impl Compiler<'_> {
         }
     }
 
-    /// `x = append(x, …)`・`x = set(x, …)` の形なら、その場で変える文にする。
+    /// `x = append(x, …)`・`x = set(x, …)`・`x = x + t` の形なら、その場で変える文にする。
     fn update(
         &mut self,
         name: &str,
         value: &Expr,
         line: u32,
     ) -> Result<Option<Stmt>, NotImplemented> {
+        if let ExprKind::Binary { op, left, right } = &value.kind
+            && op == "+"
+            && !names::is_reserved(name)
+            && self.defined_op("+", Fixity::Infix).is_none()
+            && matches!(&left.kind, ExprKind::Name(n) if n == name)
+        {
+            return Ok(Some(Stmt::Concat {
+                place: self.own_place(name),
+                rest: self.expr(right)?,
+                name_line: left.line,
+                plus_line: value.line,
+                line,
+            }));
+        }
         let ExprKind::Call { func, args, .. } = &value.kind else {
             return Ok(None);
         };
