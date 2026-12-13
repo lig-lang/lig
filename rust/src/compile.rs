@@ -11,7 +11,7 @@ use crate::ast::{self, Element, Expr, ExprKind, IndexArg, Program, Range, StmtKi
 use crate::builtins::Builtin;
 use crate::error::LigError;
 use crate::names;
-use crate::resolver::{Scope, Scopes, resolve};
+use crate::resolver::{Scope, Scopes, resolve, stmt_key};
 use crate::value::{LStr, SymId, Value};
 
 /// まだ Rust 版で実行できないもの（後の段階で作る）。
@@ -84,6 +84,25 @@ pub struct Place {
     pub name: Rc<str>,
 }
 
+/// 利用者の関数の名前が指すもの。depth 段外の frame で見つかり、定義の並びは、そこから
+/// 外へ chain の (さらに何段外か, 置き場所の番号) の順に集める（Python 版の definitions_of）。
+#[derive(Debug)]
+pub struct FuncName {
+    pub name: Rc<str>,
+    pub depth: usize,
+    pub chain: Vec<(usize, usize)>,
+}
+
+/// 関数の定義（`function 名前(集合…) as (名前…)`）。本体の変数の置き場所は、
+/// 引数が先頭から順に並ぶ。
+pub struct FuncCode {
+    pub sets: Vec<String>,
+    pub params: Vec<String>,
+    pub n_vars: usize,
+    pub n_funcs: usize,
+    pub body: Vec<Stmt>,
+}
+
 /// 実行の手順（式）。line は Python 版の節と同じ行。
 pub struct Code {
     pub op: Op,
@@ -95,6 +114,8 @@ pub enum Op {
     /// 集合の名前は値ではない（仕様 2）
     SetName(String),
     Local(Place),
+    /// 利用者の関数の名前（仕様 5）
+    Func(Rc<FuncName>),
     Vector(Vec<CElem>),
     Index(Box<Code>, Box<CIndex>),
     Call(Box<Code>, Vec<CElem>),
@@ -178,6 +199,24 @@ pub enum Stmt {
     Next {
         line: u32,
     },
+    /// 関数の定義を、今の範囲の slot 番目の関数に足す
+    FunctionDef {
+        slot: usize,
+        code: Rc<FuncCode>,
+        line: u32,
+    },
+    /// 1つの値だけの定義を、depth 段外の範囲の slot 番目の関数に足す
+    ValueDef {
+        depth: usize,
+        slot: usize,
+        args: Vec<CElem>,
+        value: Code,
+        line: u32,
+    },
+    Return {
+        value: Option<Code>,
+        line: u32,
+    },
 }
 
 impl Stmt {
@@ -189,6 +228,9 @@ impl Stmt {
             | Stmt::If { line, .. }
             | Stmt::While { line, .. }
             | Stmt::For { line, .. }
+            | Stmt::FunctionDef { line, .. }
+            | Stmt::ValueDef { line, .. }
+            | Stmt::Return { line, .. }
             | Stmt::Break { line }
             | Stmt::Next { line } => *line,
         }
@@ -198,13 +240,13 @@ impl Stmt {
 /// 実行前に作る表。
 pub struct Compiled {
     pub stmts: Vec<Stmt>,
-    /// ファイルの最上位の変数の数
+    /// ファイルの最上位の変数と関数の数
     pub n_vars: usize,
+    pub n_funcs: usize,
     pub sym_names: Vec<String>,
 }
 
 struct Compiler {
-    #[allow(dead_code)] // 関数の本体の範囲を引く（段階3の次の PR）
     scopes: Scopes,
     /// 今読んでいる範囲
     scope: Rc<Scope>,
@@ -228,6 +270,7 @@ pub fn compile(program: &Program) -> Result<Compiled, CompileFail> {
     Ok(Compiled {
         stmts,
         n_vars: top.variables.len(),
+        n_funcs: top.functions.len(),
         sym_names: c.sym_names,
     })
 }
@@ -239,7 +282,7 @@ fn not_yet<T>(what: &str) -> Result<T, NotImplemented> {
 /// 名前が指すもの（Python 版の eval_Name と同じ順で、見える範囲をたどって決める）。
 enum Resolved {
     Variable(Place),
-    Function,
+    Function(FuncName),
     Symbol,
 }
 
@@ -260,6 +303,41 @@ impl Compiler {
         }
     }
 
+    /// `outer 名前 = 式`：いちばん近い外側の範囲の変数（for の変数を除く）。
+    /// 実行前の検査で、見つかることを確かめている（仕様 5、#45 の7）。
+    fn outer_place(&self, name: &str) -> Place {
+        let mut depth = 1;
+        let mut s = self.scope.parent.clone();
+        while let Some(scope) = s {
+            if !scope.loop_variables.contains(name)
+                && let Some(slot) = scope.variable_slot(name)
+            {
+                return Place {
+                    depth,
+                    slot,
+                    name: Rc::from(name),
+                };
+            }
+            s = scope.parent.clone();
+            depth += 1;
+        }
+        self.own_place(name)
+    }
+
+    /// `outer 関数名(値) = 式`：いちばん近い外側の範囲の関数（仕様 5、#45 の7）。
+    fn outer_function(&self, name: &str) -> (usize, usize) {
+        let mut depth = 1;
+        let mut s = self.scope.parent.clone();
+        while let Some(scope) = s {
+            if let Some(slot) = scope.function_slot(name) {
+                return (depth, slot);
+            }
+            s = scope.parent.clone();
+            depth += 1;
+        }
+        (0, 0)
+    }
+
     fn stmt(&mut self, s: &ast::Stmt) -> Result<Stmt, NotImplemented> {
         match &s.kind {
             StmtKind::Assign {
@@ -272,7 +350,11 @@ impl Compiler {
                     return not_yet("export");
                 }
                 if *outer {
-                    return not_yet("functions");
+                    return Ok(Stmt::Assign {
+                        target: Target::Place(self.outer_place(name)),
+                        value: self.expr(value)?,
+                        line: s.line,
+                    });
                 }
                 if let Some(update) = self.update(name, value, s.line)? {
                     return Ok(update);
@@ -327,9 +409,59 @@ impl Compiler {
             }),
             StmtKind::Break => Ok(Stmt::Break { line: s.line }),
             StmtKind::Next => Ok(Stmt::Next { line: s.line }),
-            StmtKind::FunctionDef { .. } | StmtKind::ValueDef { .. } | StmtKind::Return(_) => {
-                not_yet("functions")
+            StmtKind::FunctionDef {
+                name,
+                sets,
+                params,
+                body,
+                exported,
+            } => {
+                if *exported {
+                    return not_yet("export");
+                }
+                let inner = self.scopes[&stmt_key(s)].clone();
+                let saved = std::mem::replace(&mut self.scope, inner.clone());
+                let body = self.block(body);
+                self.scope = saved;
+                Ok(Stmt::FunctionDef {
+                    slot: self.scope.function_slot(name).unwrap_or(0),
+                    code: Rc::new(FuncCode {
+                        sets: sets.clone(),
+                        params: params.clone(),
+                        n_vars: inner.variables.len(),
+                        n_funcs: inner.functions.len(),
+                        body: body?,
+                    }),
+                    line: s.line,
+                })
             }
+            StmtKind::ValueDef {
+                name,
+                args,
+                value,
+                outer,
+                ..
+            } => {
+                let (depth, slot) = if *outer {
+                    self.outer_function(name)
+                } else {
+                    (0, self.scope.function_slot(name).unwrap_or(0))
+                };
+                Ok(Stmt::ValueDef {
+                    depth,
+                    slot,
+                    args: self.elements(args)?,
+                    value: self.expr(value)?,
+                    line: s.line,
+                })
+            }
+            StmtKind::Return(value) => Ok(Stmt::Return {
+                value: match value {
+                    Some(v) => Some(self.expr(v)?),
+                    None => None,
+                },
+                line: s.line,
+            }),
             StmtKind::OperatorDef { .. } | StmtKind::OpValueDef { .. } => {
                 not_yet("user-defined operators")
             }
@@ -471,7 +603,22 @@ impl Compiler {
                 continue;
             }
             if scope.has_function(name) {
-                return Resolved::Function;
+                // 定義の並びは、見つけた範囲から外へ、その名前の関数をもつ範囲から集める
+                let mut chain = Vec::new();
+                let mut up = 0;
+                let mut t = Some(scope);
+                while let Some(sc) = t {
+                    if let Some(slot) = sc.function_slot(name) {
+                        chain.push((up, slot));
+                    }
+                    t = sc.parent.clone();
+                    up += 1;
+                }
+                return Resolved::Function(FuncName {
+                    name: Rc::from(name),
+                    depth,
+                    chain,
+                });
             }
             if let Some(slot) = scope.variable_slot(name) {
                 return Resolved::Variable(Place {
@@ -502,7 +649,7 @@ impl Compiler {
         }
         match self.resolve_name(name) {
             Resolved::Variable(place) => Ok(Op::Local(place)),
-            Resolved::Function => not_yet("functions"),
+            Resolved::Function(f) => Ok(Op::Func(Rc::new(f))),
             Resolved::Symbol => Ok(Op::Const(Value::Sym(self.sym(name)))),
         }
     }

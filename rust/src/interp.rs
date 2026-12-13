@@ -12,9 +12,11 @@ use std::io::Write;
 use std::rc::Rc;
 
 use crate::builtins::{self, Builtin, quote_str};
-use crate::compile::{BinOp, CElem, CIndex, CmpOp, Code, Compiled, Op, Place, Stmt, Target};
+use crate::compile::{
+    BinOp, CElem, CIndex, CmpOp, Code, Compiled, FuncCode, Op, Place, Stmt, Target,
+};
 use crate::error::{LigError, LigResult, py_repr};
-use crate::frame::Frame;
+use crate::frame::{Def, Frame, FuncRef};
 use crate::num::{self, Num};
 use crate::rng::LigRandom;
 use crate::value::{LStr, Value, VecData, equal};
@@ -67,6 +69,7 @@ enum Flow {
     Normal,
     Break,
     Next,
+    Return(Value),
 }
 
 pub struct Interp<'a> {
@@ -85,7 +88,7 @@ impl<'a> Interp<'a> {
         Interp {
             out,
             flush_each,
-            frame: Frame::new(0, None),
+            frame: Frame::new(0, 0, None),
             sym_names: Vec::new(),
             frames: BASE_FRAMES,
             random: LigRandom::new(),
@@ -93,7 +96,7 @@ impl<'a> Interp<'a> {
     }
 
     pub fn run(&mut self, compiled: Compiled) -> LigResult<()> {
-        self.frame = Frame::new(compiled.n_vars, None);
+        self.frame = Frame::new(compiled.n_vars, compiled.n_funcs, None);
         self.sym_names = compiled.sym_names;
         match self.execute_block(&compiled.stmts) {
             Ok(_) => Ok(()),
@@ -176,8 +179,10 @@ impl<'a> Interp<'a> {
                 if !truth(&v).map_err(|e| with_line(e, condition.line))? {
                     break;
                 }
-                if let Flow::Break = self.execute_block(body)? {
-                    break;
+                match self.execute_block(body)? {
+                    Flow::Break => break,
+                    Flow::Return(v) => return Ok(Flow::Return(v)),
+                    _ => {}
                 }
             },
             Stmt::For {
@@ -186,7 +191,31 @@ impl<'a> Interp<'a> {
                 iterable,
                 body,
                 ..
-            } => self.execute_for(*key, *name, iterable, body)?,
+            } => return self.execute_for(*key, *name, iterable, body),
+            Stmt::FunctionDef { slot, code, .. } => {
+                // 定義の文を実行した時点で有効になる（仕様 5）
+                self.frame.defs.borrow_mut()[*slot].push(Def::Func(code.clone()));
+            }
+            Stmt::ValueDef {
+                depth,
+                slot,
+                args,
+                value,
+                ..
+            } => {
+                // 左辺の引数も右辺も、その場で計算する（仕様 5）
+                let args = self.vector(args)?;
+                let result = self.value(value)?;
+                self.frame.up(*depth).defs.borrow_mut()[*slot]
+                    .push(Def::Value(args.items.into(), result));
+            }
+            Stmt::Return { value, .. } => {
+                let v = match value {
+                    Some(v) => self.value(v)?,
+                    None => Value::Nothing,
+                };
+                return Ok(Flow::Return(v));
+            }
             Stmt::Break { .. } => return Ok(Flow::Break),
             Stmt::Next { .. } => return Ok(Flow::Next),
         }
@@ -200,7 +229,7 @@ impl<'a> Interp<'a> {
         name: usize,
         iterable: &Code,
         body: &[Stmt],
-    ) -> R<()> {
+    ) -> R<Flow> {
         let target = self.value(iterable)?;
         let count = match &target {
             Value::Vec(v) => v.items.len(),
@@ -212,7 +241,7 @@ impl<'a> Interp<'a> {
                 )));
             }
         };
-        let mut result = Ok(());
+        let mut result = Ok(Flow::Normal);
         for i in 0..count {
             let (k, item) = match &target {
                 Value::Vec(v) => {
@@ -238,6 +267,10 @@ impl<'a> Interp<'a> {
             }
             match self.execute_block(body) {
                 Ok(Flow::Break) => break,
+                Ok(Flow::Return(v)) => {
+                    result = Ok(Flow::Return(v));
+                    break;
+                }
                 Ok(_) => {}
                 Err(e) => {
                     result = Err(e);
@@ -362,6 +395,19 @@ impl<'a> Interp<'a> {
                 py_repr(name)
             )),
             Op::Local(place) => self.load(place),
+            Op::Func(name) => {
+                let r = FuncRef {
+                    frame: self.frame.up(name.depth),
+                    name: name.clone(),
+                };
+                if !r.has_definitions() {
+                    return err(format!(
+                        "the function {} is not defined yet",
+                        py_repr(&name.name)
+                    ));
+                }
+                Ok(Value::Func(Rc::new(r)))
+            }
             Op::Vector(elements) => Ok(Value::Vec(Rc::new(self.vector(elements)?))),
             Op::Index(target, index) => self.index(target, index),
             Op::Call(func, args) => {
@@ -648,7 +694,7 @@ impl<'a> Interp<'a> {
                 }
                 Ok(Value::str(x.repeat(count as usize)))
             }
-            (Value::Builtin(_), _) if op == BinOp::Mul => match b {
+            (Value::Builtin(_) | Value::Func(_), _) if op == BinOp::Mul => match b {
                 Value::Vec(args) => {
                     let args = Rc::try_unwrap(args).unwrap_or_else(|rc| (*rc).clone());
                     self.call(a, args)
@@ -691,6 +737,9 @@ impl<'a> Interp<'a> {
     }
 
     fn call(&mut self, func: Value, args: VecData) -> R<Value> {
+        if let Value::Func(f) = &func {
+            return self.call_user(f, args);
+        }
         let Value::Builtin(b) = func else {
             return err(format!("cannot call {}", func.type_name()));
         };
@@ -731,6 +780,78 @@ impl<'a> Interp<'a> {
             }
         }
         self.call_builtin(b, positional, named)
+    }
+
+    /// 定義を選んで呼ぶ（仕様 5、#45 の1）。
+    ///
+    /// まず1つの値だけの定義から値がぴったり合うものを、なければ集合で受ける定義
+    /// から集合が合うものを、それぞれ先に定義したもの（内側の範囲から）から探す。
+    fn call_user(&mut self, f: &FuncRef, args: VecData) -> R<Value> {
+        let mut positional = Vec::with_capacity(args.items.len());
+        let mut named: Vec<(Rc<LStr>, Value)> = Vec::new();
+        let names = args.names;
+        for (i, item) in args.items.into_iter().enumerate() {
+            match names.as_ref().and_then(|n| n[i].clone()) {
+                None => {
+                    if !named.is_empty() {
+                        return err("arguments without names must come before named ones");
+                    }
+                    positional.push(item);
+                }
+                Some(name) => named.push((name, item)),
+            }
+        }
+        let definitions = f.definitions();
+        if named.is_empty() {
+            for (d, _) in &definitions {
+                if let Def::Value(values, result) = d
+                    && values.len() == positional.len()
+                    && positional
+                        .iter()
+                        .zip(values.iter())
+                        .all(|(a, b)| equal(a, b))
+                {
+                    return Ok(result.clone());
+                }
+            }
+        }
+        for (d, frame) in &definitions {
+            let Def::Func(code) = d else {
+                continue;
+            };
+            if let Some(bound) = bind(code, &positional, &named) {
+                return self.invoke(code, frame, bound);
+            }
+        }
+        let mut shown: Vec<String> = positional
+            .iter()
+            .map(|v| v.type_name().to_string())
+            .collect();
+        for (k, v) in &named {
+            shown.push(format!("{}: {}", quote_str(k), v.type_name()));
+        }
+        err(format!(
+            "no definition of {} matches ({})",
+            f.name.name,
+            shown.join(", ")
+        ))
+    }
+
+    fn invoke(&mut self, code: &FuncCode, outer: &Rc<Frame>, bound: Vec<Value>) -> R<Value> {
+        let frame = Frame::new(code.n_vars, code.n_funcs, Some(outer.clone()));
+        {
+            let mut vars = frame.vars.borrow_mut();
+            for (slot, v) in bound.into_iter().enumerate() {
+                vars[slot] = Some(v);
+            }
+        }
+        let saved = std::mem::replace(&mut self.frame, frame);
+        let r = self.execute_block(&code.body);
+        self.frame = saved;
+        match r? {
+            Flow::Return(v) => Ok(v),
+            _ => Ok(Value::Nothing),
+        }
     }
 
     fn call_builtin(
@@ -1058,7 +1179,7 @@ impl<'a> Interp<'a> {
 
     /// sort・min・max は値を1つだけ受け取る。関数を名前なしで渡したら "key": を勧める（#46 A2）。
     fn key_arity(&self, name: &str, args: &[Value]) -> R<()> {
-        if args.len() == 2 && matches!(args[1], Value::Builtin(_)) {
+        if args.len() == 2 && matches!(args[1], Value::Builtin(_) | Value::Func(_)) {
             return err(format!(
                 "{name}: pass the function by name, e.g. {name}(v, \"key\": f)"
             ));
@@ -1079,7 +1200,7 @@ impl<'a> Interp<'a> {
             }
             return Ok(items.to_vec());
         };
-        if !matches!(f, Value::Builtin(_)) {
+        if !matches!(f, Value::Builtin(_) | Value::Func(_)) {
             return err(format!(
                 "{name}: \"key\" must be func, got {}",
                 f.type_name()
@@ -1135,11 +1256,41 @@ impl<'a> Interp<'a> {
                 }
                 format!("[{}]", parts.join(", "))
             }
-            Value::Builtin(_) | Value::Nothing => {
+            Value::Builtin(_) | Value::Func(_) | Value::Nothing => {
                 return Err(LigError::new("tostr: a func cannot be converted to str"));
             }
         })
     }
+}
+
+/// 引数を as の名前に当てはめる。数・名前・集合が合わなければ None。
+/// 返す値は、引数の名前の順（本体の置き場所の番号の順）に並ぶ。
+fn bind(code: &FuncCode, positional: &[Value], named: &[(Rc<LStr>, Value)]) -> Option<Vec<Value>> {
+    let n = code.params.len();
+    if positional.len() + named.len() != n {
+        return None;
+    }
+    let mut bound: Vec<Option<Value>> = vec![None; n];
+    for (i, v) in positional.iter().enumerate() {
+        bound[i] = Some(v.clone());
+    }
+    for (name, v) in named {
+        let name = name.to_string_lossless();
+        let i = code.params.iter().position(|p| *p == name)?;
+        if bound[i].is_some() {
+            return None;
+        }
+        bound[i] = Some(v.clone());
+    }
+    let mut out = Vec::with_capacity(n);
+    for (b, set) in bound.into_iter().zip(&code.sets) {
+        let v = b?;
+        if v.type_name() != set {
+            return None;
+        }
+        out.push(v);
+    }
+    Some(out)
 }
 
 /// 条件に使える値は bool と、整数の 0・1 だけ（仕様 7）。
@@ -1303,5 +1454,63 @@ mod tests {
             .unwrap();
         assert_eq!(e, None);
         assert_eq!(out, "ok\n");
+    }
+
+    #[test]
+    fn functions_choose_definitions() {
+        let (out, e) = run(concat!(
+            "function fact(num) as (n)\n    return n * fact(n - 1)\nfact(0) = 1\n",
+            "function show(num) as (n)\n    return \"num\"\n",
+            "function show(str) as (s)\n    return \"str\"\n",
+            "print(tostr([fact(5), show(1), show(\"a\"), show(\"s\": \"b\")]))\n",
+            "print(tostr(sort([3, 1, 2], \"key\": show)))\n",
+        ));
+        assert_eq!(e, None);
+        assert_eq!(out, "[120, \"num\", \"str\", \"str\"]\n[3, 1, 2]\n");
+        let (_, e) = run("function f(num) as (n)\n    return n\nprint(tostr(f(\"a\")))\n");
+        assert_eq!(
+            e.as_deref(),
+            Some("no definition of f matches (str) (line 3)")
+        );
+        let (_, e) = run("print(tostr(f(1)))\nfunction f(num) as (n)\n    return n\n");
+        assert_eq!(
+            e.as_deref(),
+            Some("the function 'f' is not defined yet (line 1)")
+        );
+    }
+
+    #[test]
+    fn outer_and_closures() {
+        let (out, e) = run(concat!(
+            "total = 0\nfunction add(num) as (n)\n    outer total = total + n\n",
+            "function fib(num) as (n)\n    r = fib(n - 1) + fib(n - 2)\n    outer fib(n) = r\n    return r\n",
+            "fib(0) = 0\nfib(1) = 1\n",
+            "for i in [1, 2, 3]\n    add(i)\n",
+            "function make(num) as (k)\n    function get() as ()\n        return k\n    return get\n",
+            "g = make(7)\nprint(tostr([total, fib(60), g(), g == g, make(1) == make(1)]))\n",
+        ));
+        assert_eq!(e, None);
+        assert_eq!(out, "[6, 1548008755920, 7, true, false]\n");
+    }
+
+    #[test]
+    fn deep_recursion() {
+        // 少なくとも1万段までは動き、超えたら Error（仕様 5、AGENTS.md）
+        let src = concat!(
+            "function down(num) as (n)\n    if n == 0\n        return 0\n",
+            "    return down(n - 1) + 1\nprint(tostr(down(10000)))\n",
+            "function f(num) as (n)\n    return f(n + 1)\nf(0)\n",
+        );
+        let (out, e) = std::thread::Builder::new()
+            .stack_size(4 << 30)
+            .spawn(move || run(src))
+            .unwrap()
+            .join()
+            .unwrap();
+        assert_eq!(out, "10000\n");
+        assert_eq!(
+            e.as_deref(),
+            Some("the program is nested too deeply (line 7)")
+        );
     }
 }
