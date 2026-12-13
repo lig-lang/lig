@@ -45,7 +45,10 @@ cases/numbers/real_rounding_error
 cases/numbers/real_seed
 cases/numbers/real_toward_zero
 cases/numbers/round_half_away
+cases/numbers/shortest_nearest
 cases/numbers/sum_kinds
+cases/numbers/sum_order
+cases/numbers/sum_overflow_before_real
 cases/numbers/tonum_kinds
 cases/numbers/tostr_digits
 cases/numbers/tostr_real_form
