@@ -1,0 +1,5 @@
+comparison (vec) below (vec) as (a, b)
+    return false
+[] below [] = true
+print(tostr([] below []))
+print(tostr([1] below [2]))

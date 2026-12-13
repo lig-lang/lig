@@ -1,0 +1,9 @@
+calls = 0
+comparison (num) before (num) as (a, b)
+    return a < b
+function middle()
+    outer calls = calls + 1
+    return 3
+print(tostr(1 before middle() < 4))
+print(tostr(5 before middle() < (1 / 0)))
+print(tostr(calls))
