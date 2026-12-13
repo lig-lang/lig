@@ -24,6 +24,12 @@ pub enum CompileFail {
     NotImplemented(NotImplemented),
 }
 
+impl From<LigError> for CompileFail {
+    fn from(e: LigError) -> Self {
+        CompileFail::Lig(e)
+    }
+}
+
 impl From<NotImplemented> for CompileFail {
     fn from(n: NotImplemented) -> Self {
         CompileFail::NotImplemented(n)
@@ -99,6 +105,9 @@ pub struct FuncName {
 /// 関数の定義（`function 名前(集合…) as (名前…)`）。本体の変数の置き場所は、
 /// 引数が先頭から順に並ぶ。
 pub struct FuncCode {
+    /// この定義を書いたファイル（実行するファイルの番号。仕様 11）
+    pub module: usize,
+    pub exported: bool,
     pub sets: Vec<String>,
     pub params: Vec<String>,
     pub n_vars: usize,
@@ -117,6 +126,12 @@ pub enum Op {
     /// 集合の名前は値ではない（仕様 2）
     SetName(String),
     Local(Place),
+    /// 読み込んだファイルが export した変数。読むたびに、そのファイルの今の値を見る（仕様 11）
+    Imported {
+        module: usize,
+        slot: usize,
+        name: Rc<str>,
+    },
     /// 利用者の関数の名前（仕様 5）
     Func(Rc<FuncName>),
     Vector(Vec<CElem>),
@@ -269,10 +284,46 @@ pub struct Compiled {
     /// ファイルの最上位の変数と関数の数
     pub n_vars: usize,
     pub n_funcs: usize,
-    pub sym_names: Vec<String>,
+    /// ファイルの最上位の見える範囲（読み込む側が、export した名前の置き場所を引く）
+    pub top: Rc<Scope>,
+    /// 読み込んだ関数の名前（読み込んだ名前の frame の置き場所の順）
+    pub imported_functions: Vec<String>,
 }
 
-struct Compiler {
+/// 記号の名前の表。ファイルをまたいで同じ番号にする（記号は名前で比べるため）。
+#[derive(Default)]
+pub struct Symbols {
+    ids: HashMap<String, SymId>,
+    pub names: Vec<String>,
+}
+
+impl Symbols {
+    fn id(&mut self, name: &str) -> SymId {
+        if let Some(id) = self.ids.get(name) {
+            return *id;
+        }
+        let id = self.names.len() as SymId;
+        self.ids.insert(name.to_string(), id);
+        self.names.push(name.to_string());
+        id
+    }
+}
+
+/// 読み込んだファイルの名前（仕様 11）。
+pub struct ImportCtx {
+    /// このファイルの番号
+    pub module: usize,
+    /// 読み込んだ名前の範囲（最上位のさらに外側）
+    pub scope: Rc<Scope>,
+    /// 読み込んだ変数の名前 → (export したファイルの番号, その最上位の置き場所)
+    pub var_homes: HashMap<String, (usize, usize)>,
+    /// 読み込んだファイルの演算子のうち、このファイルで使えるもの
+    pub op_keys: Vec<(String, Fixity)>,
+}
+
+struct Compiler<'a> {
+    module: usize,
+    var_homes: &'a HashMap<String, (usize, usize)>,
     scopes: Scopes,
     /// 今読んでいる範囲
     scope: Rc<Scope>,
@@ -281,25 +332,31 @@ struct Compiler {
     op_keys: Vec<(String, Fixity)>,
     /// ファイルの中で定義（または1つの値だけの定義）がある演算子
     op_defined: Vec<bool>,
-    syms: HashMap<String, SymId>,
-    sym_names: Vec<String>,
+    syms: &'a mut Symbols,
 }
 
-pub fn compile(program: &Program) -> Result<Compiled, CompileFail> {
-    if !program.imports.is_empty() {
-        return Err(NotImplemented("import".into()).into());
-    }
+pub fn compile(
+    program: &Program,
+    ctx: &ImportCtx,
+    syms: &mut Symbols,
+) -> Result<Compiled, CompileFail> {
     // 実行前の検査（Python 版の resolver）。Error なら、何も実行しない。
-    let (top, scopes) = resolve(&program.body).map_err(CompileFail::Lig)?;
+    let (top, scopes) = resolve(&program.body, ctx.scope.clone()).map_err(CompileFail::Lig)?;
     let mut c = Compiler {
+        module: ctx.module,
+        var_homes: &ctx.var_homes,
         scopes,
         scope: top.clone(),
         op_ids: HashMap::new(),
         op_keys: Vec::new(),
         op_defined: Vec::new(),
-        syms: HashMap::new(),
-        sym_names: Vec::new(),
+        syms,
     };
+    // 読み込んだ演算子も、この表の番号で使う（実行前に登録する。仕様 11）
+    for (symbol, fixity) in &ctx.op_keys {
+        let id = c.op_id(symbol, *fixity);
+        c.op_defined[id] = true;
+    }
     // 演算子は、使う式より先に表の番号を決める（実行前にまとめて登録する。仕様 6）
     for s in &program.body {
         if let StmtKind::OperatorDef { symbol, fixity, .. }
@@ -317,7 +374,8 @@ pub fn compile(program: &Program) -> Result<Compiled, CompileFail> {
         stmts,
         n_vars: top.variables.len(),
         n_funcs: top.functions.len(),
-        sym_names: c.sym_names,
+        imported_functions: ctx.scope.functions.clone(),
+        top,
     })
 }
 
@@ -329,10 +387,11 @@ fn not_yet<T>(what: &str) -> Result<T, NotImplemented> {
 enum Resolved {
     Variable(Place),
     Function(FuncName),
+    Imported(usize, usize),
     Symbol,
 }
 
-impl Compiler {
+impl Compiler<'_> {
     fn block(&mut self, body: &[ast::Stmt]) -> Result<Vec<Stmt>, NotImplemented> {
         let mut out = Vec::with_capacity(body.len());
         for s in body {
@@ -380,11 +439,8 @@ impl Compiler {
                     body,
                     exported,
                 } => {
-                    if *exported {
-                        return not_yet("export");
-                    }
                     let id = self.op_id(symbol, *fixity);
-                    let code = self.function_code(s, sets, params, body)?;
+                    let code = self.function_code(s, sets, params, body, *exported)?;
                     out.push(OpReg::Func {
                         id,
                         code,
@@ -422,12 +478,15 @@ impl Compiler {
         sets: &[String],
         params: &[String],
         body: &[ast::Stmt],
+        exported: bool,
     ) -> Result<Rc<FuncCode>, NotImplemented> {
         let inner = self.scopes[&stmt_key(s)].clone();
         let saved = std::mem::replace(&mut self.scope, inner.clone());
         let body = self.block(body);
         self.scope = saved;
         Ok(Rc::new(FuncCode {
+            module: self.module,
+            exported,
             sets: sets.to_vec(),
             params: params.to_vec(),
             n_vars: inner.variables.len(),
@@ -482,14 +541,8 @@ impl Compiler {
     fn stmt(&mut self, s: &ast::Stmt) -> Result<Stmt, NotImplemented> {
         match &s.kind {
             StmtKind::Assign {
-                name,
-                value,
-                exported,
-                outer,
+                name, value, outer, ..
             } => {
-                if *exported {
-                    return not_yet("export");
-                }
                 if *outer {
                     return Ok(Stmt::Assign {
                         target: Target::Place(self.outer_place(name)),
@@ -557,10 +610,7 @@ impl Compiler {
                 body,
                 exported,
             } => {
-                if *exported {
-                    return not_yet("export");
-                }
-                let code = self.function_code(s, sets, params, body)?;
+                let code = self.function_code(s, sets, params, body, *exported)?;
                 Ok(Stmt::FunctionDef {
                     slot: self.scope.function_slot(name).unwrap_or(0),
                     code,
@@ -650,13 +700,7 @@ impl Compiler {
     }
 
     fn sym(&mut self, name: &str) -> SymId {
-        if let Some(id) = self.syms.get(name) {
-            return *id;
-        }
-        let id = self.sym_names.len() as SymId;
-        self.syms.insert(name.to_string(), id);
-        self.sym_names.push(name.to_string());
-        id
+        self.syms.id(name)
     }
 
     fn expr(&mut self, e: &Expr) -> Result<Code, NotImplemented> {
@@ -779,6 +823,12 @@ impl Compiler {
                     chain,
                 });
             }
+            if scope.imported
+                && scope.has_variable(name)
+                && let Some(&(module, slot)) = self.var_homes.get(name)
+            {
+                return Resolved::Imported(module, slot);
+            }
             if let Some(slot) = scope.variable_slot(name) {
                 return Resolved::Variable(Place {
                     depth,
@@ -809,6 +859,11 @@ impl Compiler {
         match self.resolve_name(name) {
             Resolved::Variable(place) => Ok(Op::Local(place)),
             Resolved::Function(f) => Ok(Op::Func(Rc::new(f))),
+            Resolved::Imported(module, slot) => Ok(Op::Imported {
+                module,
+                slot,
+                name: Rc::from(name),
+            }),
             Resolved::Symbol => Ok(Op::Const(Value::Sym(self.sym(name)))),
         }
     }

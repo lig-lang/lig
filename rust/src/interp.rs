@@ -8,6 +8,7 @@
 //! 段階3の途中：制御構文まで実行する。関数・演算子の定義・入出力・import を使う
 //! プログラムは、「まだ実行しない」として扱う。
 
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::rc::Rc;
 
@@ -82,15 +83,41 @@ pub struct Interp<'a> {
     /// 今実行している範囲の frame
     frame: Rc<Frame>,
     sym_names: Vec<String>,
-    /// 演算子の表：番号 → (記号, 置き方) と、登録した定義の並び（書いた順）
-    op_keys: Vec<(String, Fixity)>,
-    operators: Vec<Vec<Def>>,
-    /// ファイルの最上位の frame。演算子の本体の外側になる（仕様 6）
-    top: Rc<Frame>,
+    /// ファイルごとの実行時の状態（仕様 11）。current は今実行しているファイル
+    modules: Vec<ModuleRt>,
+    current: usize,
     frames: usize,
     random: LigRandom,
     /// args() が返す、起動するときに渡された引数（仕様 9）
     args: Vec<String>,
+}
+
+/// 1つのファイルの実行時の状態。
+struct ModuleRt {
+    /// Error に示すファイルの名前（起動したファイルは None）
+    name: Option<String>,
+    /// ファイルの最上位の frame。演算子の本体の外側になる（仕様 6）
+    top: Rc<Frame>,
+    /// 演算子の表：番号 → (記号, 置き方) と、登録した定義の並び（書いた順）
+    op_keys: Vec<(String, Fixity)>,
+    operators: Vec<Vec<Def>>,
+    /// 読み込んだファイルの演算子の定義（import した順。仕様 11）
+    imported_ops: Vec<Vec<Def>>,
+    /// 直接読み込んだファイルにあるが export していない関数 → そのファイル
+    not_exported: HashMap<String, String>,
+    /// 最上位の関数の名前（置き場所の順）
+    functions: Vec<String>,
+}
+
+/// 実行するファイル（読み込まれたファイルから、import した順。仕様 11）。
+pub struct ModuleCode {
+    pub name: Option<String>,
+    pub compiled: Compiled,
+    /// 直接読み込んだファイルの番号（import した順）
+    pub imports: Vec<usize>,
+    pub not_exported: HashMap<String, String>,
+    /// 読み込んだ演算子のうち、語の名前で、このファイルで使えるもの
+    pub imported_operator_names: HashSet<String>,
 }
 
 /// 実行の終わり方。
@@ -106,9 +133,8 @@ impl<'a> Interp<'a> {
             flush_each,
             frame: Frame::new(0, 0, None),
             sym_names: Vec::new(),
-            op_keys: Vec::new(),
-            operators: Vec::new(),
-            top: Frame::new(0, 0, None),
+            modules: Vec::new(),
+            current: 0,
             frames: BASE_FRAMES,
             random: LigRandom::new(),
             args: Vec::new(),
@@ -120,22 +146,94 @@ impl<'a> Interp<'a> {
         self
     }
 
-    pub fn run(&mut self, compiled: Compiled) -> LigResult<Finish> {
-        self.frame = Frame::new(compiled.n_vars, compiled.n_funcs, None);
-        self.top = self.frame.clone();
-        self.sym_names = compiled.sym_names;
-        self.operators = vec![Vec::new(); compiled.op_keys.len()];
-        self.op_keys = compiled.op_keys;
-        let result = self
-            .register_operators(&compiled.op_regs)
-            .and_then(|_| self.execute_block(&compiled.stmts));
-        match result {
-            Ok(_) => Ok(Finish::Done),
-            Err(Fail::Exit(code)) => Ok(Finish::Exit(code)),
-            Err(Fail::Lig(e)) => Err(e),
-            // 文の所で行番号付きの Error にしているので、ここには来ない
-            Err(Fail::Deep) => Err(LigError::new("the program is nested too deeply")),
+    /// すべてのファイルを、並んだ順に実行する。sym_names は記号の名前の表（ファイル共通）。
+    pub fn run(&mut self, modules: Vec<ModuleCode>, sym_names: Vec<String>) -> LigResult<Finish> {
+        self.sym_names = sym_names;
+        for (i, module) in modules.into_iter().enumerate() {
+            match self.run_module(i, module) {
+                Ok(()) => {}
+                Err(Fail::Exit(code)) => return Ok(Finish::Exit(code)),
+                Err(Fail::Lig(e)) => return Err(e),
+                // 文の所で行番号付きの Error にしているので、ここには来ない
+                Err(Fail::Deep) => return Err(LigError::new("the program is nested too deeply")),
+            }
         }
+        Ok(Finish::Done)
+    }
+
+    fn m(&self) -> &ModuleRt {
+        &self.modules[self.current]
+    }
+
+    /// Error に、どのファイルの何行目かを入れる（いちばん内側で一度だけ）。
+    fn locate(&self, f: Fail, line: u32) -> Fail {
+        match f {
+            Fail::Lig(mut e) => {
+                e.locate(Some(line), self.m().name.as_deref());
+                Fail::Lig(e)
+            }
+            Fail::Deep => {
+                let mut e = LigError::at("the program is nested too deeply", line);
+                e.locate(None, self.m().name.as_deref());
+                Fail::Lig(e)
+            }
+            exit => exit,
+        }
+    }
+
+    fn run_module(&mut self, index: usize, module: ModuleCode) -> R<()> {
+        let compiled = module.compiled;
+        // 直接読み込んだファイルが export した関数の定義を集める（仕様 11）
+        let imported = Frame::new(0, compiled.imported_functions.len(), None);
+        for (slot, name) in compiled.imported_functions.iter().enumerate() {
+            for &child in &module.imports {
+                let c = &self.modules[child];
+                let Some(cs) = c.functions.iter().position(|f| f == name) else {
+                    continue;
+                };
+                let defs = c.top.defs.borrow()[cs].clone();
+                for d in exported_definitions(&defs) {
+                    let d = match d {
+                        Def::Func(code, None) => Def::Func(code, Some(c.top.clone())),
+                        other => other,
+                    };
+                    imported.defs.borrow_mut()[slot].push(d);
+                }
+            }
+        }
+        let top = Frame::new(compiled.n_vars, compiled.n_funcs, Some(imported));
+        // 読み込んだ演算子を、import した順に、その中の定義順で並べる（仕様 11）
+        let mut imported_ops = vec![Vec::new(); compiled.op_keys.len()];
+        for (id, (symbol, fixity)) in compiled.op_keys.iter().enumerate() {
+            let symbol_op = crate::lexer::SYMBOL_OPERATORS.contains(&symbol.as_str());
+            if !symbol_op && !module.imported_operator_names.contains(symbol) {
+                continue; // 先のファイルの変数や関数に隠れた語の演算子（#36）
+            }
+            for &child in &module.imports {
+                let c = &self.modules[child];
+                if let Some(cid) = c
+                    .op_keys
+                    .iter()
+                    .position(|k| k.0 == *symbol && k.1 == *fixity)
+                {
+                    imported_ops[id].extend(exported_definitions(&c.operators[cid]));
+                }
+            }
+        }
+        self.modules.push(ModuleRt {
+            name: module.name,
+            top: top.clone(),
+            operators: vec![Vec::new(); compiled.op_keys.len()],
+            op_keys: compiled.op_keys,
+            imported_ops,
+            not_exported: module.not_exported,
+            functions: compiled.top.functions.clone(),
+        });
+        self.current = index;
+        self.frame = top;
+        self.register_operators(&compiled.op_regs)?;
+        self.execute_block(&compiled.stmts)?;
+        Ok(())
     }
 
     /// 演算子の定義を、実行前に書いた順にまとめて登録する（仕様 6）。
@@ -145,10 +243,7 @@ impl<'a> Interp<'a> {
             let line = match reg {
                 OpReg::Func { line, .. } | OpReg::Value { line, .. } => *line,
             };
-            self.register(reg).map_err(|f| match f {
-                Fail::Deep => Fail::Lig(LigError::at("the program is nested too deeply", line)),
-                lig => lig.with_line(line),
-            })?;
+            self.register(reg).map_err(|f| self.locate(f, line))?;
         }
         Ok(Flow::Normal)
     }
@@ -156,7 +251,7 @@ impl<'a> Interp<'a> {
     fn register(&mut self, reg: &OpReg) -> R<()> {
         match reg {
             OpReg::Func { id, code, .. } => {
-                let (symbol, fixity) = &self.op_keys[*id];
+                let (symbol, fixity) = &self.m().op_keys[*id];
                 let sets: Vec<&str> = code.sets.iter().map(String::as_str).collect();
                 if builtin_handles(symbol, *fixity, &sets) {
                     return err(format!(
@@ -164,7 +259,8 @@ impl<'a> Interp<'a> {
                         sets.join(", ")
                     ));
                 }
-                self.operators[*id].push(Def::Func(code.clone()));
+                let current = self.current;
+                self.modules[current].operators[*id].push(Def::Func(code.clone(), None));
             }
             OpReg::Value {
                 id,
@@ -176,7 +272,7 @@ impl<'a> Interp<'a> {
                 for o in operands {
                     values.push(self.value(o)?);
                 }
-                let (symbol, fixity) = &self.op_keys[*id];
+                let (symbol, fixity) = &self.m().op_keys[*id];
                 let types: Vec<&str> = values.iter().map(Value::type_name).collect();
                 if builtin_handles(symbol, *fixity, &types) {
                     return err(format!(
@@ -191,14 +287,16 @@ impl<'a> Interp<'a> {
                         result.type_name()
                     ));
                 }
-                self.operators[*id].push(Def::Value(values.into(), result));
+                let current = self.current;
+                self.modules[current].operators[*id].push(Def::Value(values.into(), result));
             }
         }
         Ok(())
     }
 
     fn has_operator(&self, id: Option<usize>) -> Option<usize> {
-        id.filter(|&i| !self.operators[i].is_empty())
+        let m = self.m();
+        id.filter(|&i| !m.operators[i].is_empty() || !m.imported_ops[i].is_empty())
     }
 
     /// 利用者の演算子の定義を選んで使う（仕様 6、#45 の1）。
@@ -206,7 +304,10 @@ impl<'a> Interp<'a> {
     /// まず1つの値だけの定義から値がぴったり合うものを、なければ集合で受ける定義
     /// から集合が合うものを、それぞれ先に定義したものから探す。
     fn call_operator(&mut self, id: usize, operands: Vec<Value>) -> R<Value> {
-        let definitions = self.operators[id].clone();
+        // 自分のファイルの定義、次に読み込んだファイルの定義（仕様 11）
+        let m = self.m();
+        let mut definitions = m.operators[id].clone();
+        definitions.extend(m.imported_ops[id].iter().cloned());
         for d in &definitions {
             if let Def::Value(values, result) = d
                 && values.len() == operands.len()
@@ -216,15 +317,16 @@ impl<'a> Interp<'a> {
             }
         }
         for d in &definitions {
-            let Def::Func(code) = d else {
+            let Def::Func(code, _) = d else {
                 continue;
             };
             if let Some(bound) = bind(code, &operands, &[]) {
-                let top = self.top.clone();
+                // 本体は、定義を書いたファイルの最上位を外側として実行する
+                let top = self.modules[code.module].top.clone();
                 return self.invoke(code, &top, bound);
             }
         }
-        let (symbol, fixity) = &self.op_keys[id];
+        let (symbol, fixity) = &self.m().op_keys[id];
         let shown: Vec<&str> = operands.iter().map(Value::type_name).collect();
         err(format!(
             "no definition of the {} operator {symbol} matches ({})",
@@ -248,17 +350,7 @@ impl<'a> Interp<'a> {
     fn execute(&mut self, s: &Stmt) -> R<Flow> {
         match self.execute_inner(s) {
             Ok(flow) => Ok(flow),
-            Err(Fail::Lig(mut e)) => {
-                if e.line.is_none() {
-                    e.line = Some(s.line());
-                }
-                Err(Fail::Lig(e))
-            }
-            Err(Fail::Deep) => Err(Fail::Lig(LigError::at(
-                "the program is nested too deeply",
-                s.line(),
-            ))),
-            Err(exit) => Err(exit),
+            Err(f) => Err(self.locate(f, s.line())),
         }
     }
 
@@ -322,7 +414,7 @@ impl<'a> Interp<'a> {
             } => return self.execute_for(*key, *name, iterable, body),
             Stmt::FunctionDef { slot, code, .. } => {
                 // 定義の文を実行した時点で有効になる（仕様 5）
-                self.frame.defs.borrow_mut()[*slot].push(Def::Func(code.clone()));
+                self.frame.defs.borrow_mut()[*slot].push(Def::Func(code.clone(), None));
             }
             Stmt::ValueDef {
                 depth,
@@ -547,6 +639,12 @@ impl<'a> Interp<'a> {
                 py_repr(name)
             )),
             Op::Local(place) => self.load(place),
+            Op::Imported { module, slot, name } => {
+                match &self.modules[*module].top.vars.borrow()[*slot] {
+                    Some(v) => Ok(v.clone()),
+                    None => err(format!("the variable {} has no value yet", py_repr(name))),
+                }
+            }
             Op::Func(name) => {
                 let r = FuncRef {
                     frame: self.frame.up(name.depth),
@@ -887,7 +985,7 @@ impl<'a> Interp<'a> {
         if !matches!(op, CmpOp::Eq | CmpOp::Ne)
             && let Some(i) = self.has_operator(id)
         {
-            let symbol = self.op_keys[i].0.clone();
+            let symbol = self.m().op_keys[i].0.clone();
             if !builtin_handles(&symbol, Fixity::Comparison, &[a.type_name(), b.type_name()]) {
                 // comparison で定義した比較は、必ず bool を返す（仕様 6）
                 let result = self.call_operator(i, vec![a.clone(), b.clone()])?;
@@ -905,7 +1003,7 @@ impl<'a> Interp<'a> {
                 "cannot compare {} and {} with {}",
                 a.type_name(),
                 b.type_name(),
-                self.op_keys[i].0
+                self.m().op_keys[i].0
             ));
         }
         self.compare(op, a, b)
@@ -939,6 +1037,12 @@ impl<'a> Interp<'a> {
             return self.call_user(f, args);
         }
         let Value::Builtin(b) = func else {
+            if let Value::Sym(id) = &func {
+                let name = &self.sym_names[*id as usize];
+                if let Some(file) = self.m().not_exported.get(name) {
+                    return err(format!("{} is not exported by {file}", py_repr(name)));
+                }
+            }
             return err(format!("cannot call {}", func.type_name()));
         };
         let mut positional = Vec::with_capacity(args.items.len());
@@ -1014,7 +1118,7 @@ impl<'a> Interp<'a> {
             }
         }
         for (d, frame) in &definitions {
-            let Def::Func(code) = d else {
+            let Def::Func(code, _) = d else {
                 continue;
             };
             if let Some(bound) = bind(code, &positional, &named) {
@@ -1044,7 +1148,10 @@ impl<'a> Interp<'a> {
             }
         }
         let saved = std::mem::replace(&mut self.frame, frame);
+        // 別のファイルの関数・演算子は、そのファイルの中で実行する（仕様 11）
+        let saved_module = std::mem::replace(&mut self.current, code.module);
         let r = self.execute_block(&code.body);
+        self.current = saved_module;
         let frame = std::mem::replace(&mut self.frame, saved);
         // 輪になった参照だけで残る frame を空にする（関数の値を変数に入れたときなど）
         crate::frame::release_if_unreachable(frame);
@@ -1580,6 +1687,33 @@ impl<'a> Interp<'a> {
     }
 }
 
+/// 定義の並びから、export したものを選ぶ（仕様 11）。
+///
+/// 1つの値だけの定義は、集合が合う export した定義に属するときだけ見える（#36 M8）。
+fn exported_definitions(defs: &[Def]) -> Vec<Def> {
+    let exported: Vec<&FuncCode> = defs
+        .iter()
+        .filter_map(|d| match d {
+            Def::Func(code, _) if code.exported => Some(&**code),
+            _ => None,
+        })
+        .collect();
+    defs.iter()
+        .filter(|d| match d {
+            Def::Func(code, _) => code.exported,
+            Def::Value(values, _) => exported.iter().any(|code| {
+                code.sets.len() == values.len()
+                    && code
+                        .sets
+                        .iter()
+                        .zip(values.iter())
+                        .all(|(s, v)| s == v.type_name())
+            }),
+        })
+        .cloned()
+        .collect()
+}
+
 /// 組み込みが扱う組み合わせか（仕様 6）。ここに当たる利用者の定義は Error。
 fn builtin_handles(symbol: &str, fixity: Fixity, sets: &[&str]) -> bool {
     matches!(
@@ -1656,21 +1790,30 @@ fn truth(v: &Value) -> R<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lexer::tokenize;
-    use crate::parser::parse;
 
-    /// プログラムを実行し、標準出力と Error の文を返す。
+    /// プログラムを実行し、標準出力と Error の文を返す。main と同じく、大きなスタックの
+    /// スレッドで動かす（最適化しないビルドでは、1段の呼び出しが多くのスタックを使う）。
     fn run(src: &str) -> (String, Option<String>) {
-        let program = parse(tokenize(src).unwrap()).unwrap();
-        let compiled = match crate::compile::compile(&program) {
-            Ok(c) => c,
+        let src = src.to_string();
+        std::thread::Builder::new()
+            .stack_size(4 << 30)
+            .spawn(move || run_here(&src))
+            .unwrap()
+            .join()
+            .unwrap()
+    }
+
+    fn run_here(src: &str) -> (String, Option<String>) {
+        let loaded = crate::modules::Loader::load_main(std::path::Path::new("test.lig"), src);
+        let (modules, syms) = match loaded {
+            Ok(m) => m,
             Err(crate::compile::CompileFail::Lig(e)) => {
                 return (String::new(), Some(e.to_string()));
             }
             Err(_) => panic!("not implemented: {src}"),
         };
         let mut out = Vec::new();
-        let r = Interp::new(&mut out, false).run(compiled);
+        let r = Interp::new(&mut out, false).run(modules, syms);
         (
             String::from_utf8(out).unwrap(),
             r.err().map(|e| e.to_string()),
