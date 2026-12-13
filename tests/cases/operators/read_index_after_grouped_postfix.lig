@@ -1,0 +1,3 @@
+operator (num) ! as (n)
+    return [n, n + 1]
+print(tostr((3 !)[1]))

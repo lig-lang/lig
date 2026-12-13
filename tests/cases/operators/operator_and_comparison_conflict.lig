@@ -1,0 +1,5 @@
+operator (num) rank (num) as (a, b)
+    return a + b
+comparison (num) rank (num) as (a, b)
+    return a < b
+print("before")
