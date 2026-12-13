@@ -163,7 +163,9 @@ pub fn render_reading(node: &Expr, tokens: &[Token], top: bool) -> String {
 ///
 /// 式を読む前に、どの語が演算子かを知る必要がある（`a dot b`）。書き方の誤りは
 /// ここでは見ず、本来の構文解析で Error にする。
-pub fn scan_operators(tokens: &[Token]) -> UserOps {
+/// (名前, 置き方) → 最初に定義した行 も返す（名前の重なりの Error に使う。#88）。
+pub fn scan_operators_with_lines(tokens: &[Token]) -> (UserOps, HashMap<(String, Fixity), u32>) {
+    let mut lines: HashMap<(String, Fixity), u32> = HashMap::new();
     let mut found: UserOps = HashMap::new();
     let mut level: i64 = 0;
     let at = |k: usize, kind: Kind, value: &str| k < tokens.len() && tokens[k].is(kind, value);
@@ -214,9 +216,12 @@ pub fn scan_operators(tokens: &[Token]) -> UserOps {
                 .entry(sym.text_value().to_string())
                 .or_default()
                 .insert(fixity);
+            lines
+                .entry((sym.text_value().to_string(), fixity))
+                .or_insert(t.line);
         }
     }
-    found
+    (found, lines)
 }
 
 /// 演算子になれない名前（組み込みの名前・集合の名前・構文の語）
@@ -307,11 +312,20 @@ fn stmt(kind: StmtKind, line: u32) -> Stmt {
     Stmt { kind, line }
 }
 
+const ALL_FIXITIES: &[Fixity] = &[
+    Fixity::Infix,
+    Fixity::Prefix,
+    Fixity::Postfix,
+    Fixity::Comparison,
+];
+
 pub struct Parser {
     tokens: Vec<Token>,
     pos: usize,
     /// 利用者が定義した演算子のうち、語や記号の名前のもの（組み込みの記号は含まない）
     own_ops: UserOps,
+    /// (名前, 置き方) → このファイルで最初に定義した行（#88）
+    own_op_lines: HashMap<(String, Fixity), u32>,
     user_ops: UserOps,
     /// 後置きにも中置きにもなれる記号の読み方（字句の位置 → 後置きか中置きか）
     choices: HashMap<usize, Fixity>,
@@ -328,7 +342,7 @@ pub struct Parser {
 
 impl Parser {
     pub fn new(tokens: Vec<Token>) -> Self {
-        let own_ops = scan_operators(&tokens);
+        let (own_ops, own_op_lines) = scan_operators_with_lines(&tokens);
         let user_ops = own_ops.clone();
         let mut assigned_names = HashSet::new();
         for k in 0..tokens.len().saturating_sub(1) {
@@ -347,6 +361,7 @@ impl Parser {
             tokens,
             pos: 0,
             own_ops,
+            own_op_lines,
             user_ops,
             choices: HashMap::new(),
             new_points: Vec::new(),
@@ -621,8 +636,9 @@ impl Parser {
                 // 演算子の名前は変数にできない（仕様 6、#45 の6）
                 return p.error_at(
                     format!(
-                        "{} is an operator and cannot be a variable",
-                        py_repr(t.text_value())
+                        "{} is an operator and cannot be a variable{}",
+                        py_repr(t.text_value()),
+                        p.operator_origin(t.text_value(), ALL_FIXITIES)
                     ),
                     t.line,
                 );
@@ -1021,8 +1037,9 @@ impl Parser {
             {
                 return p.error_at(
                     format!(
-                        "{} is a comparison and cannot also be an operator",
-                        py_repr(&symbol)
+                        "{} is a comparison and cannot also be an operator{}",
+                        py_repr(&symbol),
+                        p.operator_origin(&symbol, &[Fixity::Comparison])
                     ),
                     line,
                 );
@@ -1056,8 +1073,12 @@ impl Parser {
             }) {
                 return p.error_at(
                     format!(
-                        "{} is an operator and cannot also be a comparison",
-                        py_repr(&symbol)
+                        "{} is an operator and cannot also be a comparison{}",
+                        py_repr(&symbol),
+                        p.operator_origin(
+                            &symbol,
+                            &[Fixity::Infix, Fixity::Prefix, Fixity::Postfix]
+                        )
                     ),
                     line,
                 );
@@ -1129,6 +1150,30 @@ impl Parser {
         ))
     }
 
+    /// 演算子 name を、このファイルで最初に定義した所（仕様 8、#88）。
+    /// 読み込んだ演算子だけなら、別のファイルなので空にする。
+    fn operator_origin(&self, name: &str, fixities: &[Fixity]) -> String {
+        let found = fixities
+            .iter()
+            .filter_map(|f| {
+                self.own_op_lines
+                    .get(&(name.to_string(), *f))
+                    .map(|l| (*l, f.name()))
+            })
+            .min();
+        match found {
+            Some((at, fixity)) => {
+                let kind = if fixity == "comparison" {
+                    "comparison defined"
+                } else {
+                    "operator defined"
+                };
+                format!(" ({kind} on line {at})")
+            }
+            None => String::new(),
+        }
+    }
+
     /// 変数・関数・for の変数・as の名前に、構文の語や演算子の名前は使えない（仕様 2）。
     fn check_plain_name(&self, t: &Token, what: &str) -> PResult<()> {
         if t.kind != Kind::Name || is_keyword(t.text_value()) {
@@ -1136,8 +1181,9 @@ impl Parser {
         }
         if self.user_ops.contains_key(t.text_value()) {
             return self.error(format!(
-                "{} is an operator and cannot be used as {what}",
-                py_repr(t.text_value())
+                "{} is an operator and cannot be used as {what}{}",
+                py_repr(t.text_value()),
+                self.operator_origin(t.text_value(), ALL_FIXITIES)
             ));
         }
         Ok(())

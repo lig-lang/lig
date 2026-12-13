@@ -1,0 +1,3 @@
+for item in []
+    print("x")
+item = 1
