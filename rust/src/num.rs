@@ -216,11 +216,7 @@ pub fn num_to_str(n: Num) -> String {
     if x == 0.0 {
         return "0.0".to_string();
     }
-    // Rust の `{:e}` は、元に戻せるいちばん短い数字の並びを指数の形で書く（例 1.2345e3）。
-    let sci = format!("{:e}", x.abs());
-    let (mantissa, exp) = sci.split_once('e').unwrap_or((&sci, "0"));
-    let exp: i32 = exp.parse().unwrap_or(0);
-    let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
+    let (digits, exp) = shortest_digits(x.abs());
     let sign = if x < 0.0 { "-" } else { "" };
     if (-4..16).contains(&exp) {
         let n = digits.len() as i32;
@@ -241,6 +237,56 @@ pub fn num_to_str(n: Num) -> String {
         };
         format!("{sign}{m}e{exp}")
     }
+}
+
+/// 元の値に戻せるいちばん短い数字の並びと、最初の数字の位（10 の何乗か）。
+///
+/// 桁数は Rust の最短の表示（`{:e}`）から取る。その桁数の候補が2つあり、どちらも元に
+/// 戻せて距離も同じときに、Rust は偶数の側を選ぶとは限らない。そこで数字は、実数の
+/// 正確な値をその桁数に丸めて決める（いちばん近いもの、同じ距離なら最後の数字が偶数。
+/// 仕様 3、#68）。いちばん近い候補は、元に戻せる候補より近いので、必ず元に戻せる。
+fn shortest_digits(x: f64) -> (String, i32) {
+    let sci = format!("{:e}", x);
+    let mantissa = sci.split('e').next().unwrap_or("");
+    let n = mantissa.chars().filter(|c| c.is_ascii_digit()).count();
+    let (exact, frac_len) = exact_decimal(x);
+    let exact = exact.as_bytes();
+    // exact は先頭に 0 を持たない。最初の数字の位は、桁数 − 小数の桁数 − 1。
+    let mut exp = exact.len() as i32 - frac_len as i32 - 1;
+    let mut kept: Vec<u8> = exact[..n.min(exact.len())].to_vec();
+    if exact.len() > n {
+        let rest = &exact[n..];
+        let up = match rest[0].cmp(&b'5') {
+            std::cmp::Ordering::Greater => true,
+            std::cmp::Ordering::Less => false,
+            // ちょうど半分なら、最後の数字が偶数になるほうへ
+            std::cmp::Ordering::Equal => {
+                rest[1..].iter().any(|&d| d != b'0') || (kept[n - 1] - b'0') % 2 == 1
+            }
+        };
+        if up {
+            let mut i = n;
+            loop {
+                if i == 0 {
+                    kept.insert(0, b'1');
+                    kept.truncate(n);
+                    exp += 1;
+                    break;
+                }
+                i -= 1;
+                if kept[i] == b'9' {
+                    kept[i] = b'0';
+                } else {
+                    kept[i] += 1;
+                    break;
+                }
+            }
+        }
+    }
+    while kept.len() > 1 && kept.last() == Some(&b'0') {
+        kept.pop();
+    }
+    (String::from_utf8(kept).unwrap_or_default(), exp)
 }
 
 /// 10 進の大きな自然数（1e9 ごとの桁を下から並べる）。正確な値を書くためだけに使う。
@@ -298,14 +344,21 @@ fn exact_decimal(x: f64) -> (String, usize) {
     };
     let mut big = Big::from_u64(mant);
     if exp >= 0 {
-        for _ in 0..exp {
-            big.mul_small(2);
+        // 2^29 ずつ掛ける（1つの桁の箱に収まる大きさ）
+        let mut k = exp;
+        while k > 0 {
+            let step = k.min(29);
+            big.mul_small(1u64 << step);
+            k -= step;
         }
         (big.to_decimal(), 0)
     } else {
-        // mant * 2^exp = mant * 5^(-exp) / 10^(-exp)
-        for _ in 0..-exp {
-            big.mul_small(5);
+        // mant * 2^exp = mant * 5^(-exp) / 10^(-exp)。5^13 ずつ掛ける
+        let mut k = -exp;
+        while k > 0 {
+            let step = k.min(13);
+            big.mul_small(5u64.pow(step as u32));
+            k -= step;
         }
         (big.to_decimal(), (-exp) as usize)
     }
@@ -633,6 +686,13 @@ mod tests {
         assert_eq!(r(5e-324), "5e-324");
         assert_eq!(r(1.7976931348623157e308), "1.7976931348623157e308");
         assert_eq!(r(123456.789), "123456.789");
+        // 同じ距離の候補が2つあるときは、最後の数字が偶数のほう（#68、#78 のレビュー）
+        let p = |t: &str| r(t.parse().unwrap());
+        assert_eq!(p("112171935477118.125"), "112171935477118.12");
+        assert_eq!(p("-112171935477118.125"), "-112171935477118.12");
+        assert_eq!(p("2242655616839378.25"), "2242655616839378.2");
+        assert_eq!(p("4.94e-324"), "5e-324");
+        assert_eq!(p("1e23"), "1e23");
         assert_eq!(shown(Num::Int(-42)), "-42");
     }
 
