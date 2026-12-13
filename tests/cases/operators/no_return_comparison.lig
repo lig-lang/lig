@@ -1,0 +1,4 @@
+comparison (num) before (num) as (a, b)
+    return
+print("before")
+print(tostr(1 before 2))

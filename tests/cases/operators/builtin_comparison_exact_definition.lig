@@ -1,0 +1,3 @@
+[] < [] = false
+print(tostr([] < []))
+print(tostr(1 < 2))

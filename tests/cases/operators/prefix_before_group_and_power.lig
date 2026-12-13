@@ -1,0 +1,7 @@
+operator neg (num) as (n)
+    return n + 10
+operator (num) ! as (n)
+    return n + 1
+print(tostr(neg (1 + 2)))
+print(tostr(neg neg 1))
+print(tostr(neg 2 ^ 3 !))
