@@ -4,7 +4,7 @@
 
 ## ビルドとテスト
 
-`rust/` の中で実行する。Rust の版は `rust-toolchain.toml` で固定してあり、rustup が自動で入れる。
+`rust/` の中で実行する。Rust の版は `rust-toolchain.toml` で 1.100.0 に固定してあり、rustup が自動で入れる。CI は 1.100.0 で動かし、1.97.0 でもビルドとテストを行う。手元に 1.97.0 しかないときは、`RUSTUP_TOOLCHAIN=1.97.0` を付けて実行する（1.98 以降の機能は使わない。AGENTS.md）。
 
 ```
 timeout 300 cargo fmt --check

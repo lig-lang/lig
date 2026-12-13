@@ -8,6 +8,11 @@ on:
 permissions:
   contents: read
 
+defaults:
+  run:
+    # 明示すると、GitHub Actions は bash -eo pipefail で実行する（AGENTS.md）
+    shell: bash
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -26,6 +31,7 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
+        shell: bash
         working-directory: rust
     steps:
       - uses: actions/checkout@v5
@@ -44,6 +50,11 @@ jobs:
         run: timeout 300 cargo test
       - name: Build
         run: timeout 300 cargo build --release
+      - name: Build and test with Rust 1.97.0
+        # 手元の環境で使える版でも動くことを確かめる（AGENTS.md）
+        run: |
+          rustup toolchain install 1.97.0 --profile minimal
+          timeout 300 cargo +1.97.0 test --target-dir target/rust-1.97
       - name: Language-independent tests and examples
         working-directory: .
         env:
