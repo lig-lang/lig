@@ -1,0 +1,2 @@
+import ../../case-fixtures/import/no-such-file.lig
+print("before")

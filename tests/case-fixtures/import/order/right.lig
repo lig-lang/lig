@@ -1,0 +1,2 @@
+import nested/../nested/leaf.lig
+print("right")

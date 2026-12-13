@@ -1,0 +1,2 @@
+import ../../case-fixtures/import/private.lig
+print(hidden())
