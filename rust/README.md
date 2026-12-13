@@ -42,8 +42,8 @@ timeout 60 python tests/difftest.py --candidate rust/target/release/lig path/to/
 - 字句解析と構文解析（Python 版の lexer.py・parser.py を移したもの）。構文の Error は、Python 版と同じ文と行番号で出す。
 - 実行前に作る表：名前を、組み込み・変数の置き場所の番号・記号の定数のどれかに変え、式を実行の手順にする（docs/performance.md の3章）。
 - 実行：最上位の `=` と式の文、組み込みの演算子、数（64ビットの整数と double の実数）、str、ベクトル。
-- 組み込みの関数：入出力（段階5）と `pad` を除くもの。`"key":` には、今は組み込みの関数を渡せる（利用者の関数は段階3）。乱数は仕様10の手順（#59）で、同じ種なら Python 版と同じ並びになる。
+- 組み込みの関数：入出力（段階5）を除くもの。`pad` の表示幅は、Python 版と同じ表（`unicode/width.txt`）を使う。`"key":` には、今は組み込みの関数を渡せる（利用者の関数は段階3）。乱数は仕様10の手順（#59）で、同じ種なら Python 版と同じ並びになる。
 - ベクトルと str は `Rc` で渡し、`x = append(x, …)`・`x = set(x, …)` では、ほかに同じ置き場所を使うものがなければその場で変える（docs/performance.md の5章）。
 - 入れ子は、構文解析も実行も1万段を超えて動き、深すぎるときは Python 版と同じ文の Error にする（正確な段数は処理系ごとに違ってよい。#21 の B9）。
 
-まだ作っていないもの（制御構文・関数・演算子の定義・入出力の関数・`pad`・import）を使うプログラムは、実行せずに `running programs that use … is not implemented yet` を出して、終了コード 2 で終わる。
+まだ作っていないもの（制御構文・関数・演算子の定義・入出力の関数・import）を使うプログラムは、実行せずに `running programs that use … is not implemented yet` を出して、終了コード 2 で終わる。

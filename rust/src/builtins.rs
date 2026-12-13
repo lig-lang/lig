@@ -1,7 +1,7 @@
 //! 組み込みの関数（Python 版の builtins.py と同じ動きと Error の文）。
 //!
-//! 入出力の関数（段階5）と pad（表示幅の表と一緒に作る）は、まだない。まだないものを
-//! 使うプログラムは「まだ実行しない」として扱う。
+//! 入出力の関数（段階5）は、まだない。まだないものを使うプログラムは「まだ実行しない」
+//! として扱う。
 
 use std::rc::Rc;
 
@@ -42,9 +42,10 @@ pub enum Builtin {
     Random,
     Randint,
     Seed,
+    Pad,
 }
 
-const ALL: [Builtin; 31] = [
+const ALL: [Builtin; 32] = [
     Builtin::Print,
     Builtin::Tostr,
     Builtin::Cantostr,
@@ -76,6 +77,7 @@ const ALL: [Builtin; 31] = [
     Builtin::Random,
     Builtin::Randint,
     Builtin::Seed,
+    Builtin::Pad,
 ];
 
 impl Builtin {
@@ -116,6 +118,7 @@ impl Builtin {
             Builtin::Random => "random",
             Builtin::Randint => "randint",
             Builtin::Seed => "seed",
+            Builtin::Pad => "pad",
         }
     }
 
@@ -124,6 +127,7 @@ impl Builtin {
         match self {
             Builtin::Tostr => &["digits", "sep"],
             Builtin::Min | Builtin::Max | Builtin::Sort => &["key"],
+            Builtin::Pad => &["align"],
             _ => &[],
         }
     }

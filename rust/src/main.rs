@@ -16,6 +16,7 @@ mod num;
 mod parser;
 mod rng;
 mod value;
+mod width;
 
 use std::env;
 use std::fs;
