@@ -94,6 +94,29 @@ class CompareTest(LigTestCase):
         self.assertShows('"abc" == "abc"', "true")
         self.assertShows("foo == 1", "false")
 
+    def test_named_vector_equality(self):
+        # 長さ、位置ごとの名前の有無と名前、値をすべて比べる（#70）
+        self.assertShows('["x": 1] == ["y": 1]', "false")
+        self.assertShows('["x": 1] == [1]', "false")
+        self.assertShows('[1] == ["x": 1]', "false")
+        self.assertShows('["x": 1, "y": 2] == ["y": 2, "x": 1]', "false")
+        self.assertShows('["x": 1, 2] == ["x": 1, 2]', "true")
+        self.assertShows('["x": 1, 2] == ["x": 1.0, 2]', "true")
+        self.assertShows('["x": ["y": 1]] == ["x": ["z": 1]]', "false")
+        self.assertShows('["x": 1] != ["y": 1]', "true")
+
+    def test_one_value_definition_uses_named_equality(self):
+        # 値1つの定義を選ぶときの == も同じ基準（#70）
+        src = (
+            'f(["x": 1]) = "named"\n'
+            "function f(vec) as (v)\n"
+            '    return "other"\n'
+            "print(f([\"x\": 1]))\n"
+            "print(f([1]))\n"
+            "print(f([\"y\": 1]))\n"
+        )
+        self.assertOutput(src, "named\nother\nother\n")
+
     def test_str_order_by_code_point(self):
         self.assertShows('"a" < "b"', "true")
         self.assertShows('"Z" < "a"', "true")

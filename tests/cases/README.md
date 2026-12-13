@@ -41,5 +41,6 @@ LIG_TEST_COMMAND="./lig-other" timeout 60 python -m unittest tests/test_cases.py
 
 - `numbers/`：数の決まり（仕様 3・6・10、#57、#58、#68）。
 - `errors/`：Error の出力の形（仕様 8）。
+- `vectors/`：ベクトル（仕様 4・6）。
 
 `tests/` の Python で書いたテストは、少しずつこの形に移す。

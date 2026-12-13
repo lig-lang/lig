@@ -85,7 +85,10 @@ def is_num(v):
 
 
 def equal(a, b):
-    """`==`：どの値どうしでも使える。ベクトルと str は中身がすべて同じなら true。"""
+    """`==`：どの値どうしでも使える。ベクトルと str は中身がすべて同じなら true。
+
+    ベクトルは、長さ、位置ごとの名前（名前のない要素は None）、位置ごとの値を比べる（#70）。
+    """
     ta, tb = type_name(a), type_name(b)
     if ta != tb:
         return False
