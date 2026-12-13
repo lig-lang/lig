@@ -1,0 +1,2 @@
+import ../../case-fixtures/import/path_walk_target.lig
+print("main")
