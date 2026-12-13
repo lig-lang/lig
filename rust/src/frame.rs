@@ -84,3 +84,240 @@ impl std::fmt::Debug for FuncRef {
         write!(f, "FuncRef({})", self.name.name)
     }
 }
+
+/// 関数の呼び出しが終わった frame を、輪になった参照だけで残っているなら空にする。
+///
+/// frame の変数が、その frame で見つけた関数（`alias = size` など）を持つと、
+/// frame → 関数の値 → frame の輪ができ、Rc だけでは解放されない。そこで、
+/// 呼び出しの終わりに、この frame から届く値（ベクトル・関数の値・この frame の中で
+/// 作った frame）を数え、どれも外から指されていなければ、変数と定義を空にして輪を切る。
+/// 外から指されている（関数の値を返した、など）ときは何もしない。
+///
+/// この frame の外側の frame は調べない。調べない値から指されていれば「外から指されて
+/// いる」と数えるので、まだ使う frame を空にすることはない。
+pub fn release_if_unreachable(frame: Rc<Frame>) {
+    if Rc::strong_count(&frame) == 1 {
+        return; // 輪はない。このまま手放せば解放される
+    }
+    let mut g = Graph::default();
+    let root = frame.clone();
+    g.node(Node::Frame(frame), &root);
+    let mut i = 0;
+    while i < g.nodes.len() {
+        g.expand(i, &root);
+        i += 1;
+    }
+    let n = g.nodes.len();
+    let mut internal = vec![0usize; n];
+    for edges in &g.edges {
+        for &to in edges {
+            internal[to] += 1;
+        }
+    }
+    let mut alive = vec![false; n];
+    let mut stack: Vec<usize> = Vec::new();
+    for k in 0..n {
+        // root は、この関数の引数と root の分の2つを除く。ほかは調べるときに写した分を除く
+        let extra = if k == 0 { 2 } else { 1 };
+        if g.strong(k) > internal[k] + extra {
+            alive[k] = true;
+            stack.push(k);
+        }
+    }
+    while let Some(k) = stack.pop() {
+        for &to in &g.edges[k] {
+            if !alive[to] {
+                alive[to] = true;
+                stack.push(to);
+            }
+        }
+    }
+    if alive[0] {
+        return;
+    }
+    // 借りを返してから手放す（手放すときに、ほかの frame を借りることがある）
+    let mut vars = Vec::new();
+    let mut defs = Vec::new();
+    for (k, node) in g.nodes.iter().enumerate() {
+        if let (false, Node::Frame(f)) = (alive[k], node) {
+            vars.push(std::mem::take(&mut *f.vars.borrow_mut()));
+            defs.push(std::mem::take(&mut *f.defs.borrow_mut()));
+        }
+    }
+    drop(g);
+    drop(vars);
+    drop(defs);
+}
+
+enum Node {
+    Frame(Rc<Frame>),
+    Vec(Rc<crate::value::VecData>),
+    Func(Rc<FuncRef>),
+    Args(Rc<[Value]>),
+}
+
+#[derive(Default)]
+struct Graph {
+    nodes: Vec<Node>,
+    edges: Vec<Vec<usize>>,
+    index: std::collections::HashMap<usize, usize>,
+}
+
+impl Graph {
+    fn strong(&self, k: usize) -> usize {
+        match &self.nodes[k] {
+            Node::Frame(r) => Rc::strong_count(r),
+            Node::Vec(r) => Rc::strong_count(r),
+            Node::Func(r) => Rc::strong_count(r),
+            Node::Args(r) => Rc::strong_count(r),
+        }
+    }
+
+    /// 値を節として足し、番号を返す。調べなくてよい値なら None。
+    fn node(&mut self, node: Node, root: &Rc<Frame>) -> Option<usize> {
+        let key = match &node {
+            Node::Frame(r) => {
+                // root と、root の中で作った frame だけを調べる
+                if !inside(r, root) {
+                    return None;
+                }
+                Rc::as_ptr(r) as *const () as usize
+            }
+            Node::Vec(r) => Rc::as_ptr(r) as *const () as usize,
+            Node::Func(r) => Rc::as_ptr(r) as *const () as usize,
+            Node::Args(r) => Rc::as_ptr(r) as *const () as usize,
+        };
+        if let Some(&k) = self.index.get(&key) {
+            return Some(k);
+        }
+        let k = self.nodes.len();
+        self.nodes.push(node);
+        self.edges.push(Vec::new());
+        self.index.insert(key, k);
+        Some(k)
+    }
+
+    fn value(&mut self, v: &Value, root: &Rc<Frame>) -> Option<usize> {
+        match v {
+            Value::Vec(r) => self.node(Node::Vec(r.clone()), root),
+            Value::Func(r) => self.node(Node::Func(r.clone()), root),
+            _ => None,
+        }
+    }
+
+    fn expand(&mut self, k: usize, root: &Rc<Frame>) {
+        let mut out = Vec::new();
+        match &self.nodes[k] {
+            Node::Frame(f) => {
+                let f = f.clone();
+                if !Rc::ptr_eq(&f, root)
+                    && let Some(p) = &f.parent
+                    && let Some(to) = self.node(Node::Frame(p.clone()), root)
+                {
+                    out.push(to);
+                }
+                for v in f.vars.borrow().iter().flatten() {
+                    out.extend(self.value(v, root));
+                }
+                for d in f.defs.borrow().iter().flatten() {
+                    if let Def::Value(args, result) = d {
+                        out.extend(self.node(Node::Args(args.clone()), root));
+                        out.extend(self.value(result, root));
+                    }
+                }
+            }
+            Node::Vec(v) => {
+                let v = v.clone();
+                for item in &v.items {
+                    out.extend(self.value(item, root));
+                }
+            }
+            Node::Func(r) => {
+                let frame = r.frame.clone();
+                out.extend(self.node(Node::Frame(frame), root));
+            }
+            Node::Args(a) => {
+                let a = a.clone();
+                for item in a.iter() {
+                    out.extend(self.value(item, root));
+                }
+            }
+        }
+        self.edges[k] = out;
+    }
+}
+
+/// f が root か、root の中で作った frame（parent をたどると root に着く）か。
+fn inside(f: &Rc<Frame>, root: &Rc<Frame>) -> bool {
+    let mut cur = Some(f.clone());
+    while let Some(c) = cur {
+        if Rc::ptr_eq(&c, root) {
+            return true;
+        }
+        cur = c.parent.clone();
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::compile::FuncName;
+
+    fn func_of(frame: &Rc<Frame>) -> Value {
+        Value::Func(Rc::new(FuncRef {
+            frame: frame.clone(),
+            name: Rc::new(FuncName {
+                name: Rc::from("size"),
+                depth: 0,
+                chain: vec![(0, 0)],
+            }),
+        }))
+    }
+
+    fn vec_of(items: Vec<Value>) -> Value {
+        Value::Vec(Rc::new(crate::value::VecData { items, names: None }))
+    }
+
+    #[test]
+    fn releases_frames_kept_only_by_their_own_values() {
+        // alias = size：frame → 関数の値 → frame の輪
+        let f = Frame::new(2, 1, None);
+        f.vars.borrow_mut()[0] = Some(vec_of(vec![func_of(&f)]));
+        let weak = Rc::downgrade(&f);
+        release_if_unreachable(f);
+        assert!(weak.upgrade().is_none());
+
+        // 中で作った frame（呼んだ内側の関数の frame）を通る輪
+        let f = Frame::new(1, 1, None);
+        let child = Frame::new(1, 1, Some(f.clone()));
+        child.vars.borrow_mut()[0] = Some(func_of(&child));
+        f.vars.borrow_mut()[0] = Some(func_of(&child));
+        drop(child);
+        let weak = Rc::downgrade(&f);
+        release_if_unreachable(f);
+        assert!(weak.upgrade().is_none());
+    }
+
+    #[test]
+    fn keeps_frames_still_used_outside() {
+        // 関数の値を返したときは、frame の中身を残す
+        let f = Frame::new(1, 1, None);
+        let returned = func_of(&f);
+        f.vars.borrow_mut()[0] = Some(func_of(&f));
+        let weak = Rc::downgrade(&f);
+        release_if_unreachable(f);
+        let f = weak.upgrade().unwrap();
+        assert!(f.vars.borrow()[0].is_some());
+        drop(returned);
+
+        // 外のベクトルが、frame の中のベクトルを通して指しているとき
+        let f = Frame::new(1, 1, None);
+        let shared = vec_of(vec![func_of(&f)]);
+        f.vars.borrow_mut()[0] = Some(shared.clone());
+        let weak = Rc::downgrade(&f);
+        release_if_unreachable(f);
+        assert!(weak.upgrade().unwrap().vars.borrow()[0].is_some());
+        drop(shared);
+    }
+}

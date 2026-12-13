@@ -17,6 +17,10 @@ SETS = {"num", "str", "bool", "func", "vec", "sym"}
 
 COMPARE_OPS = {"==", "!=", "<", ">", "<=", ">="}
 
+# 要素への代入の Error。左辺が要素の取り出しとして読めたときは、演算子の定義を勧める
+# 文に差し替えない（#81）。
+ELEMENT_ASSIGN_ERROR = "cannot assign to an element; use set(a, n, v)"
+
 # 利用者が定義できる組み込みの記号と置き方（仕様 6）。強さは組み込みのまま。
 DEFINABLE_BUILTIN = {
     "infix": {"+", "-", "*", "/", "%", "^"},
@@ -341,6 +345,8 @@ class Parser:
         try:
             return self.parse_simple_statement(t)
         except LigError as e:
+            if e.message == ELEMENT_ASSIGN_ERROR:
+                raise
             better = self.undefined_operator_error(start)
             if better is not None:
                 raise better from None
@@ -407,7 +413,7 @@ class Parser:
             if isinstance(expr, ast.Name):
                 return ast.Assign(expr.name, value, line=line)
             if isinstance(expr, ast.Index):
-                self.error("cannot assign to an element; use set(a, n, v)", line)
+                self.error(ELEMENT_ASSIGN_ERROR, line)
             if isinstance(expr, ast.Call) and isinstance(expr.func, ast.Name):
                 return self.value_definition(expr, value, line)
             op = self.operator_form(expr)

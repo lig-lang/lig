@@ -312,13 +312,14 @@ impl<'a> Interp<'a> {
         name_line: u32,
         call_line: u32,
     ) -> R<()> {
-        if self.frame.up(place.depth).vars.borrow()[place.slot].is_none() {
+        // 最初の引数の値は、後に続く引数より先に読む（Python 版と同じ順）
+        let first = self.frame.up(place.depth).vars.borrow()[place.slot].clone();
+        let Some(mut target) = first else {
             return Err(Fail::Lig(LigError::at(
                 format!("the variable {} has no value yet", py_repr(&place.name)),
                 name_line,
             )));
-        }
-        // 後に続く引数を計算し終えてから、置き場所の値を取り出す（docs/performance.md の5章）。
+        };
         // 呼び出しと引数のベクトルの分を数える。
         self.frames += FRAMES_PER_NODE + 1;
         let mut values = Vec::with_capacity(rest.len());
@@ -336,10 +337,23 @@ impl<'a> Interp<'a> {
         if let Some(e) = failed {
             return Err(e);
         }
+        // 置き場所がまだ同じ値を指していれば、置き場所の分を手放して、その場で変えられる
+        // ようにする（docs/performance.md の5章）。後に続く引数の計算で置き場所が変わって
+        // いれば（outer など）、先に読んだ値を使い、置き場所には触らない。
         let frame = self.frame.up(place.depth);
-        let mut target = frame.vars.borrow_mut()[place.slot]
-            .take()
-            .unwrap_or(Value::Nothing);
+        let taken = {
+            let mut vars = frame.vars.borrow_mut();
+            if vars[place.slot]
+                .as_ref()
+                .is_some_and(|now| same_object(now, &target))
+            {
+                vars[place.slot].take()
+            } else {
+                None
+            }
+        };
+        let restore = taken.is_some();
+        drop(taken);
         let result = match func {
             Builtin::Append => {
                 let v = values.pop().unwrap_or(Value::Nothing);
@@ -351,9 +365,19 @@ impl<'a> Interp<'a> {
                 builtins::set_in_place(&mut target, &n, v)
             }
         };
-        // Error のときも、確かめてから変えるので、元の値のまま戻す
-        frame.vars.borrow_mut()[place.slot] = Some(target);
-        result.map_err(|e| Fail::Lig(e).with_line(call_line))
+        match result {
+            Ok(()) => {
+                frame.vars.borrow_mut()[place.slot] = Some(target);
+                Ok(())
+            }
+            Err(e) => {
+                // 確かめてから変えるので、target は元の値のまま。手放した置き場所に戻す
+                if restore {
+                    frame.vars.borrow_mut()[place.slot] = Some(target);
+                }
+                Err(Fail::Lig(e).with_line(call_line))
+            }
+        }
     }
 
     /// 式を計算し、値を返す。何も返さない結果を使うと Error。
@@ -847,7 +871,9 @@ impl<'a> Interp<'a> {
         }
         let saved = std::mem::replace(&mut self.frame, frame);
         let r = self.execute_block(&code.body);
-        self.frame = saved;
+        let frame = std::mem::replace(&mut self.frame, saved);
+        // 輪になった参照だけで残る frame を空にする（関数の値を変数に入れたときなど）
+        crate::frame::release_if_unreachable(frame);
         match r? {
             Flow::Return(v) => Ok(v),
             _ => Ok(Value::Nothing),
@@ -1260,6 +1286,15 @@ impl<'a> Interp<'a> {
                 return Err(LigError::new("tostr: a func cannot be converted to str"));
             }
         })
+    }
+}
+
+/// 2つの値が、同じ Rc の中身を指すか。
+fn same_object(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Vec(x), Value::Vec(y)) => Rc::ptr_eq(x, y),
+        (Value::Str(x), Value::Str(y)) => Rc::ptr_eq(x, y),
+        _ => false,
     }
 }
 
