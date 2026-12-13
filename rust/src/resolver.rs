@@ -49,22 +49,27 @@ pub fn stmt_key(stmt: &Stmt) -> usize {
     stmt as *const Stmt as usize
 }
 
-/// 読み込んだ名前の範囲（段階5で中身を入れる）。
-fn imported_scope() -> Rc<Scope> {
+/// 読み込んだファイルが export した名前の範囲（仕様 11）。
+/// 引数は (名前, その名前を export したファイルの名前) の並び。
+pub fn imported_scope(variables: &[(String, String)], functions: &[(String, String)]) -> Rc<Scope> {
+    let mut owners = HashMap::new();
+    for (n, f) in variables.iter().chain(functions) {
+        owners.insert(n.clone(), f.clone());
+    }
     Rc::new(Scope {
-        variables: Vec::new(),
-        functions: Vec::new(),
+        variables: variables.iter().map(|(n, _)| n.clone()).collect(),
+        functions: functions.iter().map(|(n, _)| n.clone()).collect(),
         loop_variables: HashSet::new(),
         imported: true,
-        owners: HashMap::new(),
+        owners,
         parent: None,
     })
 }
 
 /// ファイルの最上位の見える範囲と、関数・演算子の本体の見える範囲の表を返す。
-pub fn resolve(body: &[Stmt]) -> LigResult<(Rc<Scope>, Scopes)> {
+pub fn resolve(body: &[Stmt], imported: Rc<Scope>) -> LigResult<(Rc<Scope>, Scopes)> {
     let mut scopes = Scopes::new();
-    let top = build_scope(body, Some(imported_scope()), &[], 1, &mut scopes)?;
+    let top = build_scope(body, Some(imported), &[], 1, &mut scopes)?;
     Ok((top, scopes))
 }
 

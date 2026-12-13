@@ -1,10 +1,2 @@
 # Rust 版でまだ通らないテスト（tests/known_failures.py、AGENTS.md）。
 # 段階ごとに減らす。通るようになったテストは、同じ PR で消す。
-test_examples.ExamplesTest.test_guess
-test_examples.ExamplesTest.test_kakeibo_add_then_summary_with_zero_spending
-test_examples.ExamplesTest.test_kakeibo_report_file
-test_examples.ExamplesTest.test_kakeibo_summary
-test_examples.ExamplesTest.test_wordcount
-test_examples.ExamplesTest.test_wordcount_explicit_limit
-test_examples.ExamplesTest.test_wordcount_limit_not_a_number
-test_examples.ExamplesTest.test_wordcount_missing_file

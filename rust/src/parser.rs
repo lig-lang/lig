@@ -9,7 +9,9 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::ast::{Element, Expr, ExprKind, Fixity, IndexArg, Program, Range, Stmt, StmtKind};
+#[cfg(test)]
+use crate::ast::Program;
+use crate::ast::{Element, Expr, ExprKind, Fixity, IndexArg, Range, Stmt, StmtKind};
 use crate::error::{LigError, py_repr};
 use crate::lexer::{Kind, Token, TokenValue};
 use crate::names::{is_constant, is_keyword, is_reserved};
@@ -54,13 +56,16 @@ impl From<LigError> for Fail {
 
 type PResult<T> = Result<T, Fail>;
 
-type UserOps = HashMap<String, HashSet<Fixity>>;
+pub type UserOps = HashMap<String, HashSet<Fixity>>;
 
-/// ファイル全体を読む。import は先頭の並びとして返す（読み込みは後の段階）。
+/// ファイル全体を読む。import は先頭の並びとして返す（テスト用。実行では
+/// modules.rs が import をたどりながら読む）。
+#[cfg(test)]
 pub fn parse(tokens: Vec<Token>) -> Result<Program, LigError> {
     parse_with_limit(tokens, RECURSION_LIMIT)
 }
 
+#[cfg(test)]
 fn parse_with_limit(tokens: Vec<Token>, limit: usize) -> Result<Program, LigError> {
     let mut p = Parser::new(tokens);
     p.frame_limit = limit;
@@ -441,6 +446,57 @@ impl Parser {
             self.end_statement()?;
             imports.push((path, line));
         }
+    }
+
+    /// 読み込んだファイルが export した演算子の名前を、式を読む前に加える（仕様 11）。
+    /// 自分のファイルで変数や関数の名前にしたものは、読み込んだ演算子を隠す（#36 M9）。
+    pub fn add_imported_operators(&mut self, ops: &UserOps) {
+        let own = self.own_names();
+        for (name, fixities) in ops {
+            if !own.contains(name) {
+                self.user_ops
+                    .entry(name.clone())
+                    .or_default()
+                    .extend(fixities.iter().copied());
+            }
+        }
+    }
+
+    /// 自分のファイルで変数・関数にする名前（`=` の左辺、function、for、as の名前）。
+    fn own_names(&self) -> HashSet<String> {
+        let tokens = &self.tokens;
+        let mut names = self.assigned_names.clone();
+        for k in 0..tokens.len().saturating_sub(1) {
+            let t = &tokens[k];
+            if t.kind != Kind::Name {
+                continue;
+            }
+            let v = t.text_value();
+            if v == "function" && tokens[k + 1].kind == Kind::Name {
+                names.insert(tokens[k + 1].text_value().to_string());
+            } else if v == "for" {
+                // for x in … / for k:v in …
+                let mut j = k + 1;
+                while j < tokens.len() && !tokens[j].is(Kind::Name, "in") {
+                    if tokens[j].kind == Kind::Name {
+                        names.insert(tokens[j].text_value().to_string());
+                    }
+                    if tokens[j].kind == Kind::Newline {
+                        break;
+                    }
+                    j += 1;
+                }
+            } else if v == "as" && tokens[k + 1].is(Kind::Delim, "(") {
+                let mut j = k + 2;
+                while j < tokens.len() && !tokens[j].is(Kind::Delim, ")") {
+                    if tokens[j].kind == Kind::Name {
+                        names.insert(tokens[j].text_value().to_string());
+                    }
+                    j += 1;
+                }
+            }
+        }
+        names
     }
 
     pub fn parse_program(&mut self) -> Result<Vec<Stmt>, LigError> {

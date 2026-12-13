@@ -12,8 +12,9 @@ use crate::value::Value;
 /// 関数の定義の1つ。定義の文を実行した順に並ぶ。
 #[derive(Clone)]
 pub enum Def {
-    /// `function …`。本体は、この定義をもつ frame の中で実行する
-    Func(Rc<FuncCode>),
+    /// `function …`。本体は、この定義をもつ frame の中で実行する。読み込んだ関数は、
+    /// 定義を書いたファイルの最上位の frame を持つ（仕様 11）
+    Func(Rc<FuncCode>, Option<Rc<Frame>>),
     /// `f(値…) = 式`：引数の値と、結果
     Value(Rc<[Value]>, Value),
 }
@@ -59,7 +60,11 @@ impl FuncRef {
             let f = self.frame.up(up);
             let defs = f.defs.borrow();
             for d in &defs[slot] {
-                out.push((d.clone(), f.clone()));
+                let home = match d {
+                    Def::Func(_, Some(home)) => home.clone(),
+                    _ => f.clone(),
+                };
+                out.push((d.clone(), home));
             }
         }
         out

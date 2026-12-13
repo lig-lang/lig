@@ -8,6 +8,10 @@ pub struct LigError {
     pub line: Option<u32>,
     /// 次の行から字下げして示すもの（読み方の候補など）
     pub details: Vec<String>,
+    /// 起動したファイル以外で起きたときの、そのファイルの名前（#36 M4）
+    pub file: Option<String>,
+    /// どのファイルの何行目かが決まったか
+    pub located: bool,
 }
 
 impl LigError {
@@ -16,6 +20,8 @@ impl LigError {
             message: message.into(),
             line: None,
             details: Vec::new(),
+            file: None,
+            located: false,
         }
     }
 
@@ -24,15 +30,30 @@ impl LigError {
             message: message.into(),
             line: Some(line),
             details: Vec::new(),
+            file: None,
+            located: false,
+        }
+    }
+
+    /// どのファイルの何行目かを入れる。いちばん内側で一度だけ決める（Python 版の locate）。
+    pub fn locate(&mut self, line: Option<u32>, file: Option<&str>) {
+        if !self.located {
+            if self.line.is_none() {
+                self.line = line;
+            }
+            self.file = file.map(str::to_string);
+            self.located = true;
         }
     }
 }
 
 impl fmt::Display for LigError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.line {
-            Some(line) => write!(f, "{} (line {})", self.message, line)?,
-            None => write!(f, "{}", self.message)?,
+        match (&self.file, self.line) {
+            (Some(file), Some(line)) => write!(f, "{} (line {} in {})", self.message, line, file)?,
+            (Some(file), None) => write!(f, "{} (in {})", self.message, file)?,
+            (None, Some(line)) => write!(f, "{} (line {})", self.message, line)?,
+            (None, None) => write!(f, "{}", self.message)?,
         }
         if !self.details.is_empty() {
             write!(f, ":")?;

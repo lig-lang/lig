@@ -1,7 +1,6 @@
 //! lig の処理系（Rust 版）。`lig program.lig [引数…]` で実行する（#69）。
 //!
-//! 段階5の途中：import のほかは、仕様のすべてを実行する。import を使うプログラムは、
-//! 実行せずに「まだ実行しない」と出して終わる。
+//! 段階5まで：仕様のすべてを実行する。import は modules.rs がたどる。
 
 #![forbid(unsafe_code)]
 
@@ -13,6 +12,7 @@ mod files;
 mod frame;
 mod interp;
 mod lexer;
+mod modules;
 mod names;
 mod num;
 mod parser;
@@ -64,23 +64,27 @@ fn run(args: &[std::ffi::OsString], err: &mut dyn Write) -> u8 {
             return EXIT_USAGE;
         }
     };
-    let compiled = match prepare(&data) {
+    let source = match lexer::decode_source(&data) {
+        Ok(s) => s,
         Err(e) => {
             let _ = writeln!(err, "Error: {e}");
             return 1;
         }
-        Ok(Err(compile::CompileFail::Lig(e))) => {
+    };
+    let (modules, sym_names) = match modules::Loader::load_main(std::path::Path::new(path), &source)
+    {
+        Ok(loaded) => loaded,
+        Err(compile::CompileFail::Lig(e)) => {
             let _ = writeln!(err, "Error: {e}");
             return 1;
         }
-        Ok(Err(compile::CompileFail::NotImplemented(compile::NotImplemented(what)))) => {
+        Err(compile::CompileFail::NotImplemented(compile::NotImplemented(what))) => {
             let _ = writeln!(
                 err,
                 "lig (Rust): running programs that use {what} is not implemented yet (#69)"
             );
             return EXIT_USAGE;
         }
-        Ok(Ok(compiled)) => compiled,
     };
     let stdout = io::stdout();
     // 端末に出すときは print のたびに出し、そうでなければためてよい（仕様 9、#57）
@@ -90,7 +94,7 @@ fn run(args: &[std::ffi::OsString], err: &mut dyn Write) -> u8 {
     let program_args = args[1..].iter().map(|a| arg_text(a)).collect();
     let result = interp::Interp::new(&mut out, flush_each)
         .with_args(program_args)
-        .run(compiled);
+        .run(modules, sym_names);
     // ためた出力を、終わる前と Error を書く前に出し切る
     let _ = out.flush();
     match result {
@@ -114,14 +118,6 @@ fn arg_text(a: &std::ffi::OsStr) -> String {
     {
         a.to_string_lossy().into_owned()
     }
-}
-
-/// ソースを読み、構文を確かめ、実行前の表を作る。
-fn prepare(data: &[u8]) -> error::LigResult<Result<compile::Compiled, compile::CompileFail>> {
-    let source = lexer::decode_source(data)?;
-    let tokens = lexer::tokenize(&source)?;
-    let program = parser::parse(tokens)?;
-    Ok(compile::compile(&program))
 }
 
 /// OS のエラーの説明。Python の `strerror` と同じく、`(os error N)` を付けない。
