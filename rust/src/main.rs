@@ -8,12 +8,15 @@
 
 mod ast;
 mod builtins;
+mod compile;
 mod error;
+mod frame;
 mod interp;
 mod lexer;
 mod names;
 mod num;
 mod parser;
+mod resolver;
 mod rng;
 mod value;
 mod width;
@@ -61,7 +64,11 @@ fn run(args: &[String], err: &mut dyn Write) -> u8 {
             let _ = writeln!(err, "Error: {e}");
             return 1;
         }
-        Ok(Err(interp::NotImplemented(what))) => {
+        Ok(Err(compile::CompileFail::Lig(e))) => {
+            let _ = writeln!(err, "Error: {e}");
+            return 1;
+        }
+        Ok(Err(compile::CompileFail::NotImplemented(compile::NotImplemented(what)))) => {
             let _ = writeln!(
                 err,
                 "lig (Rust): running programs that use {what} is not implemented yet (#69)"
@@ -87,11 +94,11 @@ fn run(args: &[String], err: &mut dyn Write) -> u8 {
 }
 
 /// ソースを読み、構文を確かめ、実行前の表を作る。
-fn prepare(data: &[u8]) -> error::LigResult<Result<interp::Compiled, interp::NotImplemented>> {
+fn prepare(data: &[u8]) -> error::LigResult<Result<compile::Compiled, compile::CompileFail>> {
     let source = lexer::decode_source(data)?;
     let tokens = lexer::tokenize(&source)?;
     let program = parser::parse(tokens)?;
-    Ok(interp::compile(&program))
+    Ok(compile::compile(&program))
 }
 
 /// OS のエラーの説明。Python の `strerror` と同じく、`(os error N)` を付けない。

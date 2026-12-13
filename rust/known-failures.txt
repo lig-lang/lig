@@ -1,7 +1,6 @@
 # Rust 版でまだ通らないテスト（tests/known_failures.py、AGENTS.md）。
 # 段階ごとに減らす。通るようになったテストは、同じ PR で消す。
 test_cases.CasesTest.test_cases [case='numbers/one_value_definition_equality']
-test_cases.CasesTest.test_cases [case='numbers/real_condition']
 test_cases.CasesTest.test_cases [case='vectors/named_equality_definition']
 test_examples.ExamplesTest.test_guess
 test_examples.ExamplesTest.test_kakeibo_add_then_summary_with_zero_spending

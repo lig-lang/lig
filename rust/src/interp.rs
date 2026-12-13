@@ -1,417 +1,23 @@
-//! 実行前に作る表と、実行（docs/performance.md の3章・5章）。
-//!
-//! 実行前に、名前の節点を、組み込み・変数の置き場所の番号・記号の定数のどれか1つに
-//! 変え、式を実行の手順（`Code`）にする。実行中に名前で表を引かない。
+//! 実行（docs/performance.md の3章・5章）。実行前に作る表は compile.rs にある。
 //!
 //! 動き・Error の文・行番号は Python 版の interpreter.py と同じにする。
 //! - Error の行は、いちばん内側の式の節の行（Python 版の `evaluate`）、なければ文の行。
 //! - 入れ子が深すぎるときは Python 版と同じ文の Error にする。正確な段数は処理系ごとに
 //!   違ってよく、仕様は「少なくとも1万段までは動く」とだけ決めている（#21 の B9）。
 //!
-//! 段階2の途中：最上位の `=` と式の文、組み込みの演算子、数・str・ベクトル・一部の
-//! 組み込みの関数を実行する。それ以外（制御構文・関数・演算子の定義など）は、
-//! 「まだ実行しない」として扱う。
+//! 段階3の途中：制御構文まで実行する。関数・演算子の定義・入出力・import を使う
+//! プログラムは、「まだ実行しない」として扱う。
 
-use std::collections::HashMap;
 use std::io::Write;
 use std::rc::Rc;
 
-use crate::ast::{Element, Expr, ExprKind, IndexArg, Program, Range, StmtKind};
 use crate::builtins::{self, Builtin, quote_str};
+use crate::compile::{BinOp, CElem, CIndex, CmpOp, Code, Compiled, Op, Place, Stmt, Target};
 use crate::error::{LigError, LigResult, py_repr};
-use crate::names;
+use crate::frame::Frame;
 use crate::num::{self, Num};
 use crate::rng::LigRandom;
-use crate::value::{LStr, SymId, Value, VecData, equal};
-
-/// まだ Rust 版で実行できないもの（後の段階で作る）。
-pub struct NotImplemented(pub String);
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum BinOp {
-    Add,
-    Sub,
-    Mul,
-    Div,
-    Rem,
-    Pow,
-}
-
-impl BinOp {
-    fn symbol(self) -> &'static str {
-        match self {
-            BinOp::Add => "+",
-            BinOp::Sub => "-",
-            BinOp::Mul => "*",
-            BinOp::Div => "/",
-            BinOp::Rem => "%",
-            BinOp::Pow => "^",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum CmpOp {
-    Eq,
-    Ne,
-    Lt,
-    Gt,
-    Le,
-    Ge,
-}
-
-impl CmpOp {
-    fn symbol(self) -> &'static str {
-        match self {
-            CmpOp::Eq => "==",
-            CmpOp::Ne => "!=",
-            CmpOp::Lt => "<",
-            CmpOp::Gt => ">",
-            CmpOp::Le => "<=",
-            CmpOp::Ge => ">=",
-        }
-    }
-}
-
-/// 実行の手順（式）。line は Python 版の節と同じ行。
-struct Code {
-    op: Op,
-    line: u32,
-}
-
-enum Op {
-    Const(Value),
-    /// 集合の名前は値ではない（仕様 2）
-    SetName(String),
-    /// 変数の置き場所の番号
-    Local(usize),
-    Vector(Vec<CElem>),
-    Index(Box<Code>, Box<CIndex>),
-    Call(Box<Code>, Vec<CElem>),
-    Unary(bool, Box<Code>),
-    Binary(BinOp, Box<Code>, Box<Code>),
-    Compare(Vec<CmpOp>, Vec<Code>),
-    And(Box<Code>, Box<Code>),
-    Or(Box<Code>, Box<Code>),
-    Not(Box<Code>),
-}
-
-enum CElem {
-    Item {
-        label: Option<Code>,
-        value: Code,
-        line: u32,
-    },
-    Spread {
-        value: Code,
-        line: u32,
-    },
-    Range {
-        start: Code,
-        end: Code,
-        line: u32,
-    },
-}
-
-enum CIndex {
-    Single(Code),
-    Range(Code, Code),
-}
-
-enum Target {
-    Slot(usize),
-    /// 組み込みの名前への `=`。値を計算した後で Error（Python 版の assign）
-    Reserved(String),
-}
-
-enum Stmt {
-    Assign {
-        target: Target,
-        value: Code,
-        line: u32,
-    },
-    Expr {
-        value: Code,
-        line: u32,
-    },
-    /// `x = append(x, v)` と `x = set(x, n, v)`。右辺の x を最後の使用として渡し切り、
-    /// ほかに同じ置き場所を使うものがなければ、その場で変える（docs/performance.md の5章）。
-    Update {
-        slot: usize,
-        func: Builtin,
-        rest: Vec<Code>,
-        /// 右辺の x の節の行と、呼び出しの節の行
-        name_line: u32,
-        call_line: u32,
-        line: u32,
-    },
-}
-
-/// 実行前に作る表。
-pub struct Compiled {
-    stmts: Vec<Stmt>,
-    slot_names: Vec<String>,
-    sym_names: Vec<String>,
-}
-
-struct Compiler {
-    slots: HashMap<String, usize>,
-    slot_names: Vec<String>,
-    syms: HashMap<String, SymId>,
-    sym_names: Vec<String>,
-}
-
-pub fn compile(program: &Program) -> Result<Compiled, NotImplemented> {
-    if !program.imports.is_empty() {
-        return Err(NotImplemented("import".into()));
-    }
-    let mut c = Compiler {
-        slots: HashMap::new(),
-        slot_names: Vec::new(),
-        syms: HashMap::new(),
-        sym_names: Vec::new(),
-    };
-    // ある範囲で一度でも `=` の左辺に来る名前は、その範囲で変数（仕様 2）。
-    for s in &program.body {
-        if let StmtKind::Assign { name, .. } = &s.kind
-            && !c.slots.contains_key(name)
-        {
-            c.slots.insert(name.clone(), c.slot_names.len());
-            c.slot_names.push(name.clone());
-        }
-    }
-    let mut stmts = Vec::new();
-    for s in &program.body {
-        stmts.push(c.stmt(s)?);
-    }
-    Ok(Compiled {
-        stmts,
-        slot_names: c.slot_names,
-        sym_names: c.sym_names,
-    })
-}
-
-fn not_yet<T>(what: &str) -> Result<T, NotImplemented> {
-    Err(NotImplemented(what.to_string()))
-}
-
-impl Compiler {
-    fn stmt(&mut self, s: &crate::ast::Stmt) -> Result<Stmt, NotImplemented> {
-        match &s.kind {
-            StmtKind::Assign {
-                name,
-                value,
-                exported,
-                outer,
-            } => {
-                if *exported || *outer {
-                    return not_yet("export and outer");
-                }
-                if let Some(update) = self.update(name, value, s.line)? {
-                    return Ok(update);
-                }
-                let target = if names::is_reserved(name) {
-                    Target::Reserved(name.clone())
-                } else {
-                    Target::Slot(self.slots[name])
-                };
-                Ok(Stmt::Assign {
-                    target,
-                    value: self.expr(value)?,
-                    line: s.line,
-                })
-            }
-            StmtKind::Expr(e) => Ok(Stmt::Expr {
-                value: self.expr(e)?,
-                line: s.line,
-            }),
-            StmtKind::If { .. } | StmtKind::While { .. } | StmtKind::For { .. } => {
-                not_yet("control flow")
-            }
-            _ => not_yet("functions and operators"),
-        }
-    }
-
-    /// `x = append(x, …)`・`x = set(x, …)` の形なら、その場で変える文にする。
-    fn update(
-        &mut self,
-        name: &str,
-        value: &Expr,
-        line: u32,
-    ) -> Result<Option<Stmt>, NotImplemented> {
-        let ExprKind::Call {
-            func,
-            args,
-            args_line: _,
-        } = &value.kind
-        else {
-            return Ok(None);
-        };
-        let ExprKind::Name(f) = &func.kind else {
-            return Ok(None);
-        };
-        let func = match f.as_str() {
-            "append" => Builtin::Append,
-            "set" => Builtin::Set,
-            _ => return Ok(None),
-        };
-        let want = if func == Builtin::Append { 2 } else { 3 };
-        if args.len() != want || names::is_reserved(name) {
-            return Ok(None);
-        }
-        let mut plain = Vec::new();
-        for el in args {
-            match el {
-                Element::Item {
-                    label: None, value, ..
-                } => plain.push(value),
-                _ => return Ok(None),
-            }
-        }
-        let name_line = match &plain[0].kind {
-            ExprKind::Name(n) if n == name => plain[0].line,
-            _ => return Ok(None),
-        };
-        let mut rest = Vec::new();
-        for e in &plain[1..] {
-            rest.push(self.expr(e)?);
-        }
-        Ok(Some(Stmt::Update {
-            slot: self.slots[name],
-            func,
-            rest,
-            name_line,
-            call_line: value.line,
-            line,
-        }))
-    }
-
-    fn sym(&mut self, name: &str) -> SymId {
-        if let Some(id) = self.syms.get(name) {
-            return *id;
-        }
-        let id = self.sym_names.len() as SymId;
-        self.syms.insert(name.to_string(), id);
-        self.sym_names.push(name.to_string());
-        id
-    }
-
-    fn expr(&mut self, e: &Expr) -> Result<Code, NotImplemented> {
-        let op = match &e.kind {
-            ExprKind::Number(n) => Op::Const(Value::Num(*n)),
-            ExprKind::Str(s) => Op::Const(Value::str(LStr::from_str(s))),
-            ExprKind::Name(name) => self.name(name)?,
-            ExprKind::Vector(elements) => Op::Vector(self.elements(elements)?),
-            ExprKind::Index { target, index } => {
-                let index = match &**index {
-                    IndexArg::Single(i) => CIndex::Single(self.expr(i)?),
-                    IndexArg::Range(Range { start, end, .. }) => {
-                        CIndex::Range(self.expr(start)?, self.expr(end)?)
-                    }
-                };
-                Op::Index(Box::new(self.expr(target)?), Box::new(index))
-            }
-            ExprKind::Call { func, args, .. } => {
-                Op::Call(Box::new(self.expr(func)?), self.elements(args)?)
-            }
-            ExprKind::Unary { op, operand } => Op::Unary(op == "-", Box::new(self.expr(operand)?)),
-            ExprKind::Binary { op, left, right } => {
-                let op = match op.as_str() {
-                    "+" => BinOp::Add,
-                    "-" => BinOp::Sub,
-                    "*" => BinOp::Mul,
-                    "/" => BinOp::Div,
-                    "%" => BinOp::Rem,
-                    _ => BinOp::Pow,
-                };
-                Op::Binary(op, Box::new(self.expr(left)?), Box::new(self.expr(right)?))
-            }
-            ExprKind::Compare { ops, operands } => {
-                let ops = ops
-                    .iter()
-                    .map(|o| match o.as_str() {
-                        "==" => CmpOp::Eq,
-                        "!=" => CmpOp::Ne,
-                        "<" => CmpOp::Lt,
-                        ">" => CmpOp::Gt,
-                        "<=" => CmpOp::Le,
-                        _ => CmpOp::Ge,
-                    })
-                    .collect();
-                let mut codes = Vec::new();
-                for o in operands {
-                    codes.push(self.expr(o)?);
-                }
-                if ops_need_user(&codes) {
-                    return not_yet("comparisons");
-                }
-                Op::Compare(ops, codes)
-            }
-            ExprKind::Logical { op, left, right } => {
-                let (l, r) = (Box::new(self.expr(left)?), Box::new(self.expr(right)?));
-                if op == "and" {
-                    Op::And(l, r)
-                } else {
-                    Op::Or(l, r)
-                }
-            }
-            ExprKind::Not(operand) => Op::Not(Box::new(self.expr(operand)?)),
-            ExprKind::OpCall { .. } => return not_yet("user-defined operators"),
-        };
-        Ok(Code { op, line: e.line })
-    }
-
-    /// 名前の順番（仕様 2）：組み込み → 利用者の演算子 → 関数 → 変数 → 記号
-    fn name(&mut self, name: &str) -> Result<Op, NotImplemented> {
-        if names::is_builtin_function(name) {
-            return match Builtin::from_name(name) {
-                Some(b) => Ok(Op::Const(Value::Builtin(b))),
-                None => not_yet(&format!("the built-in function {name}")),
-            };
-        }
-        if name == "true" || name == "false" {
-            return Ok(Op::Const(Value::Bool(name == "true")));
-        }
-        if names::is_set_name(name) {
-            return Ok(Op::SetName(name.to_string()));
-        }
-        if let Some(slot) = self.slots.get(name) {
-            return Ok(Op::Local(*slot));
-        }
-        Ok(Op::Const(Value::Sym(self.sym(name))))
-    }
-
-    fn elements(&mut self, elements: &[Element]) -> Result<Vec<CElem>, NotImplemented> {
-        let mut out = Vec::new();
-        for el in elements {
-            out.push(match el {
-                Element::Item { label, value, line } => CElem::Item {
-                    label: match label {
-                        Some(l) => Some(self.expr(l)?),
-                        None => None,
-                    },
-                    value: self.expr(value)?,
-                    line: *line,
-                },
-                Element::Spread { value, line } => CElem::Spread {
-                    value: self.expr(value)?,
-                    line: *line,
-                },
-                Element::Range(Range { start, end, line }) => CElem::Range {
-                    start: self.expr(start)?,
-                    end: self.expr(end)?,
-                    line: *line,
-                },
-            });
-        }
-        Ok(out)
-    }
-}
-
-/// 比較は今は組み込みだけ（利用者の比較は段階4）。
-fn ops_need_user(_codes: &[Code]) -> bool {
-    false
-}
+use crate::value::{LStr, Value, VecData, equal};
 
 /// 実行の深さの上限（歩数）。式の節1つを3歩、引数のベクトルなどを1歩と数える。
 /// 1万段の入れ子を十分に超えて計算でき、スタック（4 GiB）にも余裕がある。
@@ -433,16 +39,42 @@ impl From<LigError> for Fail {
 
 type R<T> = Result<T, Fail>;
 
+impl Fail {
+    /// 行番号がまだなければ入れる。
+    fn with_line(self, line: u32) -> Fail {
+        match self {
+            Fail::Lig(mut e) => {
+                if e.line.is_none() {
+                    e.line = Some(line);
+                }
+                Fail::Lig(e)
+            }
+            deep => deep,
+        }
+    }
+}
+
+fn with_line(f: Fail, line: u32) -> Fail {
+    f.with_line(line)
+}
+
 fn err<T>(message: impl Into<String>) -> R<T> {
     Err(Fail::Lig(LigError::new(message)))
+}
+
+/// 文を実行した結果。break・next・return は、いちばん近い受け手まで戻る。
+enum Flow {
+    Normal,
+    Break,
+    Next,
 }
 
 pub struct Interp<'a> {
     out: &'a mut dyn Write,
     /// 端末に出すときは、print のたびに出す（仕様 9、#57）
     flush_each: bool,
-    slots: Vec<Option<Value>>,
-    slot_names: Vec<String>,
+    /// 今実行している範囲の frame
+    frame: Rc<Frame>,
     sym_names: Vec<String>,
     frames: usize,
     random: LigRandom,
@@ -453,8 +85,7 @@ impl<'a> Interp<'a> {
         Interp {
             out,
             flush_each,
-            slots: Vec::new(),
-            slot_names: Vec::new(),
+            frame: Frame::new(0, None),
             sym_names: Vec::new(),
             frames: BASE_FRAMES,
             random: LigRandom::new(),
@@ -462,37 +93,50 @@ impl<'a> Interp<'a> {
     }
 
     pub fn run(&mut self, compiled: Compiled) -> LigResult<()> {
-        self.slots = vec![None; compiled.slot_names.len()];
-        self.slot_names = compiled.slot_names;
+        self.frame = Frame::new(compiled.n_vars, None);
         self.sym_names = compiled.sym_names;
-        for s in &compiled.stmts {
-            let line = match s {
-                Stmt::Assign { line, .. } | Stmt::Expr { line, .. } | Stmt::Update { line, .. } => {
-                    *line
-                }
-            };
-            match self.execute(s) {
-                Ok(()) => {}
-                Err(Fail::Lig(mut e)) => {
-                    if e.line.is_none() {
-                        e.line = Some(line);
-                    }
-                    return Err(e);
-                }
-                Err(Fail::Deep) => {
-                    return Err(LigError::at("the program is nested too deeply", line));
-                }
-            }
+        match self.execute_block(&compiled.stmts) {
+            Ok(_) => Ok(()),
+            Err(Fail::Lig(e)) => Err(e),
+            // 文の所で行番号付きの Error にしているので、ここには来ない
+            Err(Fail::Deep) => Err(LigError::new("the program is nested too deeply")),
         }
-        Ok(())
     }
 
-    fn execute(&mut self, s: &Stmt) -> R<()> {
+    fn execute_block(&mut self, body: &[Stmt]) -> R<Flow> {
+        for s in body {
+            match self.execute(s)? {
+                Flow::Normal => {}
+                other => return Ok(other),
+            }
+        }
+        Ok(Flow::Normal)
+    }
+
+    /// 文を実行する。Error に行番号がなければ、この文の行を入れる（いちばん内側の文）。
+    /// 入れ子が深すぎるときも、いちばん内側の文の行で Error にする（Python 版と同じ）。
+    fn execute(&mut self, s: &Stmt) -> R<Flow> {
+        match self.execute_inner(s) {
+            Ok(flow) => Ok(flow),
+            Err(Fail::Lig(mut e)) => {
+                if e.line.is_none() {
+                    e.line = Some(s.line());
+                }
+                Err(Fail::Lig(e))
+            }
+            Err(Fail::Deep) => Err(Fail::Lig(LigError::at(
+                "the program is nested too deeply",
+                s.line(),
+            ))),
+        }
+    }
+
+    fn execute_inner(&mut self, s: &Stmt) -> R<Flow> {
         match s {
             Stmt::Assign { target, value, .. } => {
                 let v = self.value(value)?;
                 match target {
-                    Target::Slot(slot) => self.slots[*slot] = Some(v),
+                    Target::Place(p) => self.store(p, v),
                     Target::Reserved(name) => {
                         return err(format!(
                             "{} is a built-in name and cannot be a variable",
@@ -505,31 +149,139 @@ impl<'a> Interp<'a> {
                 self.evaluate(value)?;
             }
             Stmt::Update {
-                slot,
+                place,
                 func,
                 rest,
                 name_line,
                 call_line,
                 ..
-            } => self.update(*slot, *func, rest, *name_line, *call_line)?,
+            } => self.update(place, *func, rest, *name_line, *call_line)?,
+            Stmt::If {
+                branches, orelse, ..
+            } => {
+                for (condition, body) in branches {
+                    let v = self.value(condition)?;
+                    if truth(&v).map_err(|e| with_line(e, condition.line))? {
+                        return self.execute_block(body);
+                    }
+                }
+                if let Some(o) = orelse {
+                    return self.execute_block(o);
+                }
+            }
+            Stmt::While {
+                condition, body, ..
+            } => loop {
+                let v = self.value(condition)?;
+                if !truth(&v).map_err(|e| with_line(e, condition.line))? {
+                    break;
+                }
+                if let Flow::Break = self.execute_block(body)? {
+                    break;
+                }
+            },
+            Stmt::For {
+                key,
+                name,
+                iterable,
+                body,
+                ..
+            } => self.execute_for(*key, *name, iterable, body)?,
+            Stmt::Break { .. } => return Ok(Flow::Break),
+            Stmt::Next { .. } => return Ok(Flow::Next),
         }
-        Ok(())
+        Ok(Flow::Normal)
+    }
+
+    /// `for x in v` と `for k:v in point`（仕様 7）。始めた時点の値をたどる。
+    fn execute_for(
+        &mut self,
+        key: Option<usize>,
+        name: usize,
+        iterable: &Code,
+        body: &[Stmt],
+    ) -> R<()> {
+        let target = self.value(iterable)?;
+        let count = match &target {
+            Value::Vec(v) => v.items.len(),
+            Value::Str(s) => s.len(),
+            other => {
+                return Err(Fail::Lig(LigError::at(
+                    format!("for can go through vec or str, got {}", other.type_name()),
+                    iterable.line,
+                )));
+            }
+        };
+        let mut result = Ok(());
+        for i in 0..count {
+            let (k, item) = match &target {
+                Value::Vec(v) => {
+                    // 名前があれば名前の str、なければ番号（仕様 7、#41）
+                    let k = match v.name(i) {
+                        Some(n) => Value::str(n.clone()),
+                        None => Value::int(i as i64),
+                    };
+                    (k, v.items[i].clone())
+                }
+                Value::Str(s) => (
+                    Value::int(i as i64),
+                    Value::str(LStr::from_chars(vec![s.char_at(i)])),
+                ),
+                _ => unreachable!(),
+            };
+            {
+                let mut vars = self.frame.vars.borrow_mut();
+                if let Some(k_slot) = key {
+                    vars[k_slot] = Some(k);
+                }
+                vars[name] = Some(item);
+            }
+            match self.execute_block(body) {
+                Ok(Flow::Break) => break,
+                Ok(_) => {}
+                Err(e) => {
+                    result = Err(e);
+                    break;
+                }
+            }
+        }
+        // 繰り返しが終わった後は使えない（仕様 7）：値をなくす
+        let mut vars = self.frame.vars.borrow_mut();
+        if let Some(k_slot) = key {
+            vars[k_slot] = None;
+        }
+        vars[name] = None;
+        result
+    }
+
+    fn load(&self, p: &Place) -> R<Value> {
+        let frame = self.frame.up(p.depth);
+        let vars = frame.vars.borrow();
+        match &vars[p.slot] {
+            Some(v) => Ok(v.clone()),
+            None => err(format!(
+                "the variable {} has no value yet",
+                py_repr(&p.name)
+            )),
+        }
+    }
+
+    fn store(&self, p: &Place, v: Value) {
+        let frame = self.frame.up(p.depth);
+        frame.vars.borrow_mut()[p.slot] = Some(v);
     }
 
     fn update(
         &mut self,
-        slot: usize,
+        place: &Place,
         func: Builtin,
         rest: &[Code],
         name_line: u32,
         call_line: u32,
     ) -> R<()> {
-        if self.slots[slot].is_none() {
+        if self.frame.up(place.depth).vars.borrow()[place.slot].is_none() {
             return Err(Fail::Lig(LigError::at(
-                format!(
-                    "the variable {} has no value yet",
-                    py_repr(&self.slot_names[slot])
-                ),
+                format!("the variable {} has no value yet", py_repr(&place.name)),
                 name_line,
             )));
         }
@@ -551,7 +303,10 @@ impl<'a> Interp<'a> {
         if let Some(e) = failed {
             return Err(e);
         }
-        let mut target = self.slots[slot].take().unwrap_or(Value::Nothing);
+        let frame = self.frame.up(place.depth);
+        let mut target = frame.vars.borrow_mut()[place.slot]
+            .take()
+            .unwrap_or(Value::Nothing);
         let result = match func {
             Builtin::Append => {
                 let v = values.pop().unwrap_or(Value::Nothing);
@@ -564,13 +319,8 @@ impl<'a> Interp<'a> {
             }
         };
         // Error のときも、確かめてから変えるので、元の値のまま戻す
-        self.slots[slot] = Some(target);
-        result.map_err(|mut e| {
-            if e.line.is_none() {
-                e.line = Some(call_line);
-            }
-            Fail::Lig(e)
-        })
+        frame.vars.borrow_mut()[place.slot] = Some(target);
+        result.map_err(|e| Fail::Lig(e).with_line(call_line))
     }
 
     /// 式を計算し、値を返す。何も返さない結果を使うと Error。
@@ -611,13 +361,7 @@ impl<'a> Interp<'a> {
                 "the set name {} cannot be used as a value",
                 py_repr(name)
             )),
-            Op::Local(slot) => match &self.slots[*slot] {
-                Some(v) => Ok(v.clone()),
-                None => err(format!(
-                    "the variable {} has no value yet",
-                    py_repr(&self.slot_names[*slot])
-                )),
-            },
+            Op::Local(place) => self.load(place),
             Op::Vector(elements) => Ok(Value::Vec(Rc::new(self.vector(elements)?))),
             Op::Index(target, index) => self.index(target, index),
             Op::Call(func, args) => {
@@ -1420,8 +1164,12 @@ mod tests {
     /// プログラムを実行し、標準出力と Error の文を返す。
     fn run(src: &str) -> (String, Option<String>) {
         let program = parse(tokenize(src).unwrap()).unwrap();
-        let Ok(compiled) = compile(&program) else {
-            panic!("not implemented: {src}");
+        let compiled = match crate::compile::compile(&program) {
+            Ok(c) => c,
+            Err(crate::compile::CompileFail::Lig(e)) => {
+                return (String::new(), Some(e.to_string()));
+            }
+            Err(_) => panic!("not implemented: {src}"),
         };
         let mut out = Vec::new();
         let r = Interp::new(&mut out, false).run(compiled);
@@ -1518,5 +1266,42 @@ mod tests {
             e.as_deref(),
             Some("the expression returned nothing (line 1)")
         );
+    }
+
+    #[test]
+    fn control_flow() {
+        let (out, e) = run(concat!(
+            "for k:v in [\"a\": 1, 2]\n    if v == 2\n        next\n    print(tostr([k, v]))\n",
+            "i = 0\nwhile true\n    i = i + 1\n    if i > 2\n        break\nprint(tostr(i))\n",
+            "for c in \"日本\"\n    print(c)\n",
+        ));
+        assert_eq!(out, "[\"a\", 1]\n3\n日\n本\n");
+        assert_eq!(e, None);
+        let (_, e) = run("x = 1\nif 2\n    x = 3\n");
+        assert_eq!(
+            e.as_deref(),
+            Some("a condition must be bool, 0 or 1, got num (line 2)")
+        );
+    }
+
+    #[test]
+    fn deep_nesting_of_blocks() {
+        // 少なくとも1万段までは動く（仕様、AGENTS.md）
+        let mut src = String::new();
+        for d in 0..10_000 {
+            src.push_str(&" ".repeat(d * 4));
+            src.push_str("if true\n");
+        }
+        src.push_str(&" ".repeat(10_000 * 4));
+        src.push_str("print(\"ok\")\n");
+        let src = src.clone();
+        let (out, e) = std::thread::Builder::new()
+            .stack_size(4 << 30)
+            .spawn(move || run(&src))
+            .unwrap()
+            .join()
+            .unwrap();
+        assert_eq!(e, None);
+        assert_eq!(out, "ok\n");
     }
 }
