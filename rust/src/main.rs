@@ -1,9 +1,16 @@
 //! lig の処理系（Rust 版）。`lig program.lig [引数…]` で実行する（#69）。
 //!
-//! 段階1では、起動の形とファイルの読み込みだけを作る。プログラムの実行は
-//! 段階2から足していく。
+//! 段階2の途中：字句解析と構文解析まで作った。構文の Error は Python 版と同じ文で
+//! 出す。プログラムの実行は、この後の PR で足していく。
 
 #![forbid(unsafe_code)]
+
+mod ast;
+mod error;
+mod lexer;
+mod names;
+mod num;
+mod parser;
 
 use std::env;
 use std::fs;
@@ -13,9 +20,19 @@ use std::process::ExitCode;
 /// 起動の誤り（引数がない、ファイルを読めない）の終了コード。Python 版と同じ。
 const EXIT_USAGE: u8 = 2;
 
+/// 深い入れ子を読むためのスタックの大きさ（使わない分は実際には確保されない）。
+/// 入れ子は、構文解析の歩数の上限で、スタックがあふれる前に Error にする。
+const STACK_SIZE: usize = 4 << 30;
+
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
-    let code = run(&args, &mut io::stderr());
+    let worker = std::thread::Builder::new()
+        .stack_size(STACK_SIZE)
+        .spawn(move || run(&args, &mut io::stderr()));
+    let code = match worker {
+        Ok(handle) => handle.join().unwrap_or(1),
+        Err(_) => 1,
+    };
     ExitCode::from(code)
 }
 
@@ -25,19 +42,35 @@ fn run(args: &[String], err: &mut dyn Write) -> u8 {
         let _ = writeln!(err, "usage: lig program.lig [args...]");
         return EXIT_USAGE;
     };
-    // バイト列で読む。UTF-8 の確かめと改行の扱いは、字句解析で行う（段階2）。
-    let _source = match fs::read(path) {
+    // バイト列で読む。テキストとして開くと単独の CR が LF に変わってしまう。
+    let data = match fs::read(path) {
         Ok(bytes) => bytes,
         Err(e) => {
             let _ = writeln!(err, "cannot read {path}: {}", describe(&e));
             return EXIT_USAGE;
         }
     };
-    let _ = writeln!(
-        err,
-        "lig (Rust): running programs is not implemented yet (#69)"
-    );
-    EXIT_USAGE
+    match check(&data) {
+        Err(e) => {
+            let _ = writeln!(err, "Error: {e}");
+            1
+        }
+        Ok(()) => {
+            let _ = writeln!(
+                err,
+                "lig (Rust): running programs is not implemented yet (#69)"
+            );
+            EXIT_USAGE
+        }
+    }
+}
+
+/// ソースを読み、構文を確かめる。
+fn check(data: &[u8]) -> error::LigResult<()> {
+    let source = lexer::decode_source(data)?;
+    let tokens = lexer::tokenize(&source)?;
+    parser::parse(tokens)?;
+    Ok(())
 }
 
 /// OS のエラーの説明。Python の `strerror` と同じく、`(os error N)` を付けない。
