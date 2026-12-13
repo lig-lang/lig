@@ -23,6 +23,17 @@ LIG_TEST_COMMAND=rust/target/release/lig timeout 300 python tests/known_failures
 
 一覧にないテストが失敗したときと、一覧にあるテストが通ったときに、終了コード 1 になる。段階を進めてテストが通るようになったら、`--update` を付けて実行し、一覧を書き直す。
 
+## 差分テスト
+
+同じプログラムを Python 版と Rust 版で動かし、標準出力・エラー出力・終了コードをバイト単位で比べる。Error の文も比べる。リポジトリの最上位で実行する。
+
+```
+timeout 300 python tests/difftest.py --candidate rust/target/release/lig --known rust/known-differences.txt
+timeout 60 python tests/difftest.py --candidate rust/target/release/lig path/to/prog.lig
+```
+
+パスを渡さなければ、`tests/cases/` の全ケース、examples の読み込みだけの使い方、bench のプログラム（大きさは小さくする）を比べる。`known-differences.txt` は、まだ違ってよいプログラムの一覧である。使い方は known-failures.txt と同じで、`--update` で書き直す。
+
 ## 今できること
 
 段階1：起動の形（`lig program.lig [引数…]`）と、ファイルの読み込みだけ。プログラムの実行は段階2から足す。
