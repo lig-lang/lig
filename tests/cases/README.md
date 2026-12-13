@@ -37,6 +37,12 @@ LIG_TEST_COMMAND="./lig-other" timeout 60 python -m unittest tests/test_cases.py
 - 1つのテストでは1つのことを確かめる。名前は、確かめることを英語で短く書く。
 - 期待する出力は、仕様の文と例から決める。処理系の出力を写さない。
 
+## 複数ファイルを使うケース
+
+`tests/cases/` 以下の `.lig` は、共通テストと差分テストがそれぞれ起動する。入口になるファイルを `tests/cases/import/` に置き、読み込まれる側の `.lig` は `tests/case-fixtures/import/` に置く。たとえば、`tests/cases/import/depth_first_once.lig` から `import ../../case-fixtures/import/order/left.lig` と書く。読み込まれたファイルがさらに import するときは、そのファイルの場所が基準になる。
+
+ファイル入出力のための固定データも `tests/case-fixtures/io/` に置ける。入出力の相対パスはケースを起動したディレクトリが基準になる。
+
 ## 今あるもの
 
 - `numbers/`：数の決まり（仕様 3・6・10、#57、#58、#68）。
