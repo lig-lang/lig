@@ -24,12 +24,12 @@ impl LigRandom {
     /// n は64ビットの符号付き整数。2の補数で符号なしにしてから SplitMix64 に通す。
     pub fn seed(&mut self, n: i64) {
         let mut x = n as u64;
-        for k in 0..4 {
+        for slot in self.s.iter_mut() {
             x = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
             let mut z = x;
             z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
             z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-            self.s[k] = z ^ (z >> 31);
+            *slot = z ^ (z >> 31);
         }
     }
 
