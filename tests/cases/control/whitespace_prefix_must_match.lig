@@ -1,0 +1,4 @@
+print("before")
+if true
+    if true
+		print("inside")

@@ -1,0 +1,4 @@
+if false
+    hidden = 1
+print("before use")
+print(tostr(hidden))

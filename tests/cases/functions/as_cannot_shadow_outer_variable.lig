@@ -1,0 +1,4 @@
+print("before")
+outer_name = 1
+function f(num) as (outer_name)
+    return outer_name

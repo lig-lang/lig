@@ -1,0 +1,3 @@
+print("before")
+function f()
+    outer missing = 2

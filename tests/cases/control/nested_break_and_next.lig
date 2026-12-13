@@ -1,0 +1,9 @@
+for item in ["a", "b"]
+    counter = 0
+    while true
+        counter = counter + 1
+        if counter == 1
+            next
+        print(item + tostr(counter))
+        break
+    print("after " + item)

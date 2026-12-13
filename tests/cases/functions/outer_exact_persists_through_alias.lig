@@ -1,0 +1,11 @@
+calls = 0
+function memo(num) as (n)
+    outer calls = calls + 1
+    result = n * 2
+    outer memo(n) = result
+    return result
+alias = memo
+print(tostr(alias(3)))
+print(tostr(memo(3.0)))
+print(tostr(alias(4)))
+print(tostr(calls))

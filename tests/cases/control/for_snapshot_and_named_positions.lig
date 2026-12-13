@@ -1,0 +1,5 @@
+items = [5, "x": 6, 7]
+for key:value in items
+    print(tostr(key) + "=" + tostr(value))
+    items = [99]
+print(tostr(items))

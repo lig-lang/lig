@@ -1,0 +1,3 @@
+print("before")
+for item in []
+    item = 1
