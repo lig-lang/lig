@@ -1,12 +1,12 @@
 """組み込みの関数。入出力の関数は io_builtins にある。"""
 
 import math
-import unicodedata
 
 from . import numbers
 from .errors import LigError
 from .io_builtins import IO_FUNCTIONS, flush
 from .values import NOTHING, Builtin, Vec, type_name
+from .width import display_width
 
 
 def _arity(name, args, n):
@@ -128,21 +128,6 @@ def _tostr(interp, args, named=None):
             raise LigError('tostr: "sep" must be a non-empty str')
     text = numbers.num_to_str(v) if places is None else numbers.fixed_to_str(v, places)
     return text if sep is None else numbers.group_digits(text, sep)
-
-
-def display_width(s):
-    """表示幅（#45 の4、#46 C2 の推奨案）。
-
-    East Asian Width が F・W の文字は2、結合文字（Mn・Me）と書式文字（Cf）は0、
-    それ以外は1。1文字（コードポイント）ずつ数えるので、絵文字の組み合わせは
-    正しく数えない。
-    """
-    total = 0
-    for ch in s:
-        if unicodedata.category(ch) in ("Mn", "Me", "Cf"):
-            continue
-        total += 2 if unicodedata.east_asian_width(ch) in ("F", "W") else 1
-    return total
 
 
 def _pad(interp, args, named=None):

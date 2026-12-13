@@ -1,0 +1,248 @@
+//! lig の値（仕様 3・4）。
+//!
+//! ベクトルと str は参照を数える置き場所（`Rc`）を渡すだけにし、中身を変えるときに
+//! ほかにも同じ置き場所を使っているものがあるときだけ写す（`Rc::make_mut` の形、
+//! docs/performance.md の5章）。見た目は、`b = a` で値を写すのと同じになる。
+
+use std::rc::Rc;
+
+use crate::num::Num;
+
+/// 記号の番号。記号の名前は実行の表に1か所にまとめて持つ。
+pub type SymId = u32;
+
+#[derive(Debug, Clone)]
+pub enum Value {
+    Num(Num),
+    Bool(bool),
+    Str(Rc<LStr>),
+    Sym(SymId),
+    Vec(Rc<VecData>),
+    Builtin(crate::builtins::Builtin),
+    /// 何も返さない関数の結果。値として使うと Error にする。
+    Nothing,
+}
+
+impl Value {
+    pub fn type_name(&self) -> &'static str {
+        match self {
+            Value::Num(_) => "num",
+            Value::Bool(_) => "bool",
+            Value::Str(_) => "str",
+            Value::Sym(_) => "sym",
+            Value::Vec(_) => "vec",
+            Value::Builtin(_) => "func",
+            Value::Nothing => "nothing",
+        }
+    }
+
+    pub fn str(s: LStr) -> Value {
+        Value::Str(Rc::new(s))
+    }
+
+    pub fn int(n: i64) -> Value {
+        Value::Num(Num::Int(n))
+    }
+}
+
+/// `==`：どの値どうしでも使える。ベクトルと str は中身がすべて同じなら true。
+///
+/// ベクトルは、長さ、位置ごとの名前（名前のない要素は「名前なし」）、位置ごとの値を
+/// 比べる（#70）。整数と実数は値で比べる（`1 == 1.0`）。
+pub fn equal(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Num(x), Value::Num(y)) => x.cmp(*y) == std::cmp::Ordering::Equal,
+        (Value::Bool(x), Value::Bool(y)) => x == y,
+        (Value::Str(x), Value::Str(y)) => Rc::ptr_eq(x, y) || x == y,
+        (Value::Sym(x), Value::Sym(y)) => x == y,
+        (Value::Vec(x), Value::Vec(y)) => {
+            Rc::ptr_eq(x, y)
+                || (x.items.len() == y.items.len()
+                    && (0..x.items.len()).all(|i| x.name(i) == y.name(i))
+                    && x.items.iter().zip(&y.items).all(|(p, q)| equal(p, q)))
+        }
+        (Value::Builtin(x), Value::Builtin(y)) => x == y,
+        _ => false,
+    }
+}
+
+/// 文字列。1文字は Unicode のコードポイント1つ（仕様 3）。
+///
+/// すべて ASCII なら `String` で持ち、そうでなければ文字の並びで持つ。どちらでも
+/// `s[i]` と `count` が先頭から数え直しにならない（docs/performance.md の5章）。
+#[derive(Debug, Clone)]
+pub enum LStr {
+    Ascii(String),
+    Wide(Vec<char>),
+}
+
+impl PartialEq for LStr {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (LStr::Ascii(a), LStr::Ascii(b)) => a == b,
+            _ => self.len() == other.len() && self.chars().eq(other.chars()),
+        }
+    }
+}
+
+impl LStr {
+    pub fn from_str(s: &str) -> LStr {
+        if s.is_ascii() {
+            LStr::Ascii(s.to_string())
+        } else {
+            LStr::Wide(s.chars().collect())
+        }
+    }
+
+    pub fn from_chars(chars: Vec<char>) -> LStr {
+        if chars.iter().all(char::is_ascii) {
+            LStr::Ascii(chars.into_iter().collect())
+        } else {
+            LStr::Wide(chars)
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        match self {
+            LStr::Ascii(s) => s.len(),
+            LStr::Wide(v) => v.len(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    pub fn char_at(&self, i: usize) -> char {
+        match self {
+            LStr::Ascii(s) => s.as_bytes()[i] as char,
+            LStr::Wide(v) => v[i],
+        }
+    }
+
+    pub fn chars(&self) -> Box<dyn Iterator<Item = char> + '_> {
+        match self {
+            LStr::Ascii(s) => Box::new(s.bytes().map(|b| b as char)),
+            LStr::Wide(v) => Box::new(v.iter().copied()),
+        }
+    }
+
+    pub fn to_string_lossless(&self) -> String {
+        match self {
+            LStr::Ascii(s) => s.clone(),
+            LStr::Wide(v) => v.iter().collect(),
+        }
+    }
+
+    pub fn slice(&self, from: usize, to: usize) -> LStr {
+        match self {
+            LStr::Ascii(s) => LStr::Ascii(s[from..to].to_string()),
+            LStr::Wide(v) => LStr::from_chars(v[from..to].to_vec()),
+        }
+    }
+
+    pub fn push(&mut self, c: char) {
+        match self {
+            LStr::Ascii(s) if c.is_ascii() => s.push(c),
+            LStr::Ascii(s) => {
+                let mut v: Vec<char> = s.chars().collect();
+                v.push(c);
+                *self = LStr::Wide(v);
+            }
+            LStr::Wide(v) => v.push(c),
+        }
+    }
+
+    pub fn set_char(&mut self, i: usize, c: char) {
+        match self {
+            LStr::Ascii(s) if c.is_ascii() => {
+                let mut bytes = std::mem::take(s).into_bytes();
+                bytes[i] = c as u8;
+                *s = String::from_utf8(bytes).unwrap_or_default();
+            }
+            LStr::Ascii(s) => {
+                let mut v: Vec<char> = s.chars().collect();
+                v[i] = c;
+                *self = LStr::from_chars(v);
+            }
+            LStr::Wide(v) => {
+                v[i] = c;
+                if v.iter().all(char::is_ascii) {
+                    *self = LStr::Ascii(v.iter().collect());
+                }
+            }
+        }
+    }
+
+    pub fn concat(&self, other: &LStr) -> LStr {
+        match (self, other) {
+            (LStr::Ascii(a), LStr::Ascii(b)) => {
+                let mut s = String::with_capacity(a.len() + b.len());
+                s.push_str(a);
+                s.push_str(b);
+                LStr::Ascii(s)
+            }
+            _ => LStr::Wide(self.chars().chain(other.chars()).collect()),
+        }
+    }
+
+    pub fn repeat(&self, n: usize) -> LStr {
+        match self {
+            LStr::Ascii(s) => LStr::Ascii(s.repeat(n)),
+            LStr::Wide(v) => LStr::Wide(v.repeat(n)),
+        }
+    }
+
+    /// Unicode の文字番号の順で比べる（仕様 6）。
+    pub fn cmp(&self, other: &LStr) -> std::cmp::Ordering {
+        match (self, other) {
+            (LStr::Ascii(a), LStr::Ascii(b)) => a.cmp(b),
+            _ => self.chars().cmp(other.chars()),
+        }
+    }
+}
+
+/// ベクトル。名前付きの要素にも番号があり、書いた順番が保たれる（仕様 4）。
+#[derive(Debug, Clone, Default)]
+pub struct VecData {
+    pub items: Vec<Value>,
+    /// 各要素の名前。すべて名前なしなら None（比べるときは同じ扱い）。
+    pub names: Option<Vec<Option<Rc<LStr>>>>,
+}
+
+impl VecData {
+    pub fn name(&self, i: usize) -> Option<&LStr> {
+        self.names.as_ref().and_then(|n| n[i].as_deref())
+    }
+
+    pub fn index_of_name(&self, name: &LStr) -> Option<usize> {
+        let names = self.names.as_ref()?;
+        names.iter().position(|n| n.as_deref() == Some(name))
+    }
+
+    pub fn push(&mut self, value: Value, name: Option<Rc<LStr>>) {
+        match (&mut self.names, name) {
+            (Some(names), name) => names.push(name),
+            (None, Some(name)) => {
+                let mut names = vec![None; self.items.len()];
+                names.push(Some(name));
+                self.names = Some(names);
+            }
+            (None, None) => {}
+        }
+        self.items.push(value);
+    }
+
+    /// 番号の並びで取り出す（名前は保つ）。
+    pub fn pick(&self, from: usize, to: usize) -> VecData {
+        let names = self
+            .names
+            .as_ref()
+            .map(|n| n[from..to].to_vec())
+            .filter(|n| n.iter().any(Option::is_some));
+        VecData {
+            items: self.items[from..to].to_vec(),
+            names,
+        }
+    }
+}
