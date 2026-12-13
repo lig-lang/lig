@@ -9,7 +9,7 @@ use std::rc::Rc;
 use crate::compile::{FuncCode, FuncName};
 use std::collections::HashMap;
 
-use crate::value::{Key, Value, key};
+use crate::value::{Key, Value, equal, keys};
 
 /// 関数の定義の1つ。定義の文を実行した順に並ぶ。
 #[derive(Clone)]
@@ -24,18 +24,28 @@ pub enum Def {
 /// 1つの名前の定義の並び（定義の文を実行した順）。1つの値だけの定義は、値から結果を
 /// 引く辞書も持つ（docs/performance.md の 3.3節）。同じ値の定義が重なったときは、
 /// 先に定義したものを使う。
+///
+/// ベクトルを含む引数の定義は辞書に入れず、`others` に位置を並べて `equal` で順に探す。
+/// 鍵にできる引数（すべて鍵になる）は、ベクトルを含む定義と等しくなりえない。
+/// 鍵にできない引数（ベクトルを含む）は、辞書の定義と等しくなりえない。そのため、
+/// どちらか一方だけを探せば、先に定義したものを使う決まりを保てる。
 #[derive(Clone, Default)]
 pub struct DefList {
     items: Vec<Def>,
     index: HashMap<Vec<Key>, usize>,
+    others: Vec<usize>,
 }
 
 impl DefList {
     pub fn push(&mut self, d: Def) {
         if let Def::Value(args, _) = &d {
-            let k: Vec<Key> = args.iter().map(key).collect();
             let at = self.items.len();
-            self.index.entry(k).or_insert(at);
+            match keys(args) {
+                Some(k) => {
+                    self.index.entry(k).or_insert(at);
+                }
+                None => self.others.push(at),
+            }
         }
         self.items.push(d);
     }
@@ -48,11 +58,18 @@ impl DefList {
 
     /// 引数の値がぴったり合う、1つの値だけの定義の結果。
     pub fn find_value(&self, args: &[Value]) -> Option<&Value> {
-        if self.index.is_empty() {
+        if self.index.is_empty() && self.others.is_empty() {
             return None;
         }
-        let k: Vec<Key> = args.iter().map(key).collect();
-        let at = *self.index.get(&k)?;
+        let at = match keys(args) {
+            Some(k) => *self.index.get(&k)?,
+            None => *self.others.iter().find(|&&at| match &self.items[at] {
+                Def::Value(values, _) => {
+                    values.len() == args.len() && values.iter().zip(args).all(|(a, b)| equal(a, b))
+                }
+                Def::Func(..) => false,
+            })?,
+        };
         match &self.items[at] {
             Def::Value(_, result) => Some(result),
             Def::Func(..) => None,
@@ -383,8 +400,24 @@ mod tests {
             Some(Value::Num(crate::num::Num::Int(30)))
         ));
         assert!(list.find_value(&[Value::int(3)]).is_none());
+        // ベクトルを含む引数は equal で探し、先の定義を使う
+        let v =
+            |items: Vec<Value>| Value::Vec(Rc::new(crate::value::VecData { items, names: None }));
+        list.push(Def::Value(
+            vec![v(vec![Value::int(1)])].into(),
+            Value::int(40),
+        ));
+        list.push(Def::Value(
+            vec![v(vec![Value::Num(crate::num::Num::Real(1.0))])].into(),
+            Value::int(50),
+        ));
+        assert!(matches!(
+            list.find_value(&[v(vec![Value::Num(crate::num::Num::Real(1.0))])]),
+            Some(Value::Num(crate::num::Num::Int(40)))
+        ));
+        assert!(list.find_value(&[v(vec![Value::int(2)])]).is_none());
         assert!(list.find_value(&[Value::int(1), Value::int(1)]).is_none());
-        assert_eq!(list.len(), 3);
+        assert_eq!(list.len(), 5);
     }
 
     #[test]

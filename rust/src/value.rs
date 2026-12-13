@@ -258,6 +258,9 @@ impl VecData {
 /// `equal` で等しい値は、同じ鍵になる。整数と、整数に等しい実数は同じ鍵にする
 /// （`1 == 1.0`。#58）。関数の値は、見つけた frame と名前で比べる（`equal` と同じ）。
 /// frame は辞書に入れた引数の値が持ち続けるので、その場所が別の frame に使われることはない。
+///
+/// ベクトルは鍵にしない。共有された入れ子のベクトルを木に展開すると、大きさが段ごとに
+/// 倍になるためである（#102 のレビュー）。ベクトルを含む引数の定義は、`equal` で順に探す。
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Key {
     Int(i64),
@@ -265,14 +268,13 @@ pub enum Key {
     Bool(bool),
     Str(String),
     Sym(SymId),
-    Vec(Vec<Key>, Option<Vec<Option<String>>>),
     Builtin(u8),
     Func(usize, String),
-    Nothing,
 }
 
-pub fn key(v: &Value) -> Key {
-    match v {
+/// 値の鍵。ベクトル（と、引数にならない「何もない」）は None。
+pub fn key(v: &Value) -> Option<Key> {
+    Some(match v {
         Value::Num(Num::Int(i)) => Key::Int(*i),
         Value::Num(Num::Real(f)) => {
             // 整数に等しい実数は、整数の鍵にする（2^63 以上は整数の範囲にない）
@@ -285,23 +287,15 @@ pub fn key(v: &Value) -> Key {
         Value::Bool(b) => Key::Bool(*b),
         Value::Str(s) => Key::Str(s.to_string_lossless()),
         Value::Sym(id) => Key::Sym(*id),
-        Value::Vec(v) => Key::Vec(
-            v.items.iter().map(key).collect(),
-            // 名前の並びがあっても、すべて名前なしなら、名前の並びがないのと同じ
-            v.names
-                .as_ref()
-                .filter(|names| names.iter().any(Option::is_some))
-                .map(|names| {
-                    names
-                        .iter()
-                        .map(|n| n.as_ref().map(|s| s.to_string_lossless()))
-                        .collect()
-                }),
-        ),
         Value::Builtin(b) => Key::Builtin(*b as u8),
         Value::Func(f) => Key::Func(Rc::as_ptr(&f.frame) as usize, f.name.name.to_string()),
-        Value::Nothing => Key::Nothing,
-    }
+        Value::Vec(_) | Value::Nothing => return None,
+    })
+}
+
+/// 引数の並びの鍵。どれか1つでも鍵にできなければ None。
+pub fn keys(args: &[Value]) -> Option<Vec<Key>> {
+    args.iter().map(key).collect()
 }
 
 #[cfg(test)]
@@ -328,30 +322,15 @@ mod key_tests {
                 Value::str(LStr::from_str("日本")),
                 Value::str(LStr::from_str("日本")),
             ),
-            (
-                vec_of(vec![Value::int(1)], None),
-                vec_of(vec![Value::Num(Num::Real(1.0))], Some(vec![None])),
-            ),
-            (
-                vec_of(vec![Value::int(1)], Some(vec![Some("x")])),
-                vec_of(vec![Value::Num(Num::Real(1.0))], Some(vec![Some("x")])),
-            ),
         ];
         for (a, b) in &pairs {
             assert!(equal(a, b));
             assert_eq!(key(a), key(b));
+            assert!(key(a).is_some());
         }
         let different = [
             (Value::int(1), Value::Num(Num::Real(1.5))),
             (Value::int(1), Value::Bool(true)),
-            (
-                vec_of(vec![Value::int(1)], Some(vec![Some("x")])),
-                vec_of(vec![Value::int(1)], Some(vec![Some("y")])),
-            ),
-            (
-                vec_of(vec![Value::int(1)], Some(vec![Some("x")])),
-                vec_of(vec![Value::int(1)], None),
-            ),
             (
                 Value::Num(Num::Real(9223372036854775808.0)),
                 Value::int(i64::MAX),
@@ -361,5 +340,8 @@ mod key_tests {
             assert!(!equal(a, b));
             assert_ne!(key(a), key(b));
         }
+        // ベクトルは鍵にしない（共有された入れ子を展開しない）
+        assert_eq!(key(&vec_of(vec![Value::int(1)], None)), None);
+        assert_eq!(keys(&[Value::int(1), vec_of(vec![], None)]), None);
     }
 }
