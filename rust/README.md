@@ -36,4 +36,9 @@ timeout 60 python tests/difftest.py --candidate rust/target/release/lig path/to/
 
 ## 今できること
 
-段階1：起動の形（`lig program.lig [引数…]`）と、ファイルの読み込みだけ。プログラムの実行は段階2から足す。
+段階2の途中：
+
+- 起動の形（`lig program.lig [引数…]`）と、ファイルの読み込み。
+- 字句解析と構文解析（Python 版の lexer.py・parser.py を移したもの）。構文の Error は、Python 版と同じ文と行番号で出す。入れ子は1万段を超えて読め、深すぎるときは Python 版と同じ文の Error にする（正確な段数は処理系ごとに違ってよい。#21 の B9）。
+
+構文に誤りのないプログラムは、まだ実行しない（`running programs is not implemented yet` を出して終わる）。実行は段階2の次の PR から足す。
