@@ -1,0 +1,6 @@
+import ../../case-fixtures/import/scope/library.lig
+size = "main"
+print(size)
+print(label())
+f = label
+print(f())

@@ -1,0 +1,2 @@
+result = readfile("../../case-fixtures/io/line-endings.txt")
+put(result["value"])
