@@ -1269,6 +1269,39 @@ impl<'a> Interp<'a> {
                 }
                 Ok(Value::int(self.random.randint(lo, hi)))
             }
+            Builtin::Pad => {
+                builtins::arity(name, &args, 2)?;
+                builtins::expect(name, &args[0], &["str"])?;
+                let Value::Str(s) = &args[0] else {
+                    unreachable!()
+                };
+                let n = builtins::whole_number("pad", "the width", &args[1])?;
+                let align = named
+                    .iter()
+                    .find(|(k, _)| k.to_string_lossless() == "align")
+                    .map(|(_, v)| v.clone());
+                let right = match &align {
+                    None => false,
+                    Some(Value::Str(a)) if a.to_string_lossless() == "left" => false,
+                    Some(Value::Str(a)) if a.to_string_lossless() == "right" => true,
+                    Some(_) => return err("pad: \"align\" must be \"left\" or \"right\""),
+                };
+                let width = crate::width::display_width(s.chars());
+                let gap = n as i128 - width as i128;
+                if gap <= 0 {
+                    return Ok(args[0].clone()); // 切り詰めない
+                }
+                if gap > 1_000_000_000 {
+                    // 作れない大きさは、処理系の限界として Error にする（#66。文は Python 版と同じ）
+                    return err("the value is too large");
+                }
+                let spaces = LStr::Ascii(" ".repeat(gap as usize));
+                Ok(Value::str(if right {
+                    spaces.concat(s)
+                } else {
+                    s.concat(&spaces)
+                }))
+            }
             Builtin::Seed => {
                 // 乱数の種を決める。同じ n なら、どの処理系でも同じ並び（仕様 10、#59）
                 builtins::arity(name, &args, 1)?;
