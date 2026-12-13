@@ -1,0 +1,11 @@
+total = 0
+operator add (num) as (n)
+    function bump(num) as (increment)
+        outer total = total + increment
+    bump(scale(n))
+    return total
+function scale(num) as (v)
+    return v * 2
+print(tostr(add 3))
+print(tostr(add 5))
+print(tostr(total))
