@@ -11,9 +11,10 @@
 use std::io::Write;
 use std::rc::Rc;
 
+use crate::ast::Fixity;
 use crate::builtins::{self, Builtin, quote_str};
 use crate::compile::{
-    BinOp, CElem, CIndex, CmpOp, Code, Compiled, FuncCode, Op, Place, Stmt, Target,
+    BinOp, CElem, CIndex, CmpOp, Code, Compiled, FuncCode, Op, OpReg, Place, Stmt, Target,
 };
 use crate::error::{LigError, LigResult, py_repr};
 use crate::frame::{Def, Frame, FuncRef};
@@ -79,6 +80,11 @@ pub struct Interp<'a> {
     /// 今実行している範囲の frame
     frame: Rc<Frame>,
     sym_names: Vec<String>,
+    /// 演算子の表：番号 → (記号, 置き方) と、登録した定義の並び（書いた順）
+    op_keys: Vec<(String, Fixity)>,
+    operators: Vec<Vec<Def>>,
+    /// ファイルの最上位の frame。演算子の本体の外側になる（仕様 6）
+    top: Rc<Frame>,
     frames: usize,
     random: LigRandom,
 }
@@ -90,6 +96,9 @@ impl<'a> Interp<'a> {
             flush_each,
             frame: Frame::new(0, 0, None),
             sym_names: Vec::new(),
+            op_keys: Vec::new(),
+            operators: Vec::new(),
+            top: Frame::new(0, 0, None),
             frames: BASE_FRAMES,
             random: LigRandom::new(),
         }
@@ -97,13 +106,114 @@ impl<'a> Interp<'a> {
 
     pub fn run(&mut self, compiled: Compiled) -> LigResult<()> {
         self.frame = Frame::new(compiled.n_vars, compiled.n_funcs, None);
+        self.top = self.frame.clone();
         self.sym_names = compiled.sym_names;
-        match self.execute_block(&compiled.stmts) {
+        self.operators = vec![Vec::new(); compiled.op_keys.len()];
+        self.op_keys = compiled.op_keys;
+        let result = self
+            .register_operators(&compiled.op_regs)
+            .and_then(|_| self.execute_block(&compiled.stmts));
+        match result {
             Ok(_) => Ok(()),
             Err(Fail::Lig(e)) => Err(e),
             // 文の所で行番号付きの Error にしているので、ここには来ない
             Err(Fail::Deep) => Err(LigError::new("the program is nested too deeply")),
         }
+    }
+
+    /// 演算子の定義を、実行前に書いた順にまとめて登録する（仕様 6）。
+    /// 1つの値だけの定義の左辺の引数と右辺も、ここで計算する。
+    fn register_operators(&mut self, regs: &[OpReg]) -> R<Flow> {
+        for reg in regs {
+            let line = match reg {
+                OpReg::Func { line, .. } | OpReg::Value { line, .. } => *line,
+            };
+            self.register(reg).map_err(|f| match f {
+                Fail::Deep => Fail::Lig(LigError::at("the program is nested too deeply", line)),
+                lig => lig.with_line(line),
+            })?;
+        }
+        Ok(Flow::Normal)
+    }
+
+    fn register(&mut self, reg: &OpReg) -> R<()> {
+        match reg {
+            OpReg::Func { id, code, .. } => {
+                let (symbol, fixity) = &self.op_keys[*id];
+                let sets: Vec<&str> = code.sets.iter().map(String::as_str).collect();
+                if builtin_handles(symbol, *fixity, &sets) {
+                    return err(format!(
+                        "the built-in operator {symbol} already handles ({}) and cannot be redefined",
+                        sets.join(", ")
+                    ));
+                }
+                self.operators[*id].push(Def::Func(code.clone()));
+            }
+            OpReg::Value {
+                id,
+                operands,
+                value,
+                ..
+            } => {
+                let mut values = Vec::with_capacity(operands.len());
+                for o in operands {
+                    values.push(self.value(o)?);
+                }
+                let (symbol, fixity) = &self.op_keys[*id];
+                let types: Vec<&str> = values.iter().map(Value::type_name).collect();
+                if builtin_handles(symbol, *fixity, &types) {
+                    return err(format!(
+                        "a one-value definition of {symbol} overlaps the built-in operator"
+                    ));
+                }
+                let fixity = *fixity;
+                let result = self.value(value)?;
+                if fixity == Fixity::Comparison && !matches!(result, Value::Bool(_)) {
+                    return err(format!(
+                        "a comparison must be bool, got {}",
+                        result.type_name()
+                    ));
+                }
+                self.operators[*id].push(Def::Value(values.into(), result));
+            }
+        }
+        Ok(())
+    }
+
+    fn has_operator(&self, id: Option<usize>) -> Option<usize> {
+        id.filter(|&i| !self.operators[i].is_empty())
+    }
+
+    /// 利用者の演算子の定義を選んで使う（仕様 6、#45 の1）。
+    ///
+    /// まず1つの値だけの定義から値がぴったり合うものを、なければ集合で受ける定義
+    /// から集合が合うものを、それぞれ先に定義したものから探す。
+    fn call_operator(&mut self, id: usize, operands: Vec<Value>) -> R<Value> {
+        let definitions = self.operators[id].clone();
+        for d in &definitions {
+            if let Def::Value(values, result) = d
+                && values.len() == operands.len()
+                && operands.iter().zip(values.iter()).all(|(a, b)| equal(a, b))
+            {
+                return Ok(result.clone());
+            }
+        }
+        for d in &definitions {
+            let Def::Func(code) = d else {
+                continue;
+            };
+            if let Some(bound) = bind(code, &operands, &[]) {
+                let top = self.top.clone();
+                return self.invoke(code, &top, bound);
+            }
+        }
+        let (symbol, fixity) = &self.op_keys[id];
+        let shown: Vec<&str> = operands.iter().map(Value::type_name).collect();
+        err(format!(
+            "no definition of the {} operator {symbol} matches ({})",
+            fixity.name(),
+            shown.join(", ")
+        ))
     }
 
     fn execute_block(&mut self, body: &[Stmt]) -> R<Flow> {
@@ -442,8 +552,13 @@ impl<'a> Interp<'a> {
                 self.frames -= 1;
                 self.call(f, args?)
             }
-            Op::Unary(negate, operand) => {
+            Op::Unary(negate, id, operand) => {
                 let v = self.value(operand)?;
+                if !matches!(v, Value::Num(_))
+                    && let Some(id) = self.has_operator(*id)
+                {
+                    return self.call_operator(id, vec![v]);
+                }
                 let Value::Num(n) = v else {
                     let op = if *negate { "-" } else { "+" };
                     return err(format!("prefix {op} needs num, got {}", v.type_name()));
@@ -454,16 +569,28 @@ impl<'a> Interp<'a> {
                     Ok(Value::Num(n))
                 }
             }
-            Op::Binary(op, left, right) => {
+            Op::Binary(op, id, left, right) => {
                 let a = self.value(left)?;
                 let b = self.value(right)?;
+                if let Some(id) = self.has_operator(*id)
+                    && !builtin_handles(op.symbol(), Fixity::Infix, &[a.type_name(), b.type_name()])
+                {
+                    return self.call_operator(id, vec![a, b]);
+                }
                 self.binary(*op, a, b)
+            }
+            Op::Operator(id, operands) => {
+                let mut values = Vec::with_capacity(operands.len());
+                for o in operands {
+                    values.push(self.value(o)?);
+                }
+                self.call_operator(*id, values)
             }
             Op::Compare(ops, operands) => {
                 let mut left = self.value(&operands[0])?;
-                for (op, operand) in ops.iter().zip(&operands[1..]) {
+                for ((op, id), operand) in ops.iter().zip(&operands[1..]) {
                     let right = self.value(operand)?;
-                    if !self.compare(*op, &left, &right)? {
+                    if !self.compare_with(*op, *id, &left, &right)? {
                         return Ok(Value::Bool(false));
                     }
                     left = right;
@@ -735,6 +862,35 @@ impl<'a> Interp<'a> {
                 b.type_name()
             )),
         }
+    }
+
+    /// 比較。組み込みが扱わない組み合わせで、利用者の comparison があれば使う（仕様 6）。
+    fn compare_with(&mut self, op: CmpOp, id: Option<usize>, a: &Value, b: &Value) -> R<bool> {
+        if !matches!(op, CmpOp::Eq | CmpOp::Ne)
+            && let Some(i) = self.has_operator(id)
+        {
+            let symbol = self.op_keys[i].0.clone();
+            if !builtin_handles(&symbol, Fixity::Comparison, &[a.type_name(), b.type_name()]) {
+                // comparison で定義した比較は、必ず bool を返す（仕様 6）
+                let result = self.call_operator(i, vec![a.clone(), b.clone()])?;
+                return match result {
+                    Value::Bool(b) => Ok(b),
+                    other => err(format!(
+                        "the comparison {symbol} must return bool, got {}",
+                        other.type_name()
+                    )),
+                };
+            }
+        }
+        if let CmpOp::User(i) = op {
+            return err(format!(
+                "cannot compare {} and {} with {}",
+                a.type_name(),
+                b.type_name(),
+                self.op_keys[i].0
+            ));
+        }
+        self.compare(op, a, b)
     }
 
     fn compare(&mut self, op: CmpOp, a: &Value, b: &Value) -> R<bool> {
@@ -1289,6 +1445,27 @@ impl<'a> Interp<'a> {
     }
 }
 
+/// 組み込みが扱う組み合わせか（仕様 6）。ここに当たる利用者の定義は Error。
+fn builtin_handles(symbol: &str, fixity: Fixity, sets: &[&str]) -> bool {
+    matches!(
+        (fixity, symbol, sets),
+        (Fixity::Comparison, "==" | "!=", _)
+            | (Fixity::Infix, "+", ["num", "num"] | ["str", "str"])
+            | (Fixity::Infix, "-" | "/" | "%" | "^", ["num", "num"])
+            | (
+                Fixity::Infix,
+                "*",
+                ["num", "num"] | ["str", "num"] | ["func", "vec"]
+            )
+            | (Fixity::Prefix, "+" | "-", ["num"])
+            | (
+                Fixity::Comparison,
+                "<" | ">" | "<=" | ">=",
+                ["num", "num"] | ["str", "str"]
+            )
+    )
+}
+
 /// 2つの値が、同じ Rc の中身を指すか。
 fn same_object(a: &Value, b: &Value) -> bool {
     match (a, b) {
@@ -1546,6 +1723,41 @@ mod tests {
         assert_eq!(
             e.as_deref(),
             Some("the program is nested too deeply (line 7)")
+        );
+    }
+
+    #[test]
+    fn user_operators() {
+        let (out, e) = run(concat!(
+            "operator (vec) + (vec) as (a, b)\n    return [sum(a) + sum(b)]\n",
+            "[] + [] = []\n",
+            "operator (num) ! as (n)\n    return n * (n - 1) !\n0 ! = 1\n",
+            "operator neg (num) as (x)\n    return - x\n",
+            "comparison (vec) < (vec) as (a, b)\n    return sum(a) < sum(b)\n",
+            "print(tostr([[1] + [2], [] + [], 5 !, neg neg 3, [1] < [2] < [3], 1 < 2]))\n",
+        ));
+        assert_eq!(e, None);
+        assert_eq!(out, "[[3], [], 120, 3, true, true]\n");
+        let (_, e) = run("operator (num) + (num) as (a, b)\n    return 0\n");
+        assert_eq!(
+            e.as_deref(),
+            Some(
+                "the built-in operator + already handles (num, num) and cannot be redefined (line 1)"
+            )
+        );
+        let (_, e) =
+            run("comparison (vec) < (vec) as (a, b)\n    return 1\nprint(tostr([1] < [2]))\n");
+        assert_eq!(
+            e.as_deref(),
+            Some("the comparison < must return bool, got num (line 3)")
+        );
+        let (out, e) = run(
+            "print(\"start\")\noperator (vec) dot (vec) as (a, b)\n    return 1\nprint(tostr([1] dot \"x\"))\n",
+        );
+        assert_eq!(out, "start\n");
+        assert_eq!(
+            e.as_deref(),
+            Some("no definition of the infix operator dot matches (vec, str) (line 4)")
         );
     }
 }
