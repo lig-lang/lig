@@ -1,20 +1,24 @@
 //! lig の処理系（Rust 版）。`lig program.lig [引数…]` で実行する（#69）。
 //!
-//! 段階2の途中：字句解析と構文解析まで作った。構文の Error は Python 版と同じ文で
-//! 出す。プログラムの実行は、この後の PR で足していく。
+//! 段階2の途中：字句解析・構文解析と、最上位の `=`・式の文・組み込みの演算子・
+//! 数・str・ベクトル・一部の組み込みの関数の実行まで作った。まだ作っていないものを
+//! 使うプログラムは、実行せずに「まだ実行しない」と出して終わる。
 
 #![forbid(unsafe_code)]
 
 mod ast;
+mod builtins;
 mod error;
+mod interp;
 mod lexer;
 mod names;
 mod num;
 mod parser;
+mod value;
 
 use std::env;
 use std::fs;
-use std::io::{self, Write};
+use std::io::{self, IsTerminal, Write};
 use std::process::ExitCode;
 
 /// 起動の誤り（引数がない、ファイルを読めない）の終了コード。Python 版と同じ。
@@ -50,27 +54,42 @@ fn run(args: &[String], err: &mut dyn Write) -> u8 {
             return EXIT_USAGE;
         }
     };
-    match check(&data) {
+    let compiled = match prepare(&data) {
+        Err(e) => {
+            let _ = writeln!(err, "Error: {e}");
+            return 1;
+        }
+        Ok(Err(interp::NotImplemented(what))) => {
+            let _ = writeln!(
+                err,
+                "lig (Rust): running programs that use {what} is not implemented yet (#69)"
+            );
+            return EXIT_USAGE;
+        }
+        Ok(Ok(compiled)) => compiled,
+    };
+    let stdout = io::stdout();
+    // 端末に出すときは print のたびに出し、そうでなければためてよい（仕様 9、#57）
+    let flush_each = stdout.is_terminal();
+    let mut out = io::BufWriter::new(stdout.lock());
+    let result = interp::Interp::new(&mut out, flush_each).run(compiled);
+    // ためた出力を、終わる前と Error を書く前に出し切る
+    let _ = out.flush();
+    match result {
+        Ok(()) => 0,
         Err(e) => {
             let _ = writeln!(err, "Error: {e}");
             1
         }
-        Ok(()) => {
-            let _ = writeln!(
-                err,
-                "lig (Rust): running programs is not implemented yet (#69)"
-            );
-            EXIT_USAGE
-        }
     }
 }
 
-/// ソースを読み、構文を確かめる。
-fn check(data: &[u8]) -> error::LigResult<()> {
+/// ソースを読み、構文を確かめ、実行前の表を作る。
+fn prepare(data: &[u8]) -> error::LigResult<Result<interp::Compiled, interp::NotImplemented>> {
     let source = lexer::decode_source(data)?;
     let tokens = lexer::tokenize(&source)?;
-    parser::parse(tokens)?;
-    Ok(())
+    let program = parser::parse(tokens)?;
+    Ok(interp::compile(&program))
 }
 
 /// OS のエラーの説明。Python の `strerror` と同じく、`(os error N)` を付けない。
