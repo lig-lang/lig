@@ -1,0 +1,8 @@
+2.0 dot 3 = "first exact"
+operator (num) dot (num) as (a, b)
+    return "first general"
+operator (num) dot (num) as (a, b)
+    return "second general"
+2 dot 3 = "second exact"
+print(2 dot 3.0)
+print(3 dot 2)
