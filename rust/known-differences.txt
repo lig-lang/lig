@@ -23,7 +23,6 @@ cases/numbers/divide_by_zero_int
 cases/numbers/divide_by_zero_real
 cases/numbers/division_is_real
 cases/numbers/int_overflow_add
-cases/numbers/int_overflow_literal
 cases/numbers/int_range_ends
 cases/numbers/integer_product_overflow
 cases/numbers/literal_kinds
@@ -37,7 +36,6 @@ cases/numbers/power_has_no_real_result
 cases/numbers/power_kinds
 cases/numbers/real_condition
 cases/numbers/real_index
-cases/numbers/real_overflow_literal
 cases/numbers/real_overflow_mul
 cases/numbers/real_range_end
 cases/numbers/real_repeat
@@ -57,9 +55,6 @@ cases/numbers/zero_to_negative_power
 cases/strings/append_requires_one_codepoint
 cases/strings/concatenate_and_repeat
 cases/strings/escape_display_in_vectors
-cases/strings/invalid_escape
-cases/strings/invalid_unicode_above_maximum
-cases/strings/invalid_unicode_surrogate
 cases/strings/print_newlines_and_escapes
 cases/strings/print_rejects_number
 cases/strings/set_rejects_empty_replacement
