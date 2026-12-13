@@ -29,9 +29,9 @@ fn definable_builtin(fixity: Fixity, symbol: &str) -> bool {
     }
 }
 
-/// 構文解析の関数の呼び出しの数の上限。いちばん歩数を使う書き方（`[` や `f(` の入れ子は
-/// 1段 15 歩）でも1万段を超えて読め、スタック（1 GiB）にも十分な余裕がある。
-const RECURSION_LIMIT: usize = 200_000;
+/// 構文解析の関数の呼び出しの数の上限。いちばん歩数を使う書き方（`f([…])` の入れ子は
+/// 1段約30歩）でも1万段を超えて読め、スタック（4 GiB）にも余裕がある。
+const RECURSION_LIMIT: usize = 400_000;
 const BASE_FRAMES: usize = 0;
 
 /// 構文解析の失敗。入れ子が深すぎるとき（Python 版の RecursionError に当たる）は、LigError と

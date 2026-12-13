@@ -22,7 +22,7 @@ const EXIT_USAGE: u8 = 2;
 
 /// 深い入れ子を読むためのスタックの大きさ（使わない分は実際には確保されない）。
 /// 入れ子は、構文解析の歩数の上限で、スタックがあふれる前に Error にする。
-const STACK_SIZE: usize = 1 << 30;
+const STACK_SIZE: usize = 4 << 30;
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
