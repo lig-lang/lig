@@ -1,0 +1,5 @@
+v = ["lead": 1, "tail": 2, 3]
+part = v[0 .. 1]
+v = set(v, "tail", 4)
+part = set(part, "lead", 5)
+print(tostr([v, part]))

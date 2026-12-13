@@ -1,0 +1,4 @@
+s = "ab"
+v = [s]
+s = append(set(s, -1, "🐈"), "!")
+print(tostr([v[0], s]))
