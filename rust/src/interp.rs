@@ -21,6 +21,7 @@ use crate::builtins::{self, Builtin, quote_str};
 use crate::error::{LigError, LigResult, py_repr};
 use crate::names;
 use crate::num::{self, Num};
+use crate::rng::LigRandom;
 use crate::value::{LStr, SymId, Value, VecData, equal};
 
 /// まだ Rust 版で実行できないもの（後の段階で作る）。
@@ -444,6 +445,7 @@ pub struct Interp<'a> {
     slot_names: Vec<String>,
     sym_names: Vec<String>,
     frames: usize,
+    random: LigRandom,
 }
 
 impl<'a> Interp<'a> {
@@ -455,6 +457,7 @@ impl<'a> Interp<'a> {
             slot_names: Vec::new(),
             sym_names: Vec::new(),
             frames: BASE_FRAMES,
+            random: LigRandom::new(),
         }
     }
 
@@ -1061,7 +1064,270 @@ impl<'a> Interp<'a> {
                 builtins::append_in_place(&mut target, value)?;
                 Ok(target)
             }
+            Builtin::Contains => {
+                let a = builtins::str_args(name, &args, 2)?;
+                Ok(Value::Bool(builtins::find(a[0], a[1]).is_some()))
+            }
+            Builtin::Find => {
+                let a = builtins::str_args(name, &args, 2)?;
+                match builtins::find(a[0], a[1]) {
+                    Some(i) => Ok(Value::int(i as i64)),
+                    None => err(format!(
+                        "find: {} is not in the str; check with contains first",
+                        quote_str(a[1])
+                    )),
+                }
+            }
+            Builtin::Replace => {
+                let a = builtins::str_args(name, &args, 3)?;
+                if a[1].is_empty() {
+                    return err("replace: the str to replace must not be empty");
+                }
+                Ok(Value::str(builtins::replace(a[0], a[1], a[2])))
+            }
+            Builtin::Split => {
+                let a = builtins::str_args(name, &args, 2)?;
+                if a[1].is_empty() {
+                    return err("split: the separator must not be empty");
+                }
+                let parts = builtins::split(a[0], a[1])
+                    .into_iter()
+                    .map(Value::str)
+                    .collect();
+                Ok(Value::Vec(Rc::new(VecData {
+                    items: parts,
+                    names: None,
+                })))
+            }
+            Builtin::Join => {
+                builtins::arity(name, &args, 2)?;
+                builtins::expect(name, &args[0], &["vec"])?;
+                builtins::expect(name, &args[1], &["str"])?;
+                let (Value::Vec(v), Value::Str(sep)) = (&args[0], &args[1]) else {
+                    unreachable!()
+                };
+                let mut out: Vec<char> = Vec::new();
+                for (k, item) in v.items.iter().enumerate() {
+                    let Value::Str(x) = item else {
+                        return err(format!(
+                            "join: every element must be str, got {}",
+                            item.type_name()
+                        ));
+                    };
+                    if k > 0 {
+                        out.extend(sep.chars());
+                    }
+                    out.extend(x.chars());
+                }
+                Ok(Value::str(LStr::from_chars(out)))
+            }
+            Builtin::Upper | Builtin::Lower | Builtin::Trim => {
+                let a = builtins::str_args(name, &args, 1)?;
+                Ok(Value::str(match b {
+                    Builtin::Upper => builtins::upper(a[0]),
+                    Builtin::Lower => builtins::lower(a[0]),
+                    _ => builtins::trim(a[0]),
+                }))
+            }
+            Builtin::Startswith | Builtin::Endswith => {
+                let a = builtins::str_args(name, &args, 2)?;
+                Ok(Value::Bool(if b == Builtin::Startswith {
+                    builtins::starts_with(a[0], a[1])
+                } else {
+                    builtins::ends_with(a[0], a[1])
+                }))
+            }
+            Builtin::Abs => {
+                // 種類を保つ（#58 の N11）。整数の最小値の abs は範囲を超えるので Error。
+                Ok(Value::Num(match builtins::num_arg(name, &args)? {
+                    Num::Int(n) => Num::Int(
+                        n.checked_abs()
+                            .ok_or_else(|| LigError::new(num::INT_RANGE_ERROR))?,
+                    ),
+                    Num::Real(x) => Num::Real(x.abs()),
+                }))
+            }
+            Builtin::Floor | Builtin::Ceil | Builtin::Round => {
+                Ok(Value::Num(match builtins::num_arg(name, &args)? {
+                    Num::Int(n) => Num::Int(n),
+                    // round は四捨五入（0から遠いほうへ。#58 の N7）
+                    Num::Real(x) => builtins::real_to_int(match b {
+                        Builtin::Floor => x.floor(),
+                        Builtin::Ceil => x.ceil(),
+                        _ => x.round(),
+                    })?,
+                }))
+            }
+            Builtin::Sqrt => {
+                let n = builtins::num_arg(name, &args)?;
+                if n.is_negative() {
+                    return err(format!(
+                        "sqrt: cannot take the square root of a negative number {}",
+                        num::num_to_str(n)
+                    ));
+                }
+                // いつも実数（#58 の N11）
+                Ok(Value::Num(Num::Real(
+                    num::check_real(n.as_f64().sqrt()).map_err(LigError::new)?,
+                )))
+            }
+            Builtin::Min | Builtin::Max => {
+                self.key_arity(name, &args)?;
+                let items = builtins::elements(name, &args[0])?;
+                if items.is_empty() {
+                    return err(format!("{name}: the vec is empty"));
+                }
+                // "key" があれば、結果がいちばん小さい（大きい）要素を返す。同じなら先のもの
+                let keys = self.keys(name, &named, &items)?;
+                let want = if b == Builtin::Min {
+                    std::cmp::Ordering::Less
+                } else {
+                    std::cmp::Ordering::Greater
+                };
+                let mut best = 0;
+                for i in 1..items.len() {
+                    if builtins::order(&keys[i], &keys[best]) == want {
+                        best = i;
+                    }
+                }
+                Ok(items[best].clone())
+            }
+            Builtin::Sum => {
+                builtins::arity(name, &args, 1)?;
+                builtins::expect(name, &args[0], &["vec"])?;
+                let Value::Vec(v) = &args[0] else {
+                    unreachable!()
+                };
+                // すべて整数なら整数、実数が1つでもあれば実数（#58 の N11）
+                let mut total = Num::Int(0);
+                for x in &v.items {
+                    let Value::Num(n) = x else {
+                        return err(format!(
+                            "sum: every element must be num, got {}",
+                            x.type_name()
+                        ));
+                    };
+                    total = total.add(*n).map_err(LigError::new)?;
+                }
+                Ok(Value::Num(total))
+            }
+            Builtin::Sort => {
+                self.key_arity(name, &args)?;
+                let items = builtins::elements(name, &args[0])?;
+                let keys = self.keys(name, &named, &items)?;
+                // 並べ替えは安定。"key" があれば、その結果で並べる（#45 の2）
+                let mut order: Vec<usize> = (0..items.len()).collect();
+                order.sort_by(|&i, &j| builtins::order(&keys[i], &keys[j]));
+                Ok(match &args[0] {
+                    Value::Str(s) => Value::str(LStr::from_chars(
+                        order.iter().map(|&i| s.char_at(i)).collect(),
+                    )),
+                    Value::Vec(v) => {
+                        // 名前付きの要素は、名前と値の組のまま並べ替える
+                        let names = v
+                            .names
+                            .as_ref()
+                            .map(|n| order.iter().map(|&i| n[i].clone()).collect());
+                        Value::Vec(Rc::new(VecData {
+                            items: order.iter().map(|&i| v.items[i].clone()).collect(),
+                            names,
+                        }))
+                    }
+                    _ => unreachable!(),
+                })
+            }
+            Builtin::Reverse => {
+                builtins::arity(name, &args, 1)?;
+                builtins::expect(name, &args[0], &["vec", "str"])?;
+                Ok(match &args[0] {
+                    Value::Str(s) => {
+                        let mut c: Vec<char> = s.chars().collect();
+                        c.reverse();
+                        Value::str(LStr::from_chars(c))
+                    }
+                    Value::Vec(v) => {
+                        let mut d = (**v).clone();
+                        d.items.reverse();
+                        if let Some(n) = &mut d.names {
+                            n.reverse();
+                        }
+                        Value::Vec(Rc::new(d))
+                    }
+                    _ => unreachable!(),
+                })
+            }
+            Builtin::Random => {
+                builtins::arity(name, &args, 0)?;
+                Ok(Value::Num(Num::Real(self.random.random())))
+            }
+            Builtin::Randint => {
+                builtins::arity(name, &args, 2)?;
+                let lo = builtins::expect_integer("randint: an argument", &args[0])?;
+                let hi = builtins::expect_integer("randint: an argument", &args[1])?;
+                if lo > hi {
+                    return err("randint: a must not be greater than b");
+                }
+                Ok(Value::int(self.random.randint(lo, hi)))
+            }
+            Builtin::Seed => {
+                // 乱数の種を決める。同じ n なら、どの処理系でも同じ並び（仕様 10、#59）
+                builtins::arity(name, &args, 1)?;
+                let n = builtins::expect_integer("seed: the argument", &args[0])?;
+                self.random.seed(n);
+                Ok(Value::Nothing)
+            }
         }
+    }
+
+    /// sort・min・max は値を1つだけ受け取る。関数を名前なしで渡したら "key": を勧める（#46 A2）。
+    fn key_arity(&self, name: &str, args: &[Value]) -> R<()> {
+        if args.len() == 2 && matches!(args[1], Value::Builtin(_)) {
+            return err(format!(
+                "{name}: pass the function by name, e.g. {name}(v, \"key\": f)"
+            ));
+        }
+        builtins::arity(name, args, 1)?;
+        Ok(())
+    }
+
+    /// "key" があれば、各要素に当てた結果を返す。なければ要素そのもの（#45 の2、#46）。
+    fn keys(&mut self, name: &str, named: &[(Rc<LStr>, Value)], items: &[Value]) -> R<Vec<Value>> {
+        let key = named
+            .iter()
+            .find(|(n, _)| n.to_string_lossless() == "key")
+            .map(|(_, v)| v.clone());
+        let Some(f) = key else {
+            if !builtins::all_num_or_all_str(items) {
+                return err(format!("{name}: elements must be all num or all str"));
+            }
+            return Ok(items.to_vec());
+        };
+        if !matches!(f, Value::Builtin(_)) {
+            return err(format!(
+                "{name}: \"key\" must be func, got {}",
+                f.type_name()
+            ));
+        }
+        let mut keys = Vec::with_capacity(items.len());
+        for x in items {
+            let k = self.call(
+                f.clone(),
+                VecData {
+                    items: vec![x.clone()],
+                    names: None,
+                },
+            )?;
+            if let Value::Nothing = k {
+                return err(format!("{name}: the \"key\" function returned nothing"));
+            }
+            keys.push(k);
+        }
+        if !builtins::all_num_or_all_str(&keys) {
+            return err(format!(
+                "{name}: the \"key\" function must return all num or all str"
+            ));
+        }
+        Ok(keys)
     }
 
     fn write_str(&mut self, s: &LStr) -> std::io::Result<()> {
@@ -1149,6 +1415,46 @@ mod tests {
         let (out, _) =
             run("s = \"ab\"\nt = s\ns = append(s, \"猫\")\ns = set(s, 0, \"x\")\nprint(s + t)\n");
         assert_eq!(out, "xb猫ab\n");
+    }
+
+    #[test]
+    fn string_and_vector_functions() {
+        let (out, e) = run(concat!(
+            "print(tostr([split(\"a,,b\", \",\"), join([\"x\", \"y\"], \"-\"), find(\"日本語\", \"語\")]))\n",
+            "print(tostr([replace(\"abab\", \"ab\", \"c\"), trim(\"\\u{3000} a \\n\"), upper(\"ß\")]))\n",
+            "print(tostr(sort([\"b\": 2, \"a\": 1], \"key\": abs)))\n",
+            "print(tostr([min(\"cab\"), max([1, 2.5]), sum([1, 2.5]), reverse(\"ab\")]))\n",
+            "print(tostr([floor(-2.5), ceil(-2.5), round(-2.5), round(2.5), sqrt(4)]))\n",
+        ));
+        assert_eq!(e, None);
+        assert_eq!(
+            out,
+            concat!(
+                "[[\"a\", \"\", \"b\"], \"x-y\", 2]\n",
+                "[\"cc\", \"a\", \"SS\"]\n",
+                "[\"a\": 1, \"b\": 2]\n",
+                "[\"a\", 2.5, 3.5, \"ba\"]\n",
+                "[-3, -2, -3, 3, 2.0]\n",
+            )
+        );
+        let (_, e) = run("x = sort([3, 1], abs)\n");
+        assert_eq!(
+            e.as_deref(),
+            Some("sort: pass the function by name, e.g. sort(v, \"key\": f) (line 1)")
+        );
+        let (_, e) = run("x = min([])\n");
+        assert_eq!(e.as_deref(), Some("min: the vec is empty (line 1)"));
+    }
+
+    #[test]
+    fn random_like_spec() {
+        let (out, _) = run(concat!(
+            "seed(1)\n",
+            "print(tostr([randint(1, 100), randint(1, 100), randint(1, 100), randint(1, 100), randint(1, 100)]))\n",
+            "seed(1)\n",
+            "print(tostr(random()))\n",
+        ));
+        assert_eq!(out, "[58, 23, 1, 84, 72]\n0.7029218331588505\n");
     }
 
     #[test]

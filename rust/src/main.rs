@@ -14,6 +14,7 @@ mod lexer;
 mod names;
 mod num;
 mod parser;
+mod rng;
 mod value;
 
 use std::env;
