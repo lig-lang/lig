@@ -1,0 +1,1 @@
+print(tostr([false and (1 / 0 == 0), true or (1 / 0 == 0), not 0, 1 and true]))
