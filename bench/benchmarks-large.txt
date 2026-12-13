@@ -1,0 +1,14 @@
+# 大きい大きさの一覧（速い処理系を測るため。docs/performance.md の 2.2）。
+# 1行に「名前 小さい大きさ 大きい大きさ」を書く。benchmarks.txt の10倍を基本にする。
+# fib は呼び出しの回数が約1.6倍ずつ増えるので、benchmarks.txt より5つ大きくする。
+# Python 版では時間がかかりすぎるので、Rust 版と CPython を比べるときに使う。
+startup 0 0
+fib 25 27
+loop 1000000 2000000
+memo 15000 30000
+append 100000 200000
+strcat 100000 200000
+print 200000 400000
+sort 200000 400000
+lookup 500000 1000000
+real 500000 1000000

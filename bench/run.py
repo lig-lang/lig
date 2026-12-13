@@ -5,6 +5,7 @@
     python bench/run.py
     python bench/run.py --command "python -m lig" --repeat 5
     python bench/run.py --only fib,memo --json result.json
+    python bench/run.py --command rust/target/release/lig --list benchmarks-large.txt
 
 --command には処理系を起動するコマンドを渡す。プログラムのパスと大きさが、
 その後ろに引数として付く。どの言語で書いた処理系でも、同じ形で測れる。
@@ -27,9 +28,9 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 
 
-def read_benchmarks():
+def read_benchmarks(list_file="benchmarks.txt"):
     items = []
-    for line in (HERE / "benchmarks.txt").read_text(encoding="utf-8").splitlines():
+    for line in (HERE / list_file).read_text(encoding="utf-8").splitlines():
         line = line.strip()
         if not line or line.startswith("#"):
             continue
@@ -108,6 +109,8 @@ def main():
     parser.add_argument("--timeout", type=float, default=15, help="1回の実行の上限（秒）")
     parser.add_argument("--only", default="", help="測るプログラムの名前（コンマ区切り）")
     parser.add_argument("--json", help="結果を JSON で書くファイル")
+    parser.add_argument("--list", default="benchmarks.txt",
+                        help="測るプログラムと大きさの一覧（bench/ の中のファイル。既定は benchmarks.txt）")
     opts = parser.parse_args()
     if opts.repeat < 1:
         parser.error("--repeat must be at least 1")
@@ -117,7 +120,8 @@ def main():
     command = shlex.split(opts.command)
     expected = read_expected()
     only = {s for s in opts.only.split(",") if s}
-    unknown = only - {name for name, _, _ in read_benchmarks()}
+    benchmarks = read_benchmarks(opts.list)
+    unknown = only - {name for name, _, _ in benchmarks}
     if unknown:
         parser.error("unknown benchmark: " + ", ".join(sorted(unknown)))
     results = []
@@ -128,7 +132,7 @@ def main():
     print(f"{'name':<10}{'size':>10}{'time (s)':>12}{'growth':>10}  note")
     print(f"{'startup':<10}{'':>10}{startup_time:>12.3f}{'':>10}  {startup['problem'] or ''}")
 
-    for name, small_size, large_size in read_benchmarks():
+    for name, small_size, large_size in benchmarks:
         if name == "startup" or (only and name not in only):
             continue
         small = measure(command, name, small_size, opts.repeat, opts.timeout, expected)

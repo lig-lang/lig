@@ -16,6 +16,13 @@ python bench/run.py --only fib,memo --json result.json
 - `--repeat`：1つの大きさを実行する回数（1以上）。時間は中央値を示す。
 - `--timeout`：1回の実行の上限（秒）。既定は 15 秒。
 - `--json`：結果を JSON で残す。
+- `--list`：測るプログラムと大きさの一覧（`bench/` の中のファイル）。既定は `benchmarks.txt`。速い処理系を測るときは `benchmarks-large.txt`（10倍の大きさ）を使う。
+
+CPython と比べるときは、同じ計算を Python で直接書いた `cpython.py` を処理系の代わりに渡す。
+
+```
+python bench/run.py --command "python bench/cpython.py"
+```
 
 ## 示すもの
 
@@ -31,6 +38,8 @@ python bench/run.py --only fib,memo --json result.json
 - `programs/*.lig`：測るプログラム。大きさは `args()` の1つ目で受け取る。
 - `expected.txt`：正しい出力の SHA-256。
 - `run.py`：測る道具。Python の標準ライブラリだけを使う。
+- `benchmarks-large.txt`：`benchmarks.txt` の10倍の大きさ。Python 版では時間がかかりすぎるので、Rust 版や CPython を測るときに使う。
+- `cpython.py`：各プログラムと同じ計算を、Python で直接書いたもの。出力も同じで、`expected.txt` で確かめられる。
 
 ## プログラム
 
