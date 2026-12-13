@@ -70,9 +70,16 @@ def where(kind, line):
 
 
 def _outer_origin(name, parent):
-    """外の範囲の変数 name が作られた所。読み込んだ変数なら空（別のファイルなので）。"""
+    """外の範囲の変数 name が作られた所。
+
+    読み込んだ変数なら、行の代わりに export したファイルを示す（仕様 8・11、#88）。
+    """
     s = _owner_of_variable(name, parent)
-    if s is None or s.imported or not s.origins or name not in s.origins:
+    if s is None:
+        return ""
+    if s.imported:
+        return f" (variable of {s.owners[name]})"
+    if not s.origins or name not in s.origins:
         return ""
     return where(*s.origins[name])
 

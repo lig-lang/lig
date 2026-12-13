@@ -67,5 +67,38 @@ class OverlapLinesTest(unittest.TestCase):
             "(comparison defined on line 3)")
 
 
+class ImportedOverlapTest(unittest.TestCase):
+    """読み込んだ変数との重なりは、行の代わりにファイルを示す（#93 のレビュー）。"""
+
+    def check(self, main, line):
+        import os
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "config.lig"), "w", encoding="utf-8") as f:
+                f.write("export size = 10\n")
+            path = os.path.join(d, "main.lig")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(main)
+            try:
+                run_source(main, path=path)
+            except LigError as e:
+                message = str(e)
+            else:
+                raise AssertionError("no error")
+        self.assertTrue(message.endswith(f"(variable of config.lig) (line {line})"), message)
+
+    def test_argument_name(self):
+        self.check("import config.lig\nfunction f(num) as (size)\n    return size\n", 2)
+
+    def test_for_variable(self):
+        self.check("import config.lig\nfunction f()\n    for size in []\n        print(1)\n", 3)
+
+    def test_inner_function(self):
+        self.check(
+            "import config.lig\nfunction f()\n    function size()\n        return 1\n"
+            "    return 1\n", 3)
+
+
 if __name__ == "__main__":
     unittest.main()

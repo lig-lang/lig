@@ -38,15 +38,20 @@ pub fn origin_text(kind: &str, line: u32) -> String {
     format!(" ({kind} on line {line})")
 }
 
-/// 外の範囲の変数 name が作られた所。読み込んだ変数なら空（別のファイルなので）。
+/// 外の範囲の変数 name が作られた所。
+/// 読み込んだ変数なら、行の代わりに export したファイルを示す（仕様 8・11、#88）。
 fn outer_origin(name: &str, parent: &Option<Rc<Scope>>) -> String {
     match owner_of_variable(name, parent) {
-        Some(s) if !s.imported => s
+        Some(s) if s.imported => format!(
+            " (variable of {})",
+            s.owners.get(name).cloned().unwrap_or_default()
+        ),
+        Some(s) => s
             .origins
             .get(name)
             .map(|(k, l)| origin_text(k, *l))
             .unwrap_or_default(),
-        _ => String::new(),
+        None => String::new(),
     }
 }
 
