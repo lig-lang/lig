@@ -33,6 +33,10 @@ impl Scope {
         self.functions.iter().any(|f| f == name)
     }
 
+    pub fn function_slot(&self, name: &str) -> Option<usize> {
+        self.functions.iter().position(|f| f == name)
+    }
+
     pub fn variable_slot(&self, name: &str) -> Option<usize> {
         self.variables.iter().position(|v| v == name)
     }

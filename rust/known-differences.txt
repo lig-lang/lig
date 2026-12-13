@@ -9,8 +9,6 @@ bench/print
 bench/real
 bench/sort
 bench/strcat
-cases/numbers/one_value_definition_equality
-cases/vectors/named_equality_definition
 examples/guess
 examples/guess-real-seed
 examples/kakeibo-summary

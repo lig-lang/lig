@@ -19,6 +19,8 @@ pub enum Value {
     Sym(SymId),
     Vec(Rc<VecData>),
     Builtin(crate::builtins::Builtin),
+    /// 利用者の関数（仕様 5）
+    Func(Rc<crate::frame::FuncRef>),
     /// 何も返さない関数の結果。値として使うと Error にする。
     Nothing,
 }
@@ -31,7 +33,7 @@ impl Value {
             Value::Str(_) => "str",
             Value::Sym(_) => "sym",
             Value::Vec(_) => "vec",
-            Value::Builtin(_) => "func",
+            Value::Builtin(_) | Value::Func(_) => "func",
             Value::Nothing => "nothing",
         }
     }
@@ -62,6 +64,10 @@ pub fn equal(a: &Value, b: &Value) -> bool {
                     && x.items.iter().zip(&y.items).all(|(p, q)| equal(p, q)))
         }
         (Value::Builtin(x), Value::Builtin(y)) => x == y,
+        // 同じ範囲で見つけた同じ名前の関数なら同じ（Python 版の FuncRef の ==）
+        (Value::Func(x), Value::Func(y)) => {
+            Rc::ptr_eq(&x.frame, &y.frame) && x.name.name == y.name.name
+        }
         _ => false,
     }
 }
