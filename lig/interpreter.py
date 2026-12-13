@@ -739,6 +739,9 @@ class Interpreter:
                 got = "nothing" if result is NOTHING else type_name(result)
                 raise LigError(f"the comparison {op} must return bool, got {got}")
             return result
+        if op not in ("<", ">", "<=", ">="):
+            # 利用者の比較の記号・言葉で、まだ登録していない（#91）
+            raise LigError(f"cannot compare {ta} and {tb} with {op}")
         if ta == tb == "num":
             c = numbers.compare(a, b)
         elif ta == tb == "str":

@@ -1,0 +1,3 @@
+print("before")
+result = 5
+[] + [] = result
