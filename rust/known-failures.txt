@@ -30,6 +30,8 @@ test_cases.CasesTest.test_cases [case='numbers/tostr_digits']
 test_cases.CasesTest.test_cases [case='numbers/tostr_real_form']
 test_cases.CasesTest.test_cases [case='numbers/tostr_sep']
 test_cases.CasesTest.test_cases [case='numbers/zero_to_negative_power']
+test_cases.CasesTest.test_cases [case='vectors/named_equality']
+test_cases.CasesTest.test_cases [case='vectors/named_equality_definition']
 test_examples.ExamplesTest.test_guess
 test_examples.ExamplesTest.test_kakeibo_add_then_summary_with_zero_spending
 test_examples.ExamplesTest.test_kakeibo_report_file
