@@ -1,0 +1,4 @@
+print("before")
+x = 1
+function f()
+    x = 2

@@ -1,0 +1,9 @@
+key = 2
+answer = "before"
+function reply(num) as (n)
+    return "general"
+reply(key + 1) = answer
+key = 4
+answer = "after"
+print(reply(3))
+print(reply(5))

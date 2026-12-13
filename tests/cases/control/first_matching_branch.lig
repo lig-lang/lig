@@ -1,0 +1,12 @@
+if 0
+    print("wrong")
+elif 1
+    print("chosen")
+elif 1 / 0 == 0
+    print("wrong")
+else
+    print("wrong")
+if false
+    print("wrong")
+else
+    print("fallback")

@@ -1,0 +1,4 @@
+function f()
+    print("inside")
+    return
+result = f()

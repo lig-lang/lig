@@ -1,0 +1,5 @@
+function describe(num, str, bool) as (width, label, active)
+    return label + ":" + tostr(width) + ":" + tostr(active)
+name = "label"
+print(describe("active": true, name: "west", "width": 2))
+print(describe(3, "active": false, name: "east"))
