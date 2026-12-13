@@ -241,10 +241,14 @@ pub fn num_to_str(n: Num) -> String {
 
 /// 元の値に戻せるいちばん短い数字の並びと、最初の数字の位（10 の何乗か）。
 ///
-/// 桁数は Rust の最短の表示（`{:e}`）から取る。その桁数の候補が2つあり、どちらも元に
-/// 戻せて距離も同じときに、Rust は偶数の側を選ぶとは限らない。そこで数字は、実数の
-/// 正確な値をその桁数に丸めて決める（いちばん近いもの、同じ距離なら最後の数字が偶数。
-/// 仕様 3、#68）。いちばん近い候補は、元に戻せる候補より近いので、必ず元に戻せる。
+/// 桁数は Rust の最短の表示（`{:e}`）から取る。その桁数で元に戻せる候補のうち、
+/// いちばん近いもの（同じ距離なら最後の数字が偶数）を選ぶ（仕様 3、#68）。
+/// Rust の最短の表示は、同じ距離のときに偶数を選ぶとは限らないので、数字は自分で選ぶ。
+///
+/// 候補は、実数の正確な値をその桁数で切り捨てたものと、それより1つ上のものの2つ。
+/// 元に戻せる候補は x をはさむ範囲にあるので、ほかの候補はこの2つより遠い。ただし、
+/// 2 の累乗では下の実数との間隔が上の半分なので、十進で近いほうが元に戻らないことがある
+/// （2^-24 など、#78 のレビュー）。そこで、読み直して元に戻ることも確かめる。
 fn shortest_digits(x: f64) -> (String, i32) {
     let sci = format!("{:e}", x);
     let mantissa = sci.split('e').next().unwrap_or("");
@@ -252,41 +256,76 @@ fn shortest_digits(x: f64) -> (String, i32) {
     let (exact, frac_len) = exact_decimal(x);
     let exact = exact.as_bytes();
     // exact は先頭に 0 を持たない。最初の数字の位は、桁数 − 小数の桁数 − 1。
-    let mut exp = exact.len() as i32 - frac_len as i32 - 1;
-    let mut kept: Vec<u8> = exact[..n.min(exact.len())].to_vec();
-    if exact.len() > n {
-        let rest = &exact[n..];
-        let up = match rest[0].cmp(&b'5') {
+    let exp = exact.len() as i32 - frac_len as i32 - 1;
+    if exact.len() <= n {
+        // 正確な値がその桁数に収まる（候補は1つで、元の値そのもの）
+        return trimmed(exact.to_vec(), exp);
+    }
+    let down: Vec<u8> = exact[..n].to_vec();
+    let (up, up_exp) = increment(&down, exp);
+    let rest = &exact[n..];
+    // 切り捨てた残りと、半分（5000…）との比べ
+    let versus_half = match rest[0].cmp(&b'5') {
+        std::cmp::Ordering::Equal if rest[1..].iter().any(|&d| d != b'0') => {
+            std::cmp::Ordering::Greater
+        }
+        other => other,
+    };
+    let down_ok = reads_back(&down, exp, x);
+    let up_ok = reads_back(&up, up_exp, x);
+    let choose_up = match (down_ok, up_ok) {
+        (true, false) => false,
+        (false, true) => true,
+        // どちらも元に戻せる（または、ありえないがどちらも戻せない）ときは、近いほう。
+        // 同じ距離なら最後の数字が偶数のほう
+        _ => match versus_half {
             std::cmp::Ordering::Greater => true,
             std::cmp::Ordering::Less => false,
-            // ちょうど半分なら、最後の数字が偶数になるほうへ
-            std::cmp::Ordering::Equal => {
-                rest[1..].iter().any(|&d| d != b'0') || (kept[n - 1] - b'0') % 2 == 1
-            }
-        };
-        if up {
-            let mut i = n;
-            loop {
-                if i == 0 {
-                    kept.insert(0, b'1');
-                    kept.truncate(n);
-                    exp += 1;
-                    break;
-                }
-                i -= 1;
-                if kept[i] == b'9' {
-                    kept[i] = b'0';
-                } else {
-                    kept[i] += 1;
-                    break;
-                }
-            }
+            std::cmp::Ordering::Equal => (down[n - 1] - b'0') % 2 == 1,
+        },
+    };
+    if choose_up {
+        trimmed(up, up_exp)
+    } else {
+        trimmed(down, exp)
+    }
+}
+
+/// 数字の並びの最後の桁に 1 を足す（繰り上がりで桁が増えたら、桁数を保って位を上げる）。
+fn increment(digits: &[u8], exp: i32) -> (Vec<u8>, i32) {
+    let mut d = digits.to_vec();
+    let mut i = d.len();
+    loop {
+        if i == 0 {
+            d.insert(0, b'1');
+            d.truncate(digits.len());
+            return (d, exp + 1);
+        }
+        i -= 1;
+        if d[i] == b'9' {
+            d[i] = b'0';
+        } else {
+            d[i] += 1;
+            return (d, exp);
         }
     }
-    while kept.len() > 1 && kept.last() == Some(&b'0') {
-        kept.pop();
+}
+
+/// 数字の並び（最初の数字の位が exp）を読み直すと x に戻るか。
+fn reads_back(digits: &[u8], exp: i32, x: f64) -> bool {
+    let text = format!(
+        "{}e{}",
+        String::from_utf8_lossy(digits),
+        exp - (digits.len() as i32 - 1)
+    );
+    text.parse::<f64>() == Ok(x)
+}
+
+fn trimmed(mut digits: Vec<u8>, exp: i32) -> (String, i32) {
+    while digits.len() > 1 && digits.last() == Some(&b'0') {
+        digits.pop();
     }
-    (String::from_utf8(kept).unwrap_or_default(), exp)
+    (String::from_utf8(digits).unwrap_or_default(), exp)
 }
 
 /// 10 進の大きな自然数（1e9 ごとの桁を下から並べる）。正確な値を書くためだけに使う。
@@ -693,6 +732,13 @@ mod tests {
         assert_eq!(p("2242655616839378.25"), "2242655616839378.2");
         assert_eq!(p("4.94e-324"), "5e-324");
         assert_eq!(p("1e23"), "1e23");
+        // 2 の累乗：十進で近い候補が元に戻らないことがある（#78 のレビュー）
+        assert_eq!(p("0.000000059604644775390625"), "5.960464477539063e-8");
+        for k in -1074..=1023 {
+            let x = 2f64.powi(k);
+            let shown = r(x);
+            assert_eq!(shown.parse::<f64>(), Ok(x), "2^{k}: {shown}");
+        }
         assert_eq!(shown(Num::Int(-42)), "-42");
     }
 
