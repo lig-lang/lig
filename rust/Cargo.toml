@@ -1,0 +1,17 @@
+[package]
+name = "lig"
+version = "0.1.0"
+edition = "2024"
+# 1.98 以降で入った機能を使わない（AGENTS.md）。clippy が新しい標準ライブラリの関数の使用を警告する。
+rust-version = "1.97"
+description = "Rust version of the lig interpreter (#69)"
+publish = false
+
+[[bin]]
+name = "lig"
+path = "src/main.rs"
+
+[dependencies]
+
+[profile.release]
+debug = false

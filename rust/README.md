@@ -1,0 +1,28 @@
+# lig の処理系（Rust 版）
+
+#69 で作り直している処理系である。決まりは AGENTS.md の「Rust 版」にある。
+
+## ビルドとテスト
+
+`rust/` の中で実行する。Rust の版は `rust-toolchain.toml` で 1.100.0 に固定してあり、rustup が自動で入れる。CI は 1.100.0 で動かし、1.97.0 でもビルドとテストを行う。手元に 1.97.0 しかないときは、`RUSTUP_TOOLCHAIN=1.97.0` を付けて実行する（1.98 以降の機能は使わない。AGENTS.md）。
+
+```
+timeout 300 cargo fmt --check
+timeout 300 cargo clippy --all-targets -- -D warnings
+timeout 300 cargo test
+timeout 300 cargo build --release
+```
+
+## 言語に依存しないテスト
+
+リポジトリの最上位で実行する。`known-failures.txt` は、まだ通らないテストの一覧である。
+
+```
+LIG_TEST_COMMAND=rust/target/release/lig timeout 300 python tests/known_failures.py rust/known-failures.txt test_cases test_examples
+```
+
+一覧にないテストが失敗したときと、一覧にあるテストが通ったときに、終了コード 1 になる。段階を進めてテストが通るようになったら、`--update` を付けて実行し、一覧を書き直す。
+
+## 今できること
+
+段階1：起動の形（`lig program.lig [引数…]`）と、ファイルの読み込みだけ。プログラムの実行は段階2から足す。
