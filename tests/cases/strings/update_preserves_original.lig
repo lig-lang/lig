@@ -1,0 +1,5 @@
+s = "猫a"
+old = s
+s = set(s, -1, "犬")
+s = append(s, "😺")
+print(tostr([old, s]))

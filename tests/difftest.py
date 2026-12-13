@@ -18,6 +18,11 @@ Error の文も比べる（#69：Error の文も Python 版と1文字違わず�
 `--known` を渡すと、まだ違ってよいプログラムの一覧と比べる。一覧にないものが
 違えば、また一覧にあるものが同じになれば、終了コード 1 になる。`--update` を
 付けると、今の違いで一覧を書き直す。リポジトリの最上位で実行する。
+
+処理系を起動できないときと、時間内に終わらないとき（`--timeout`、既定 15 秒）は、
+出力の違いとは分けて「動かせなかった」とし、どちらの処理系で起きても、一覧に
+あっても、`--update` を付けても、終了コード 1 にする（一覧は書き直さない）。
+起動できないのは処理系の指定の誤りなので、最初の1本で止める。
 """
 
 import argparse
@@ -46,6 +51,9 @@ EXAMPLES = [
 
 # bench のプログラムに渡す大きさ。速さではなく出力を比べるので、小さくする。
 BENCH_SIZE = "50"
+# 素朴な再帰の fib は、大きさに対して指数関数的に遅いので、さらに小さくする
+# （50 では Python 版が 15 秒で終わらない）。
+BENCH_SIZES = {"fib": "20"}
 
 
 @dataclass
@@ -79,7 +87,7 @@ def default_programs():
     for name, args, stdin in EXAMPLES:
         programs.append(Program("examples/" + name, args, ROOT, read(ROOT / stdin) if stdin else b""))
     for lig in sorted(BENCH.glob("*.lig")):
-        args = [] if lig.stem == "startup" else [BENCH_SIZE]
+        args = [] if lig.stem == "startup" else [BENCH_SIZES.get(lig.stem, BENCH_SIZE)]
         programs.append(Program("bench/" + lig.stem, [str(lig), *args], ROOT))
     return programs
 
@@ -102,21 +110,31 @@ def given_programs(paths):
 class Outcome:
     stdout: bytes
     stderr: bytes
-    code: object  # 終了コード、または "timeout"
+    code: int | None  # 終了コード（動かせなかったときは None）
+    failure: str | None = None  # 動かせなかった理由（"timeout …" か "cannot start …"）
 
 
-def run(command, program):
+class CannotStart(Exception):
+    """処理系を起動できない。処理系の指定の誤りなので、比べるのをやめる。"""
+
+
+def run(command, program, timeout=TIMEOUT):
     env = dict(os.environ, **program.env)
     # Python 版は、どの場所からでも python -m lig で起動できるようにする。
     env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(ROOT), os.environ.get("PYTHONPATH")]))
     try:
         r = subprocess.run([*command, *program.args], cwd=program.cwd, input=program.stdin,
-                           capture_output=True, timeout=TIMEOUT, env=env)
+                           capture_output=True, timeout=timeout, env=env)
     except subprocess.TimeoutExpired:
-        return Outcome(b"", b"", "timeout")
+        return Outcome(b"", b"", None, f"timeout after {timeout:g} s")
     except OSError as e:
-        return Outcome(b"", str(e).encode(), "cannot start")
+        raise CannotStart(f"cannot start {shlex.join(command)}: {e}") from None
     return Outcome(r.stdout, r.stderr, r.returncode)
+
+
+def broken(ref, cand):
+    """どちらかを動かせなかったときの説明の並び。動かせたなら空。"""
+    return [f"{side}: {o.failure}" for side, o in (("reference", ref), ("candidate", cand)) if o.failure]
 
 
 def first_difference(a, b):
@@ -165,6 +183,8 @@ def main(argv=None):
                         help="基準の処理系を起動するコマンド（既定は Python 版）")
     parser.add_argument("--known", type=Path, help="まだ違ってよいプログラムの一覧")
     parser.add_argument("--update", action="store_true", help="今の違いで --known の一覧を書き直す")
+    parser.add_argument("--timeout", type=float, default=TIMEOUT,
+                        help=f"1本のプログラムを待つ秒数（既定 {TIMEOUT}）")
     opts = parser.parse_args(argv)
     if opts.update and opts.known is None:
         parser.error("--update needs --known")
@@ -174,20 +194,36 @@ def main(argv=None):
     programs = given_programs(opts.paths) if opts.paths else default_programs()
 
     different = {}
-    for program in programs:
-        problems = compare(run(reference, program), run(candidate, program))
-        if problems:
-            different[program.name] = problems
+    failures = {}  # 動かせなかったもの。一覧や --update に関係なく失敗にする
+    try:
+        for program in programs:
+            ref = run(reference, program, opts.timeout)
+            cand = run(candidate, program, opts.timeout)
+            if problems := broken(ref, cand):
+                failures[program.name] = problems
+            elif problems := compare(ref, cand):
+                different[program.name] = problems
+    except CannotStart as e:
+        print(f"ERROR: {e}")
+        return 1
 
-    print(f"{len(programs)} programs, {len(programs) - len(different)} same, {len(different)} different")
+    same = len(programs) - len(different) - len(failures)
+    print(f"{len(programs)} programs, {same} same, {len(different)} different, {len(failures)} not run to the end")
+    for name in sorted(failures):
+        print(f"FAILED TO RUN: {name}")
+        for problem in failures[name]:
+            print(f"    {problem}")
     if opts.update:
+        if failures:
+            print(f"did not write {opts.known}: some programs could not be run to the end")
+            return 1
         write_list(opts.known, set(different))
         print(f"wrote {len(different)} names to {opts.known}")
         return 0
 
     known = read_list(opts.known)
     names = {p.name for p in programs}
-    failed = False
+    failed = bool(failures)
     for name in sorted(different):
         if name in known:
             continue
@@ -195,7 +231,7 @@ def main(argv=None):
         print(f"DIFFERENT: {name}")
         for problem in different[name]:
             print(f"    {problem}")
-    for name in sorted(known & names - set(different)):
+    for name in sorted(known & names - set(different) - set(failures)):
         failed = True
         print(f"NOW SAME (remove it from {opts.known}): {name}")
     if opts.known is not None and not opts.paths:
