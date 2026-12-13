@@ -1,0 +1,3 @@
+v = [7]
+v = append(v, count(v))
+print(tostr(v))
