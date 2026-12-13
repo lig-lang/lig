@@ -1,0 +1,2 @@
+s = "😺あ😺あ"
+print(tostr([find(s, "あ"), find(s, ""), contains(s, "猫"), startswith(s, "😺"), endswith(s, "あ")]))

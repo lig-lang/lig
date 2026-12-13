@@ -1,0 +1,5 @@
+v = ["a": 1]
+wrapped = [v]
+v = append(v, 2)
+v = set(v, "a", 3)
+print(tostr([wrapped[0], v]))

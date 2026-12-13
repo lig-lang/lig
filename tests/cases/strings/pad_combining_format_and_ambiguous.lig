@@ -1,0 +1,2 @@
+s = "A\u{0301}\u{200D}日○"
+print(tostr([pad(s, 6), pad(s, 6, "align": "right"), pad(s, 2)]))

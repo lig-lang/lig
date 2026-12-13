@@ -1,0 +1,4 @@
+seed(1)
+print(tostr(random()))
+seed(1)
+print(tostr([randint(1, 100), randint(1, 100), randint(1, 100), randint(1, 100), randint(1, 100)]))

@@ -1,0 +1,2 @@
+print("before")
+print(tostr(find("猫", "犬")))

@@ -1,0 +1,2 @@
+print("before")
+print(pad("猫", 4, "align": "center"))
