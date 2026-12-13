@@ -52,6 +52,41 @@ class Scope:
     # 読み込んだ名前の範囲か。owners は名前 → その名前を export したファイル（仕様 11）
     imported: bool = False
     owners: dict | None = None
+    # 名前が最初に出た所（#88）。変数は 名前 → (種類, 行)、関数は 名前 → 行
+    origins: dict | None = None
+    function_lines: dict | None = None
+
+
+# 名前の重なりの Error に書く、もう一方の所の種類（仕様 8、#88）
+ASSIGNED = "assigned"
+FOR_VARIABLE = "for variable"
+ARGUMENT = "argument name"
+FUNCTION = "function defined"
+
+
+def where(kind, line):
+    """名前の重なりの Error に足す、もう一方の行（仕様 8、#88）。"""
+    return f" ({kind} on line {line})"
+
+
+def _outer_origin(name, parent):
+    """外の範囲の変数 name が作られた所。読み込んだ変数なら空（別のファイルなので）。"""
+    s = _owner_of_variable(name, parent)
+    if s is None or s.imported or not s.origins or name not in s.origins:
+        return ""
+    return where(*s.origins[name])
+
+
+def _function_origin(name, parent, own=None):
+    """関数 name が定義された所。own（この範囲の関数）を先に見る。"""
+    if own is not None and name in own:
+        return where(FUNCTION, own[name])
+    s = _scope_of_function(name, parent)
+    while s is not None and s.imported:
+        s = _scope_of_function(name, s.parent)
+    if s is None or not s.function_lines or name not in s.function_lines:
+        return ""
+    return where(FUNCTION, s.function_lines[name])
 
 
 def imported_scope(variables=None, functions=None):
@@ -82,7 +117,7 @@ def _owner_of_variable(name, parent):
 
 def _build_scope(body, parent, params, line):
     found = _Found()
-    _collect(body, found, active=())
+    _collect(body, found, active={})
 
     outer_vars = set()
     outer_funcs = set()
@@ -109,7 +144,7 @@ def _build_scope(body, parent, params, line):
                 # 外の名前に書くときは outer を付ける（仕様 5、#45 の7）
                 raise LigError(
                     f"{name!r} is an outer variable; write 'outer {name} = …' to define it "
-                    "again outside", at,
+                    f"again outside{_outer_origin(name, parent)}", at,
                 )
     for name, at in found.outer_assigned.items():
         _check_outer_variable(name, at, parent)
@@ -123,7 +158,7 @@ def _build_scope(body, parent, params, line):
         if s is not None:
             raise LigError(
                 f"{name!r} is an outer function; write 'outer {name}(…) = …' to add a "
-                "one-value definition to it", at,
+                f"one-value definition to it{_function_origin(name, parent)}", at,
             )
     for name, at in found.outer_values.items():
         s = _scope_of_function(name, parent)
@@ -140,13 +175,17 @@ def _build_scope(body, parent, params, line):
             raise LigError(f"{name!r} is a built-in name and cannot be an argument name", line)
         if name in outer_vars:
             raise LigError(
-                f"the argument name {name!r} is already a variable outside the function", line
+                f"the argument name {name!r} is already a variable outside the function"
+                f"{_outer_origin(name, parent)}", line
             )
     for name, at in found.loop_names.items():
         if name in RESERVED:
             raise LigError(f"{name!r} is a built-in name and cannot be a for variable", at)
         if name in outer_funcs or name in found.functions:
-            raise LigError(f"{name!r} is a function and cannot be a for variable", at)
+            raise LigError(
+                f"{name!r} is a function and cannot be a for variable"
+                f"{_function_origin(name, parent, found.functions)}", at
+            )
         if name in found.assigned:
             raise LigError(
                 f"{name!r} is a for variable and cannot also be assigned with = "
@@ -154,24 +193,50 @@ def _build_scope(body, parent, params, line):
                 at,
             )
         if name in outer_vars or name in params:
-            raise LigError(f"the for variable {name!r} is already a variable outside the loop", at)
+            other = _outer_origin(name, parent) if name in outer_vars else where(ARGUMENT, line)
+            raise LigError(
+                f"the for variable {name!r} is already a variable outside the loop{other}", at
+            )
     for name, at in found.functions.items():
         if name in RESERVED:
             raise LigError(f"{name!r} is a built-in name and cannot be a function", at)
         if name in outer_vars or name in params or name in found.assigned or name in found.loop_names:
-            raise LigError(f"{name!r} is a variable and cannot also be a function", at)
+            if name in outer_vars:
+                other = _outer_origin(name, parent)
+            elif name in params:
+                other = where(ARGUMENT, line)
+            elif name in found.assigned:
+                other = where(ASSIGNED, found.assigned[name])
+            else:
+                other = where(FOR_VARIABLE, found.loop_names[name])
+            raise LigError(f"{name!r} is a variable and cannot also be a function{other}", at)
     all_funcs = outer_funcs | set(found.functions)
     for name, at in found.assigned.items():
         if name in all_funcs:
-            raise LigError(f"{name!r} is a function and cannot be assigned with =", at)
+            raise LigError(
+                f"{name!r} is a function and cannot be assigned with ="
+                f"{_function_origin(name, parent, found.functions)}", at
+            )
     for name in params:
         if name in all_funcs:
-            raise LigError(f"the argument name {name!r} is a function", line)
+            raise LigError(
+                f"the argument name {name!r} is a function"
+                f"{_function_origin(name, parent, found.functions)}", line
+            )
 
     own = (set(found.assigned) | set(found.loop_names) | set(params)) - outer_vars
+    origins = {}
+    for name in own:
+        if name in params:
+            origins[name] = (ARGUMENT, line)
+        elif name in found.assigned:
+            origins[name] = (ASSIGNED, found.assigned[name])
+        else:
+            origins[name] = (FOR_VARIABLE, found.loop_names[name])
     scope = Scope(
         frozenset(own), frozenset(found.functions), parent,
         loop_variables=frozenset(found.loop_names) - outer_vars,
+        origins=origins, function_lines=dict(found.functions),
     )
     for fn in found.definitions:
         fn.scope = _build_scope(fn.body, parent=scope, params=fn.params, line=fn.line)
@@ -200,10 +265,12 @@ def _check_outer_variable(name, at, parent):
     while s is not None:
         if name in s.loop_variables:
             raise LigError(
-                f"{name!r} is a for variable outside; outer cannot define it", at
+                f"{name!r} is a for variable outside; outer cannot define it"
+                f"{where(*s.origins[name])}", at
             )
         if name in s.functions:
-            raise LigError(f"{name!r} is a function and cannot be assigned with =", at)
+            other = where(FUNCTION, s.function_lines[name]) if s.function_lines else ""
+            raise LigError(f"{name!r} is a function and cannot be assigned with ={other}", at)
         s = s.parent
     raise LigError(
         f"there is no outer variable {name!r}; outer cannot make a new name outside", at
@@ -256,6 +323,9 @@ def _collect(body, found, active):
             names = [n for n in (stmt.key, stmt.name) if n is not None]
             for n in names:
                 if n in active:
-                    raise LigError(f"the nested for reuses the variable {n!r}", stmt.line)
+                    raise LigError(
+                        f"the nested for reuses the variable {n!r}"
+                        f"{where(FOR_VARIABLE, active[n])}", stmt.line
+                    )
                 found.loop_names.setdefault(n, stmt.line)
-            _collect(stmt.body, found, active + tuple(names))
+            _collect(stmt.body, found, {**active, **{n: stmt.line for n in names}})

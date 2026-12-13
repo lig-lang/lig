@@ -92,11 +92,13 @@ def render_reading(node, tokens, top=True):
     return text if top else f"({text})"
 
 
-def scan_operators(tokens):
+def scan_operators(tokens, lines=None):
     """実行前の登録のため、最上位の `operator` の定義から、記号と置き方を集める。
 
     式を読む前に、どの語が演算子かを知る必要がある（`a dot b`）。書き方の誤りは
     ここでは見ず、本来の構文解析で Error にする。
+
+    lines を渡すと、(名前, 置き方) → 最初に定義した行 を入れる（名前の重なりの Error に使う。#88）。
     """
     found = {}
     level = 0
@@ -130,6 +132,8 @@ def scan_operators(tokens):
             continue
         if sym.kind == "NAME" and sym.value not in KEYWORDS:
             found.setdefault(sym.value, set()).add(fixity)
+            if lines is not None:
+                lines.setdefault((sym.value, fixity), t.line)
     return found
 
 
@@ -214,7 +218,8 @@ class Parser:
         self.tokens = tokens
         self.pos = 0
         # 利用者が定義した演算子のうち、語や記号の名前のもの（組み込みの記号は含まない）
-        self.own_ops = scan_operators(tokens)
+        self.own_op_lines = {}
+        self.own_ops = scan_operators(tokens, self.own_op_lines)
         self.user_ops = {name: set(f) for name, f in self.own_ops.items()}
         # 後置きにも中置きにもなれる記号の読み方（字句の位置 → "postfix" か "infix"）
         self.choices = {}
@@ -403,7 +408,10 @@ class Parser:
             and nxt is not None and nxt.kind == "OP" and nxt.value == "="
         ):
             # 演算子の名前は変数にできない（仕様 6、#45 の6）
-            self.error(f"{t.value!r} is an operator and cannot be a variable", t.line)
+            self.error(
+                f"{t.value!r} is an operator and cannot be a variable{self.operator_origin(t.value)}",
+                t.line,
+            )
         expr = self.parse_expression()
         if self.at_op("="):
             line = self.tok.line
@@ -597,7 +605,8 @@ class Parser:
             hint = "; define comparisons with 'comparison'" if symbol in COMPARE_OPS else ""
             self.error(f"the built-in operator {symbol!r} cannot be defined as {fixity}{hint}", line)
         if "comparison" in self.user_ops.get(symbol, ()):
-            self.error(f"{symbol!r} is a comparison and cannot also be an operator", line)
+            other = self.operator_origin(symbol, ("comparison",))
+            self.error(f"{symbol!r} is a comparison and cannot also be an operator{other}", line)
         return self.finish_operator(symbol, fixity, sets, line)
 
     def parse_comparison(self):
@@ -611,7 +620,8 @@ class Parser:
         if symbol_token.kind == "OP" and symbol not in DEFINABLE_BUILTIN["comparison"]:
             self.error(f"the built-in operator {symbol!r} cannot be defined as a comparison", line)
         if {"infix", "prefix", "postfix"} & self.user_ops.get(symbol, set()):
-            self.error(f"{symbol!r} is an operator and cannot also be a comparison", line)
+            other = self.operator_origin(symbol, ("infix", "prefix", "postfix"))
+            self.error(f"{symbol!r} is an operator and cannot also be a comparison{other}", line)
         return self.finish_operator(symbol, "comparison", sets, line)
 
     def finish_operator(self, symbol, fixity, sets, line):
@@ -647,12 +657,29 @@ class Parser:
             return self.advance()
         self.error(f"expected an operator symbol, found {self.describe(t)}")
 
+    def operator_origin(self, name, fixities=("infix", "prefix", "postfix", "comparison")):
+        """演算子 name を、このファイルで最初に定義した所（仕様 8、#88）。
+
+        読み込んだ演算子だけなら、別のファイルなので空にする。
+        """
+        found = [
+            (self.own_op_lines[(name, f)], f) for f in fixities if (name, f) in self.own_op_lines
+        ]
+        if not found:
+            return ""
+        at, fixity = min(found)
+        kind = "comparison defined" if fixity == "comparison" else "operator defined"
+        return f" ({kind} on line {at})"
+
     def check_plain_name(self, t, what):
         """変数・関数・for の変数・as の名前に、構文の語や演算子の名前は使えない（仕様 2）。"""
         if t.kind != "NAME" or t.value in KEYWORDS:
             self.error(f"expected {what}, found {self.describe(t)}")
         if t.value in self.user_ops:
-            self.error(f"{t.value!r} is an operator and cannot be used as {what}")
+            self.error(
+                f"{t.value!r} is an operator and cannot be used as {what}"
+                f"{self.operator_origin(t.value)}"
+            )
 
     def parse_name_list(self, what):
         """`(a, b)` の形の名前の並びを読む。"""
