@@ -32,17 +32,15 @@ hp = profile["hp"]                // 100
 
 oldscores = scores
 scores[1] = 99
-print(oldscores[1])               // 10
+print(oldscores[1])               // 99
 print(scores[1])                  // 99
+// = の左で配列(名前[なにか]の形)を指定すると、それは配列の要素の書き換えになる. 普通のラベル付けの=とは異なる.
 
 before = profile
 profile["hp"] = 80
-print(before["hp"])               // 100
+print(before["hp"])               // 80
 print(profile["hp"])              // 80
-
-// = の左で番号か名前を指定すると、その要素を置き換えたベクトルを作り、
-// 元のベクトルのラベルを作った値に付け直す。
-// コードのコメントは // から行末まで。関数や制御構文の本体は字下げする。
+//beforeは単にprofileのラベルなので, profileが変わればbefore["hp"]の値も変わる.
 ```
 
 ```lig
