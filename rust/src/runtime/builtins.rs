@@ -1,3 +1,4 @@
+mod ml;
 mod width;
 
 use super::*;
@@ -160,6 +161,7 @@ impl Vm {
             ("randint", [Value::Int(a), Value::Int(b)]) if a <= b => {
                 Ok(Value::Int(self.rng.integer(*a, *b)))
             }
+            ("mlexp" | "mllog" | "mldot" | "mlmatvec", values) => self.ml_builtin(name, values),
             _ => self.basic_builtin(name, values),
         }
     }

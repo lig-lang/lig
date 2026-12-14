@@ -929,6 +929,7 @@ const BUILTINS: &[&str] = &[
     "round", "abs", "sqrt", "exit", "readlines", "exists", "contains", "find", "replace",
     "split", "join", "upper", "lower", "trim", "startswith", "endswith", "pad", "min",
     "max", "sum", "sort", "reverse", "random", "randint", "seed", "set", "append",
+    "mlexp", "mllog", "mldot", "mlmatvec",
 ];
 
 fn literal_token(token: &Token) -> Result<Value> {
