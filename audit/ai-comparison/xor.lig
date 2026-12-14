@@ -1,0 +1,40 @@
+import "../../stdlib/ml.lig"
+
+function hiddenlayer(vec, vec, vec) as (x, weights, bias)
+    hidden = matvec(weights, x)
+    for j in [0 .. count(hidden) - 1]
+        hidden[j] = sigmoid(hidden[j] + bias[j])
+    return hidden
+
+samples = [[0.0, 0.0], [0.0, 1.0], [1.0, 0.0], [1.0, 1.0]]
+labels = [0.0, 1.0, 1.0, 0.0]
+hidden_weights = [[0.5, 0.5], [-0.5, -0.5]]
+hidden_bias = [0.0, 0.0]
+output_weights = [0.8, 0.8]
+output_bias = 0.0
+rate = 0.8
+epochs = 3000
+arguments = args()
+if count(arguments) > 0
+    epochs = tonum(arguments[0])
+
+for epoch in [1 .. epochs]
+    for i in [0 .. count(samples) - 1]
+        x = samples[i]
+        label = labels[i]
+        hidden = hiddenlayer(x, hidden_weights, hidden_bias)
+        prediction = sigmoid(dot(hidden, output_weights) + output_bias)
+        error = prediction - label
+        for j in [0 .. count(hidden) - 1]
+            // 出力側の重みを更新する前に、隠れ層へ誤差を戻す。
+            delta = error * output_weights[j] * hidden[j] * (1 - hidden[j])
+            for k in [0 .. count(x) - 1]
+                hidden_weights[j][k] = hidden_weights[j][k] - rate * delta * x[k]
+            hidden_bias[j] = hidden_bias[j] - rate * delta
+            output_weights[j] = output_weights[j] - rate * error * hidden[j]
+        output_bias = output_bias - rate * error
+
+for x in samples
+    hidden = hiddenlayer(x, hidden_weights, hidden_bias)
+    prediction = sigmoid(dot(hidden, output_weights) + output_bias)
+    print(tostr(prediction, "digits": 9))
