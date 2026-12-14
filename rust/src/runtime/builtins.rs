@@ -180,6 +180,24 @@ impl Vm {
     }
 
     fn rank(&mut self, frame: &Frame, name: &str, target: &Value, key: Option<Value>) -> Result<Value> {
+        if let ("min" | "max", None, Value::Vec(id)) = (name, &key, target) {
+            let mut values = self.vectors[*id].iter().map(|(_, value)| value);
+            let mut best = values.next().ok_or("cannot select from an empty sequence")?;
+            let kind = best.kind();
+            if !matches!(kind, "num" | "str") {
+                return Err("ordering keys must be all num or all str".into());
+            }
+            for value in values {
+                if value.kind() != kind {
+                    return Err("ordering keys must be all num or all str".into());
+                }
+                if better_rank(name, value, best) {
+                    best = value;
+                }
+            }
+            return Ok(best.clone());
+        }
+
         let str_input = matches!(target, Value::Str(_));
         let values: Entries = match target {
             Value::Vec(id) => self.vectors[*id].clone(),
@@ -197,12 +215,8 @@ impl Vm {
             }
             ranked.push((value, item));
         }
-        let cmp = |a: &Value, b: &Value| match (a, b) {
-            (Value::Str(a), Value::Str(b)) => a.cmp(b),
-            _ => number_cmp(a, b),
-        };
         if name == "sort" {
-            ranked.sort_by(|(a, _), (b, _)| cmp(a, b));
+            ranked.sort_by(|(a, _), (b, _)| rank_cmp(a, b));
             let items: Entries = ranked.into_iter().map(|(_, item)| item).collect();
             if str_input {
                 let value = items.into_iter().map(|(_, v)| match v {
@@ -217,14 +231,25 @@ impl Vm {
             let mut iter = ranked.into_iter();
             let mut best = iter.next().ok_or("cannot select from an empty sequence")?;
             for next in iter {
-                let ordering = cmp(&next.0, &best.0);
-                if (name == "max" && ordering.is_gt()) || (name == "min" && ordering.is_lt()) {
+                if better_rank(name, &next.0, &best.0) {
                     best = next;
                 }
             }
             Ok((best.1).1)
         }
     }
+}
+
+fn rank_cmp(a: &Value, b: &Value) -> Ordering {
+    match (a, b) {
+        (Value::Str(a), Value::Str(b)) => a.cmp(b),
+        _ => number_cmp(a, b),
+    }
+}
+
+fn better_rank(name: &str, candidate: &Value, best: &Value) -> bool {
+    let ordering = rank_cmp(candidate, best);
+    (name == "max" && ordering.is_gt()) || (name == "min" && ordering.is_lt())
 }
 
 pub(super) fn io_reason(error: &io::Error) -> String {
