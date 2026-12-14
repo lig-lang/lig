@@ -165,16 +165,16 @@ if 0 //これは許可されていない
 
 ```lig
 object Hero {
-
-
-    public: //これは変数の
+    private: //この中の変数や関数はプライベートで、このオブジェクトの外からは読み書きできない
+        abc
+    public: //この中の変数や関数はパブリック。外から読み書きできる（そもそも関数へ書き込む方法はないため、関数は読みだけできる）
         hp                        // 外から読んだり書いたりできる箱。
 
-    function Hero(num) as (initial)
-        hp = initial              
+        function Hero(num) as (initial)
+             hp = initial              
 
-    function damage(num) as (amount)
-        hp -= amount
+        function damage(num) as (amount)
+             hp -= amount
 }
 
 object Mage from Hero {
