@@ -8,6 +8,16 @@ cargo run --manifest-path rust/Cargo.toml -- examples/battle.lig
 
 言語の規則は [0.2 仕様案](docs/v0.2-draft/spec.md) と [演算子の表](docs/v0.2-draft/operators.md) を参照。
 
+## リポジトリの案内
+
+| やりたいこと | 場所 |
+| --- | --- |
+| LIG のサンプルを実行する | [examples/](examples/README.md) |
+| 数値計算や CSV のライブラリを使う | [stdlib/](stdlib/README.md) |
+| 仕様のケースを検証する | [audit/](audit/README.md) |
+| LIG と Python の速度を比べる | [audit/bench/](audit/bench/README.md) |
+| 処理系のコードを読む | [rust/src/](rust/src/) |
+
 ## 処理系の補足
 
 - デストラクタは `function ~Hero()` の形で宣言する。正常にファイルの末尾に到達した時点で、インスタンスの生成順を逆にたどり、各インスタンスで子から親の順に呼ぶ。実行中、ベクトルとインスタンスは参照を保つため処理系の格納領域に残す。
