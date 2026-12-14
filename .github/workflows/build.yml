@@ -82,3 +82,47 @@ jobs:
             exit 1
           fi
           grep -F 'unknown member hidden' "$sample_dir/error"
+      - name: Check exported function identity and binding conflicts
+        shell: bash
+        run: |
+          set -euo pipefail
+          sample_dir="$(mktemp -d)"
+          cat > "$sample_dir/functions.lig" <<'LIG'
+          export function original()
+              return 1
+          export function getfunc()
+              return original
+          function original(num) as (number)
+              return number
+          LIG
+          cat > "$sample_dir/identity.lig" <<'LIG'
+          import "functions.lig"
+          print(getfunc() == original)
+          print(original())
+          LIG
+          test "$(timeout 15 rust/target/debug/lig "$sample_dir/identity.lig")" = $'true\n1'
+          cat > "$sample_dir/private-overload.lig" <<'LIG'
+          import "functions.lig"
+          print(original(5))
+          LIG
+          cat > "$sample_dir/parameter.lig" <<'LIG'
+          function f()
+              return 3
+          function g(num) as (f)
+              return f
+          print(g(8))
+          LIG
+          cat > "$sample_dir/iteration.lig" <<'LIG'
+          operator (num) plus (num) as (a, b)
+              return a + b
+          for plus in [8]
+              print(plus)
+          LIG
+          for case in private-overload parameter iteration; do
+            status=0
+            timeout 15 rust/target/debug/lig "$sample_dir/$case.lig" 2>"$sample_dir/$case.err" || status=$?
+            test "$status" -eq 1
+          done
+          grep -F 'no matching function original' "$sample_dir/private-overload.err"
+          grep -F '"f" is reserved' "$sample_dir/parameter.err"
+          grep -F '"plus" is reserved' "$sample_dir/iteration.err"
