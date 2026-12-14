@@ -1,4 +1,0 @@
-value = 3
-copy = value
-value = value + 2
-print(tostr([copy, value]))

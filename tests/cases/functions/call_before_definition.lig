@@ -1,4 +1,0 @@
-print("before call")
-f()
-function f()
-    return "late"

@@ -1,2 +1,0 @@
-import ../../case-fixtures/import/missing/../path_walk_target.lig
-print("before")

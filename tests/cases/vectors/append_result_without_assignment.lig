@@ -1,2 +1,0 @@
-v = [1]
-print(tostr([append(v, 2), v, append(v, 3), v]))

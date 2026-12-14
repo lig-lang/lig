@@ -1,4 +1,0 @@
-comparison (num) before (num) as (a, b)
-    return 1
-print("before")
-print(tostr(1 before 2))

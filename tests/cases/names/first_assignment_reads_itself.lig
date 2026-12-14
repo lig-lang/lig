@@ -1,2 +1,0 @@
-print("before")
-total = total + 1

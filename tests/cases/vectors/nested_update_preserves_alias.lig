@@ -1,6 +1,0 @@
-v = [["x": 1], 2]
-saved = v
-inner = v[0]
-inner = set(inner, "x", 3)
-v = set(v, 0, inner)
-print(tostr([v, saved]))

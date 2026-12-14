@@ -1,22 +1,11 @@
-# lig
+# LIG 0.2
 
-自作プログラミング言語 lig。
+Rust 製の LIG インタプリタ。ソースを読み込み、構文木を直接実行する。
 
-- [仕様](docs/spec.md)
-- [エディタの決まり](docs/editor.md)
-
-## 実行
-
-Python 3.15 で、リポジトリの最上位から実行する。
-
-```
-python -m lig program.lig [引数…]
-python -m unittest discover -s tests -v
+```sh
+cargo run --manifest-path rust/Cargo.toml -- examples/battle.lig
 ```
 
-引数は、プログラムの中で `args()` で受け取れる。`readfile` などのパスは、実行した場所からの相対パスとして扱う。
+言語の規則は [0.2 仕様案](docs/v0.2-draft/spec.md) と [演算子の表](docs/v0.2-draft/operators.md) を参照。
 
-## Python 版の処理系について
-
-- 文字の性質（大文字・小文字、表示幅など）は、Python の `unicodedata` が持つ Unicode の版による。CPython 3.15 では Unicode 17.0.0 である（仕様 10）。`trim` が除く White_Space の文字は、処理系の中に一覧として持つ。
-- 標準出力が端末でないとき（パイプやファイル）は、`print`・`put` の出力をためる。`input` で読む前、`warn` で書く前、終了するとき、Error で止まるときに出し切る（仕様 9）。環境変数 `PYTHONUNBUFFERED` があると、ためずに出す。
+0.2 の基本構文と対戦サンプルを動かすための初版。0.1 の組み込み関数全体、名前付き引数、範囲の式、デストラクタは今後の対象。インスタンスとベクトルの格納領域はプログラムの実行中保持する。

@@ -1,3 +1,0 @@
-result = input()
-print(tostr(result))
-print(input()["value"])

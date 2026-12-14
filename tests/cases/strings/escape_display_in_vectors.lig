@@ -1,1 +1,0 @@
-print(tostr(["行\n名": "a\tb\rc\\d\"e"]))

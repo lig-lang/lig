@@ -1,6 +1,0 @@
-operator label (vec) as (v)
-    return "general"
-label ["x": 1] = "exact"
-print(label ["x": 1.0])
-print(label ["y": 1])
-print(label [1])

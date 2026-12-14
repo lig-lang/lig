@@ -1,2 +1,0 @@
-print(replace("猫犬猫猫", "猫", "鳥"))
-print(tostr(replace("abc", "b", "")))

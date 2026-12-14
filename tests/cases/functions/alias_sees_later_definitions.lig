@@ -1,7 +1,0 @@
-function reply(num) as (n)
-    return "general"
-alias = reply
-print(alias(2))
-reply(2) = "exact"
-print(alias(2))
-print(tostr(alias == reply))

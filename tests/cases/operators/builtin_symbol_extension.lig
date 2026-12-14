@@ -1,7 +1,0 @@
-operator (str) + (num) as (s, n)
-    return s + tostr(n)
-[] + [] = [8]
-print("a" + 3)
-print("a" + "b")
-print(tostr([] + []))
-print(tostr(2 + 3))

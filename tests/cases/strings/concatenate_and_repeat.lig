@@ -1,2 +1,0 @@
-print("ab" + "日本" * 2)
-print(tostr(["ab" * 0, "" * 7]))

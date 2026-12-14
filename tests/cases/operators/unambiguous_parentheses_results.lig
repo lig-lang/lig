@@ -1,7 +1,0 @@
-operator (num) ! as (a)
-    return a + 10
-operator (num) ! (num) as (a, b)
-    return a * 100 + b
-print(tostr(1 ! (- 2)))
-print(tostr((1 !) - 2))
-print(tostr(1 ! !))

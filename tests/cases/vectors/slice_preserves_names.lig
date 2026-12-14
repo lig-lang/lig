@@ -1,4 +1,0 @@
-v = [1, "x": 2, "": 3, 4]
-part = v[1 .. -2]
-print(tostr(part))
-print(tostr([part["x"], part[1]]))

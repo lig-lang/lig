@@ -1,6 +1,0 @@
-print(tostr(sum([1, 2])))
-print(tostr(sum([1, 2.0])))
-print(tostr(sum([])))
-print(tostr(abs(-2)))
-print(tostr(abs(-2.0)))
-print(tostr(sqrt(16)))

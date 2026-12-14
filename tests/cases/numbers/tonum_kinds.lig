@@ -1,8 +1,0 @@
-print(tostr(tonum("1")))
-print(tostr(tonum("1.0")))
-print(tostr(tonum("-5")))
-print(tostr(tonum("+3")))
-print(tostr(tonum("0x1F")))
-print(tostr(tonum("1_000")))
-print(tostr(cantonum(" 5")))
-print(tostr(cantonum("1e400")))

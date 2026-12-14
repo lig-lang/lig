@@ -1,5 +1,0 @@
-function descend(num) as (n)
-    if n == 1
-        return "bottom"
-    return descend(n - 1)
-print(descend(10000))

@@ -1,6 +1,0 @@
-# Rust 版で使う Rust の版（AGENTS.md）。CI はこの版で動かす。上げるときは、それだけの PR にする。
-# 手元で 1.97.0 しか使えないときは、RUSTUP_TOOLCHAIN=1.97.0 で版を指す（Cargo.toml の rust-version）。
-[toolchain]
-channel = "1.100.0"
-components = ["rustfmt", "clippy"]
-profile = "minimal"

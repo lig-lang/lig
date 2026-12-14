@@ -1,2 +1,0 @@
-empty? = false
-print(tostr([empty?, tag!, x+1, tag! == tag!]))

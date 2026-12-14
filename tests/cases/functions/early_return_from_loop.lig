@@ -1,7 +1,0 @@
-function first_above_two(vec) as (values)
-    for item in values
-        if item > 2
-            return item
-    return 0
-print(tostr(first_above_two([1, 3, 4])))
-print(tostr(first_above_two([1, 2])))

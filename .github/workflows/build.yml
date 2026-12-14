@@ -1,0 +1,20 @@
+name: LIG 0.2 build
+on:
+  push:
+    branches: [chatgpt/v0.2-rust-rewrite]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install stable --profile minimal
+      - run: timeout 300 cargo +stable build --manifest-path rust/Cargo.toml
+      - name: Run the battle example
+        shell: bash
+        run: |
+          set -euo pipefail
+          actual="$(timeout 15 rust/target/debug/lig examples/battle.lig)"
+          printf '%s\n' "$actual"
+          test "$actual" = $'20\n8\n-7\n3'

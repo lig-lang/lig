@@ -1,4 +1,0 @@
-import nested/leaf.lig
-export size = "module"
-export function label()
-    return size + " " + leaf

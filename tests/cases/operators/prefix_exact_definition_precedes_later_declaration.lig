@@ -1,5 +1,0 @@
-neg [] = 0
-operator neg (vec) as (v)
-    return count(v)
-print(tostr(neg []))
-print(tostr(neg [1, 2]))

@@ -1,2 +1,0 @@
-export function select(str) as (s)
-    return "second str"

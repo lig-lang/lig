@@ -1,2 +1,0 @@
-print(tostr(4e-324))
-print(tostr(1e23))

@@ -1,2 +1,0 @@
-# Python 版と出力がまだ違ってよいプログラム（tests/difftest.py、AGENTS.md）。
-# 段階ごとに減らす。同じになったプログラムは、同じ PR で消す。

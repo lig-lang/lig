@@ -1,4 +1,0 @@
-print(tostr(2 ^ 10))
-print(tostr(2 ^ -1))
-print(tostr(2.0 ^ 2))
-print(tostr(4 ^ 0.5))

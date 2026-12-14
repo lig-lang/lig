@@ -1,0 +1,26 @@
+object Hero {
+    function Hero(num) as (initial)
+        hp = initial
+
+    public:
+        num hp
+
+        function damage(num) as (amount)
+            hp = hp - amount
+}
+
+function boostfirst(vec, num) as (attacks, bonus)
+    attacks[0] = attacks[0] + bonus
+
+hero = Hero(30)
+attacks = [8, 12, 15]
+boostfirst(attacks, 2)
+
+turns = 0
+for amount in attacks
+    if hero.hp > 0
+        turns = turns + 1
+        hero.damage(amount)
+        print(hero.hp)
+
+print(turns)
