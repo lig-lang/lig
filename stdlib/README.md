@@ -17,3 +17,30 @@
 ```sh
 cargo run --release --manifest-path rust/Cargo.toml -- examples/active-learning.lig
 ```
+
+## 集計・分類・行列積
+
+`ml.lig` を import すると使える。
+
+| 関数 | 動作 |
+| --- | --- |
+| `vsum(v)` | 数値の合計。空なら `0`。既存の組み込み `sum` と区別できる名前で公開する。 |
+| `mean(v)` | 空でない数値ベクトルの平均。 |
+| `argmax(v)` | 空でないベクトルで最大値が最初に現れる位置。位置は `0` から始まる。 |
+| `softmax(scores)` | 空でないスコアを確率のベクトルに変換する。指数を取る前に最大値を引く。 |
+| `crossentropy(scores, label)` | スコアと正解の位置から交差エントロピーを求める。確率への変換を省き、スコアから直接計算する。 |
+| `matmat(a, b)` | 行ベクトルを並べた行列どうしの積。成功時は `result["value"]` が積。行数がゼロの場合や次元が合わない場合は `result["ok"]` が `false` になり、`result["reason"]` を返す。 |
+
+## CSV とシャッフル
+
+`data.lig` を import すると使える。
+
+| 関数 | 動作 |
+| --- | --- |
+| `parsecsv(text)` | CSV 文字列を読み、各行を文字列のベクトルとして返す。引用符内のカンマ・改行と、二重引用符 `""` に対応する。 |
+| `readcsv(path)` | UTF-8 のファイルを読み、`parsecsv` と同じ形式を返す。相対パスは実行時の作業ディレクトリから解決される。 |
+| `shuffle(v, seed)` | 要素を並べ替えた新しい位置ベクトルを返す。整数の seed と入力が同じなら同じ並びになる。 |
+
+CSV の結果は `result["ok"]` で成功を確認し、`result["value"]` または `result["reason"]` を読む。ヘッダーも文字列の行として返る。CRLF 改行は LF にそろえる。
+
+学習手順を使った例は [アヤメの３クラス分類](../examples/iris/README.md) にある。
