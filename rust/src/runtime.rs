@@ -205,7 +205,18 @@ impl Vm {
 
     fn prepare(&mut self) -> Result<()> {
         for module in 0..self.modules.len() {
-            let count = self.modules[module].program.classes.len();
+            let program = &self.modules[module].program;
+            self.check_loop_names(module, &program.body)?;
+            for (function, _) in &program.functions {
+                self.check_function_names(module, function)?;
+            }
+            for (class, _) in &program.classes {
+                for method in &class.methods {
+                    self.check_function_names(module, method)?;
+                }
+            }
+
+            let count = program.classes.len();
             for index in 0..count {
                 self.validate_class((module, index), &mut HashSet::new())?;
             }
@@ -231,6 +242,45 @@ impl Vm {
         if error.contains("(line ") { error } else {
             format!("{} (line {line}): {error}", self.modules[module].path.display())
         }
+    }
+
+    fn check_variable_name(&self, module: ModuleId, name: &str) -> Result<()> {
+        let module = &self.modules[module];
+        if module.functions.contains_key(name)
+            || module.program.classes.iter().any(|(class, _)| class.name == name)
+            || BUILTINS.contains(&name)
+            || syntax::is_type(name)
+        {
+            return Err(format!("{name:?} is reserved by another definition"));
+        }
+        Ok(())
+    }
+
+    fn check_function_names(&self, module: ModuleId, function: &Function) -> Result<()> {
+        for name in &function.params {
+            self.check_variable_name(module, name)
+                .map_err(|err| self.at(module, function.line, err))?;
+        }
+        self.check_loop_names(module, &function.body)
+    }
+
+    fn check_loop_names(&self, module: ModuleId, statements: &[Stmt]) -> Result<()> {
+        for statement in statements {
+            match &statement.kind {
+                Kind::For(name, _, body) => {
+                    self.check_variable_name(module, name)
+                        .map_err(|err| self.at(module, statement.line, err))?;
+                    self.check_loop_names(module, body)?;
+                }
+                Kind::If(_, yes, no) => {
+                    self.check_loop_names(module, yes)?;
+                    self.check_loop_names(module, no)?;
+                }
+                Kind::Loop(_, body) => self.check_loop_names(module, body)?,
+                _ => {}
+            }
+        }
+        Ok(())
     }
 
     fn class(&self, id: ClassId) -> &Class { &self.modules[id.0].program.classes[id.1].0 }
@@ -491,12 +541,8 @@ impl Vm {
                 if frame.iteration.iter().any(|(key, _)| key == &name) {
                     return Err(format!("iteration variable {name} is read-only"));
                 }
-                let module = &mut self.modules[frame.module];
-                if module.functions.contains_key(&name) || module.program.classes.iter().any(|(c, _)| c.name == name)
-                    || BUILTINS.contains(&name.as_str()) || syntax::is_type(&name) {
-                    return Err(format!("{name:?} is reserved by another definition"));
-                }
-                frame.local.as_mut().unwrap_or(&mut module.globals).insert(name, value);
+                self.check_variable_name(frame.module, &name)?;
+                frame.local.as_mut().unwrap_or(&mut self.modules[frame.module].globals).insert(name, value);
             }
             Location::Field(id, name) => {
                 self.field_access(frame, id, &name)?;
@@ -926,6 +972,11 @@ fn equal(a: &Value, b: &Value) -> bool {
         (Value::Str(a), Value::Str(b)) => a == b,
         (Value::Bool(a), Value::Bool(b)) => a == b,
         (Value::Vec(a), Value::Vec(b)) | (Value::Obj(a), Value::Obj(b)) => a == b,
+        // An exported view restricts which overloads can be called, but refers
+        // to the same function as a value obtained inside the defining module.
+        (Value::Call(Callable::Function(a_module, a_name, _)), Value::Call(Callable::Function(b_module, b_name, _))) => {
+            a_module == b_module && a_name == b_name
+        }
         (Value::Call(a), Value::Call(b)) => a == b,
         _ => false,
     }

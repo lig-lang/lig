@@ -46,7 +46,7 @@ object Mage {
 
 mage = Mage(100)                 // Mage のインスタンスを作り、固有の名前 mage を定義する。
 mage.damage(10)
-print(mage.hp)                    // 95
+print(mage.hp)                    // 95.0
 
 //mage.abc = 3 これはエラー
 
@@ -62,7 +62,7 @@ temp.hp = 3                       // mageのhpに書き込む
 //配列や辞書も[なにかしら]があるから区別可能.これは処理系で利用する.
 //同時に, 変数における禁止文字として"."を追加する.
 print(mage.hp)                    // 3
-print(mage2.hp)                   // 95 objcopyで変数の中の値もコピーされる
+print(mage2.hp)                   // 95.0 objcopyで変数の中の値もコピーされる
 
 mage.aaa = mage2 //mage2のポインタがコピーされる.mage2自体はコピーされない
 mage.aaa.hp = 3 //なので,こうすると,

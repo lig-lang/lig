@@ -42,8 +42,8 @@ python3 audit/run.py rust/target/debug/lig audit/cases.json
 | [if has no scope](samples/assignment-and-scope/if-has-no-scope.lig) | 正常終了 |
 | [variable-function collision](samples/assignment-and-scope/variable-function-collision.lig) | Error |
 | [variable-operator collision](samples/assignment-and-scope/variable-operator-collision.lig) | Error |
-| [parameter-function collision](samples/assignment-and-scope/parameter-function-collision.lig) | 境界の確認 |
-| [iteration variable-operator collision](samples/assignment-and-scope/iteration-variable-operator-collision.lig) | 境界の確認 |
+| [parameter-function collision](samples/assignment-and-scope/parameter-function-collision.lig) | Error |
+| [iteration variable-operator collision](samples/assignment-and-scope/iteration-variable-operator-collision.lig) | Error |
 | [function overloads](samples/functions/function-overloads.lig) | 正常終了 |
 | [Fibonacci and func value](samples/functions/fibonacci-and-func-value.lig) | 正常終了 |
 | [one-value forward call](samples/functions/one-value-forward-call.lig) | 正常終了 |
@@ -105,3 +105,7 @@ python3 audit/run.py rust/target/debug/lig audit/cases.json
 | [ranges and named arguments](samples/builtins/ranges-and-named-arguments.lig) | 正常終了 |
 | [exit and destructor](samples/objects/exit-and-destructor.lig) | 境界の確認 |
 | [function identity across export boundary](samples/imports/function-identity-across-export-boundary/main.lig) | 正常終了 |
+
+## CPython との速度比較
+
+[bench/README.md](bench/README.md) を参照。

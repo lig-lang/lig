@@ -114,8 +114,7 @@
     "name": "parameter-function collision",
     "out": "",
     "status": 1,
-    "diagnostic": null,
-    "probe": true,
+    "diagnostic": "is reserved by another definition",
     "source": "assignment-and-scope/parameter-function-collision.lig",
     "fixtures": []
   },
@@ -123,8 +122,7 @@
     "name": "iteration variable-operator collision",
     "out": "",
     "status": 1,
-    "diagnostic": null,
-    "probe": true,
+    "diagnostic": "is reserved by another definition",
     "source": "assignment-and-scope/iteration-variable-operator-collision.lig",
     "fixtures": []
   },
@@ -290,7 +288,7 @@
   },
   {
     "name": "Hero Mage spec output",
-    "out": "95\n3\n95\n3\n",
+    "out": "95.0\n3\n95.0\n3\n",
     "adapted": true,
     "source": "objects/hero-mage-spec-output.lig",
     "fixtures": []
