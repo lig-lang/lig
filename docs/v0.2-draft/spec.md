@@ -179,15 +179,42 @@ object Mage from Hero {
     @override
     function damage(num) as (amount)
         super.damage(amount / 2)  // 同じ Mage に対して Hero の damage を使う。
+//super.なんとか　で親の関数を呼べる。
+}
+/*
+イメージとしてはこう
+object Mage {
+    public:
+        hp                        // 外から読んだり書いたりできる箱。
+
+    function Hero(num) as (initial)
+        hp = initial              // 作られた Hero の箱に書く。
+
+    function damage(num) as (amount)//↓のオーバーライドでこの関数は外からは呼べない。（中からはsuper.damageで呼べる）
+        hp -= amount
+
+    @override
+    function damage(num) as (amount)
+        super.damage(amount / 2)  // ↑の damage() を使う。
 }
 
-mage := Mage(100)                 // Mage を作り、固有の名前 mage を定義する。
+
+
+
+*/
+
+mage := Mage(100)                 // Mage のインスタンスを作り、固有の名前 mage を定義する。
 mage.damage(10)
 print(mage.hp)                    // 95
 
-mage2 := objcopy(mage)             // 別のオブジェクトを作り、mage2 と名付ける。
-temp = mage                       // 同じオブジェクトに temp というラベルを付ける。
-temp.hp = 3                       // . の右にある箱に書き込む。
+mage2 := objcopy(mage)             // mageのインスタンスをコピーした新しいインスタンスを作って、mage2 と名付ける。
+temp = mage                       // mageにtemp というラベルを付ける。
+temp.hp = 3                       // mageのhpに書き込む
+//インスタンスのパブリック変数は=の左辺にこれる。
+//これは普段のラベル付の=とは異なり、値を更新する=となるので区別する。
+//同様に配列や辞書のa[1] b["hp"]も=の左辺にくることができ、これらもラベル付けの=とは異なる意味合いの=である
+//インスタンスのパブリック変数を指定するときは.がつくので区別可能だと思う
+//配列や辞書も[なにかしら]があるから区別可能
 print(mage.hp)                    // 3
 print(mage2.hp)                   // 95
 
