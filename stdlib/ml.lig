@@ -64,7 +64,12 @@ export function crossentropy(vec, num) as (scores, label)
     normalizer = 0.0
     for score in scores
         normalizer += shiftedexp(score, peak)
-    return (peak + 0.0) - correct + log(normalizer)
+    // Subtract like-signed integers before converting, to retain small gaps.
+    if (peak >= 0 and correct >= 0) or (peak < 0 and correct < 0)
+        gap = peak - correct
+    else
+        gap = (peak + 0.0) - correct
+    return gap + log(normalizer)
 
 export function matmat(vec, vec) as (left, right)
     if count(left) == 0 or count(right) == 0
