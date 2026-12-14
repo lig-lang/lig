@@ -1,0 +1,18 @@
+x = 10
+
+function printturns()
+    for turn in [0, 1]
+        print(x)
+        if turn == 0
+            x = 11
+
+function countdown(num) as (depth)
+    print(x)
+    x = depth
+    if depth > 0
+        countdown(depth - 1)
+    print(x)
+
+printturns()
+printturns()
+countdown(2)
