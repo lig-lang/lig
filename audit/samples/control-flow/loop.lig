@@ -1,0 +1,6 @@
+remaining = 2
+if remaining > 0 and not false
+    loop remaining > 0
+        remaining = remaining - 1
+
+print(remaining)                  // 0

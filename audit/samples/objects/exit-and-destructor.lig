@@ -1,0 +1,6 @@
+object A {
+    function ~A()
+        print("A")
+}
+x = A()
+exit(0)

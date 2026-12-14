@@ -1,0 +1,3 @@
+function f(num) as (n)
+    return n
+f(1 + 1) = 2

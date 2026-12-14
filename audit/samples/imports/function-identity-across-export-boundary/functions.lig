@@ -1,0 +1,4 @@
+export function original()
+    return 1
+export function getfunc()
+    return original

@@ -1,0 +1,7 @@
+object Thing {
+    public:
+        @override
+        function f()
+            return 1
+}
+t = Thing()

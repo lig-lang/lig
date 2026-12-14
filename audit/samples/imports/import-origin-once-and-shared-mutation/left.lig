@@ -1,0 +1,3 @@
+import "base.lig"
+export function readleft()
+    return values[0]

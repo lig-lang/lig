@@ -1,0 +1,7 @@
+object Thing {
+    public:
+        num hp
+        function f(num) as (hp)
+            return hp
+}
+a = Thing()

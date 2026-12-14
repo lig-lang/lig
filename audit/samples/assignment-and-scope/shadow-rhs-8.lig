@@ -1,0 +1,6 @@
+rate = 4
+function f()
+    rate = rate + rate //これも別にできる. rate(内側) = rate(外側) + rate(外側)
+    print(rate) //出力は8 print(rate(内側))
+f()
+print(rate)

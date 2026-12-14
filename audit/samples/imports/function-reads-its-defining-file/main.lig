@@ -1,0 +1,4 @@
+import "base file.lig"
+rate = 3
+print(readrate())
+print(rate)

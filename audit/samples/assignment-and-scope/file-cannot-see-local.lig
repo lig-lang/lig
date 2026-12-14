@@ -1,0 +1,4 @@
+function f()
+    rate = 3
+f()
+print(rate)

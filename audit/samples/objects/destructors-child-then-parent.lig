@@ -1,0 +1,10 @@
+object A {
+    function ~A()
+        print("A")
+}
+object B from A {
+    function ~B()
+        print("B")
+}
+animal = B()
+print("alive")

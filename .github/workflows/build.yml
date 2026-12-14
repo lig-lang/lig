@@ -1,7 +1,9 @@
 name: LIG 0.2 build
 on:
   push:
-    branches: [chatgpt/v0.2-rust-rewrite, chatgpt/v0.2-ai-foundation, chatgpt/v0.2-compiler]
+    branches: [main]
+  pull_request:
+    branches: [main]
 permissions:
   contents: read
 jobs:
@@ -224,3 +226,5 @@ jobs:
           printf 'hello\n' | timeout 15 ./arguments one two >arguments.actual || status=$?
           test "$status" -eq 7
           printf '%s\n' '["one", "two"]' hello data | diff -u - arguments.actual
+      - name: Run the language specification audit
+        run: timeout 180 python3 audit/run.py rust/target/debug/lig audit/cases.json

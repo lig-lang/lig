@@ -1,0 +1,9 @@
+a = [0 .. 127]
+b = [1 .. 128]
+turn = 0
+total = 0
+loop turn < 600
+    for i in [0 .. 127]
+        total = total + a[i] * b[i]
+    turn = turn + 1
+print(total)

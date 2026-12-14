@@ -1,0 +1,3 @@
+comparison (num) opp (num) as (a, b)
+    return 1
+print(1 opp 2)

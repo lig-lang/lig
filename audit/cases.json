@@ -1,0 +1,656 @@
+[
+  {
+    "name": "assignment",
+    "out": "3\nx\n",
+    "source": "assignment-and-scope/assignment.lig",
+    "fixtures": []
+  },
+  {
+    "name": "value types",
+    "out": "42\nhello\ntrue\n20\n100\n30\n",
+    "adapted": true,
+    "source": "assignment-and-scope/value-types.lig",
+    "fixtures": []
+  },
+  {
+    "name": "undefined at execution",
+    "out": "",
+    "status": 1,
+    "diagnostic": "not defined",
+    "source": "assignment-and-scope/undefined-at-execution.lig",
+    "fixtures": []
+  },
+  {
+    "name": "undefined in skipped body",
+    "out": "",
+    "source": "assignment-and-scope/undefined-in-skipped-body.lig",
+    "fixtures": []
+  },
+  {
+    "name": "vector sharing and new key",
+    "out": "[1, 3, 3]\ntrue\n3\n",
+    "adapted": true,
+    "source": "assignment-and-scope/vector-sharing-and-new-key.lig",
+    "fixtures": []
+  },
+  {
+    "name": "numeric index out of bounds",
+    "out": "",
+    "status": 1,
+    "diagnostic": "index out of range",
+    "source": "assignment-and-scope/numeric-index-out-of-bounds.lig",
+    "fixtures": []
+  },
+  {
+    "name": "constructor and field",
+    "out": "30\n",
+    "source": "assignment-and-scope/constructor-and-field.lig",
+    "fixtures": []
+  },
+  {
+    "name": "function alias",
+    "out": "Hello, world!\nHello, world!\ntrue\n",
+    "source": "assignment-and-scope/function-alias.lig",
+    "fixtures": []
+  },
+  {
+    "name": "function reads file scope",
+    "out": "16\n",
+    "source": "assignment-and-scope/function-reads-file-scope.lig",
+    "fixtures": []
+  },
+  {
+    "name": "file cannot see local",
+    "out": "",
+    "status": 1,
+    "diagnostic": "not defined",
+    "adapted": true,
+    "source": "assignment-and-scope/file-cannot-see-local.lig",
+    "fixtures": []
+  },
+  {
+    "name": "local shadow",
+    "out": "3\n4\n",
+    "source": "assignment-and-scope/local-shadow.lig",
+    "fixtures": []
+  },
+  {
+    "name": "shadow RHS 5",
+    "out": "5\n4\n",
+    "adapted": true,
+    "source": "assignment-and-scope/shadow-rhs-5.lig",
+    "fixtures": []
+  },
+  {
+    "name": "shadow RHS 8",
+    "out": "8\n4\n",
+    "adapted": true,
+    "source": "assignment-and-scope/shadow-rhs-8.lig",
+    "fixtures": []
+  },
+  {
+    "name": "if has no scope",
+    "out": "5\n",
+    "source": "assignment-and-scope/if-has-no-scope.lig",
+    "fixtures": []
+  },
+  {
+    "name": "variable-function collision",
+    "out": "",
+    "status": 1,
+    "diagnostic": "reserved",
+    "source": "assignment-and-scope/variable-function-collision.lig",
+    "fixtures": []
+  },
+  {
+    "name": "variable-operator collision",
+    "out": "",
+    "status": 1,
+    "diagnostic": "reserved",
+    "source": "assignment-and-scope/variable-operator-collision.lig",
+    "fixtures": []
+  },
+  {
+    "name": "parameter-function collision",
+    "out": "",
+    "status": 1,
+    "diagnostic": "is reserved by another definition",
+    "source": "assignment-and-scope/parameter-function-collision.lig",
+    "fixtures": []
+  },
+  {
+    "name": "iteration variable-operator collision",
+    "out": "",
+    "status": 1,
+    "diagnostic": "is reserved by another definition",
+    "source": "assignment-and-scope/iteration-variable-operator-collision.lig",
+    "fixtures": []
+  },
+  {
+    "name": "function overloads",
+    "out": "6\nhaha\n",
+    "source": "functions/function-overloads.lig",
+    "fixtures": []
+  },
+  {
+    "name": "Fibonacci and func value",
+    "out": "8\n",
+    "source": "functions/fibonacci-and-func-value.lig",
+    "fixtures": []
+  },
+  {
+    "name": "one-value forward call",
+    "out": "0\n8\n",
+    "source": "functions/one-value-forward-call.lig",
+    "fixtures": []
+  },
+  {
+    "name": "one-value written before declaration",
+    "out": "",
+    "status": 1,
+    "diagnostic": "must follow",
+    "source": "functions/one-value-written-before-declaration.lig",
+    "fixtures": []
+  },
+  {
+    "name": "one-value must be literal",
+    "out": "",
+    "status": 1,
+    "diagnostic": "require literals",
+    "source": "functions/one-value-must-be-literal.lig",
+    "fixtures": []
+  },
+  {
+    "name": "one-value duplicate by numeric equality",
+    "out": "",
+    "status": 1,
+    "diagnostic": "duplicate one-value",
+    "source": "functions/one-value-duplicate-by-numeric-equality.lig",
+    "fixtures": []
+  },
+  {
+    "name": "nested function declaration",
+    "out": "",
+    "status": 1,
+    "diagnostic": null,
+    "source": "functions/nested-function-declaration.lig",
+    "fixtures": []
+  },
+  {
+    "name": "returnless function is not a value",
+    "out": "1\n",
+    "status": 1,
+    "diagnostic": "produced no value",
+    "source": "functions/returnless-function-is-not-a-value.lig",
+    "fixtures": []
+  },
+  {
+    "name": "return constructed object",
+    "out": "24\n",
+    "source": "functions/return-constructed-object.lig",
+    "fixtures": []
+  },
+  {
+    "name": "operators and comparisons",
+    "out": "5\nab\ntrue\n",
+    "source": "operators/operators-and-comparisons.lig",
+    "fixtures": []
+  },
+  {
+    "name": "forward operator",
+    "out": "5\n5\nab\ntrue\n",
+    "source": "operators/forward-operator.lig",
+    "fixtures": []
+  },
+  {
+    "name": "same operator with two placements",
+    "out": "",
+    "status": 1,
+    "diagnostic": "more than one placement",
+    "source": "operators/same-operator-with-two-placements.lig",
+    "fixtures": []
+  },
+  {
+    "name": "comparison must return bool",
+    "out": "",
+    "status": 1,
+    "diagnostic": "expected bool",
+    "source": "operators/comparison-must-return-bool.lig",
+    "fixtures": []
+  },
+  {
+    "name": "precedence",
+    "out": "512\n25\n14\nfalse\n",
+    "source": "operators/precedence.lig",
+    "fixtures": []
+  },
+  {
+    "name": "comparison evaluation order and short circuit",
+    "out": "1\n2\n3\ntrue\nfalse\ntrue\n",
+    "source": "operators/comparison-evaluation-order-and-short-circuit.lig",
+    "fixtures": []
+  },
+  {
+    "name": "forward class",
+    "out": "22\n",
+    "source": "operators/forward-class.lig",
+    "fixtures": []
+  },
+  {
+    "name": "loop",
+    "out": "0\n",
+    "source": "control-flow/loop.lig",
+    "fixtures": []
+  },
+  {
+    "name": "for shadow",
+    "out": "1\n2\n3\n99\n",
+    "source": "control-flow/for-shadow.lig",
+    "fixtures": []
+  },
+  {
+    "name": "for scope",
+    "out": "1\n2\n3\n3\n",
+    "source": "control-flow/for-scope.lig",
+    "fixtures": []
+  },
+  {
+    "name": "for variable read-only",
+    "out": "",
+    "status": 1,
+    "diagnostic": "read-only",
+    "adapted": true,
+    "source": "control-flow/for-variable-read-only.lig",
+    "fixtures": []
+  },
+  {
+    "name": "for snapshot",
+    "out": "1\n2\n9\n",
+    "source": "control-flow/for-snapshot.lig",
+    "fixtures": []
+  },
+  {
+    "name": "if requires bool",
+    "out": "",
+    "status": 1,
+    "diagnostic": "expected bool",
+    "adapted": true,
+    "source": "control-flow/if-requires-bool.lig",
+    "fixtures": []
+  },
+  {
+    "name": "loop requires bool",
+    "out": "",
+    "status": 1,
+    "diagnostic": "expected bool",
+    "source": "control-flow/loop-requires-bool.lig",
+    "fixtures": []
+  },
+  {
+    "name": "Hero Mage spec output",
+    "out": "95.0\n3\n95.0\n3\n",
+    "adapted": true,
+    "source": "objects/hero-mage-spec-output.lig",
+    "fixtures": []
+  },
+  {
+    "name": "private field",
+    "out": "95.0\n3\n95.0\n3\n",
+    "status": 1,
+    "diagnostic": "private",
+    "source": "objects/private-field.lig",
+    "fixtures": []
+  },
+  {
+    "name": "typed field",
+    "out": "",
+    "status": 1,
+    "diagnostic": "expects num",
+    "source": "objects/typed-field.lig",
+    "fixtures": []
+  },
+  {
+    "name": "uninitialized field",
+    "out": "95.0\n3\n95.0\n3\n",
+    "status": 1,
+    "diagnostic": "uninitialized",
+    "source": "objects/uninitialized-field.lig",
+    "fixtures": []
+  },
+  {
+    "name": "field-argument collision",
+    "out": "",
+    "status": 1,
+    "diagnostic": "conflicts",
+    "source": "objects/field-argument-collision.lig",
+    "fixtures": []
+  },
+  {
+    "name": "inherited field redeclaration",
+    "out": "",
+    "status": 1,
+    "diagnostic": "duplicate field",
+    "source": "objects/inherited-field-redeclaration.lig",
+    "fixtures": []
+  },
+  {
+    "name": "destructors child then parent",
+    "out": "alive\nB\nA\n",
+    "source": "objects/destructors-child-then-parent.lig",
+    "fixtures": []
+  },
+  {
+    "name": "bound public method value",
+    "out": "10\n",
+    "source": "objects/bound-public-method-value.lig",
+    "fixtures": []
+  },
+  {
+    "name": "override needs matching parent",
+    "out": "",
+    "status": 1,
+    "diagnostic": "invalid @override",
+    "source": "objects/override-needs-matching-parent.lig",
+    "fixtures": []
+  },
+  {
+    "name": "undefined stops before next statement",
+    "out": "",
+    "status": 1,
+    "diagnostic": "not defined",
+    "errorPattern": "\\(line 2\\)",
+    "source": "errors-and-io/undefined-stops-before-next-statement.lig",
+    "fixtures": []
+  },
+  {
+    "name": "duplicate reports both positions",
+    "out": "",
+    "status": 1,
+    "diagnostic": "duplicate",
+    "errorPattern": "lines 1 and 3",
+    "source": "errors-and-io/duplicate-reports-both-positions.lig",
+    "fixtures": []
+  },
+  {
+    "name": "file success",
+    "out": "hello\n",
+    "source": "errors-and-io/file-success/main.lig",
+    "fixtures": [
+      {
+        "source": "errors-and-io/file-success/scores.txt",
+        "name": "scores.txt"
+      }
+    ]
+  },
+  {
+    "name": "file failure",
+    "out": "could not read: file not found\n",
+    "source": "errors-and-io/file-failure.lig",
+    "fixtures": []
+  },
+  {
+    "name": "import public",
+    "out": "2\n",
+    "source": "imports/import-public/main.lig",
+    "fixtures": [
+      {
+        "source": "imports/import-public/test1.lig",
+        "name": "test1.lig"
+      },
+      {
+        "source": "imports/import-public/test2.lig",
+        "name": "test2.lig"
+      }
+    ]
+  },
+  {
+    "name": "import private",
+    "out": "2\n",
+    "status": 1,
+    "diagnostic": "not defined",
+    "source": "imports/import-private/main.lig",
+    "fixtures": [
+      {
+        "source": "imports/import-private/test1.lig",
+        "name": "test1.lig"
+      },
+      {
+        "source": "imports/import-private/test2.lig",
+        "name": "test2.lig"
+      }
+    ]
+  },
+  {
+    "name": "import shadow",
+    "out": "3\n",
+    "source": "imports/import-shadow/main.lig",
+    "fixtures": [
+      {
+        "source": "imports/import-shadow/rates.lig",
+        "name": "rates.lig"
+      }
+    ]
+  },
+  {
+    "name": "import origin once and shared mutation",
+    "out": "base\n9\n9\n",
+    "source": "imports/import-origin-once-and-shared-mutation/main.lig",
+    "fixtures": [
+      {
+        "source": "imports/import-origin-once-and-shared-mutation/left.lig",
+        "name": "left.lig"
+      },
+      {
+        "source": "imports/import-origin-once-and-shared-mutation/right.lig",
+        "name": "right.lig"
+      },
+      {
+        "source": "imports/import-origin-once-and-shared-mutation/base.lig",
+        "name": "base.lig"
+      }
+    ]
+  },
+  {
+    "name": "function reads its defining file",
+    "out": "2\n3\n",
+    "source": "imports/function-reads-its-defining-file/main.lig",
+    "fixtures": [
+      {
+        "source": "imports/function-reads-its-defining-file/base file.lig",
+        "name": "base file.lig"
+      }
+    ]
+  },
+  {
+    "name": "import cycle",
+    "out": "",
+    "status": 1,
+    "diagnostic": "import cycle",
+    "source": "imports/import-cycle/main.lig",
+    "fixtures": [
+      {
+        "source": "imports/import-cycle/other.lig",
+        "name": "other.lig"
+      }
+    ]
+  },
+  {
+    "name": "import collision",
+    "out": "",
+    "status": 1,
+    "diagnostic": "exported by more than one",
+    "source": "imports/import-collision/main.lig",
+    "fixtures": [
+      {
+        "source": "imports/import-collision/left.lig",
+        "name": "left.lig"
+      },
+      {
+        "source": "imports/import-collision/right.lig",
+        "name": "right.lig"
+      }
+    ]
+  },
+  {
+    "name": "one-value across imports",
+    "out": "",
+    "status": 1,
+    "diagnostic": "must follow",
+    "source": "imports/one-value-across-imports/main.lig",
+    "fixtures": [
+      {
+        "source": "imports/one-value-across-imports/base.lig",
+        "name": "base.lig"
+      }
+    ]
+  },
+  {
+    "name": "operator import",
+    "out": "5\n",
+    "source": "imports/operator-import/main.lig",
+    "fixtures": [
+      {
+        "source": "imports/operator-import/calc.lig",
+        "name": "calc.lig"
+      }
+    ]
+  },
+  {
+    "name": "vector copy keeps inner reference",
+    "out": "[[9], 2]\n[[9], 8]\ntrue\nfalse\n",
+    "adapted": true,
+    "source": "copies-and-values/vector-copy-keeps-inner-reference.lig",
+    "fixtures": []
+  },
+  {
+    "name": "object copy keeps nested reference",
+    "out": "95.0\n3\n95.0\n3\ntrue\n7\nfalse\n",
+    "source": "copies-and-values/object-copy-keeps-nested-reference.lig",
+    "fixtures": []
+  },
+  {
+    "name": "integer overflow",
+    "out": "",
+    "status": 1,
+    "diagnostic": "integer out of range",
+    "source": "copies-and-values/integer-overflow.lig",
+    "fixtures": []
+  },
+  {
+    "name": "non-finite result",
+    "out": "",
+    "status": 1,
+    "diagnostic": "non-finite",
+    "source": "copies-and-values/non-finite-result.lig",
+    "fixtures": []
+  },
+  {
+    "name": "integer minimum and reference equality",
+    "out": "-9223372036854775808\ntrue\nfalse\ntrue\n",
+    "source": "copies-and-values/integer-minimum-and-reference-equality.lig",
+    "fixtures": []
+  },
+  {
+    "name": "escapes",
+    "out": "猫\t\"🚀\\\n",
+    "source": "copies-and-values/escapes.lig",
+    "fixtures": []
+  },
+  {
+    "name": "invalid Unicode escape",
+    "out": "",
+    "status": 1,
+    "diagnostic": "invalid Unicode",
+    "source": "copies-and-values/invalid-unicode-escape.lig",
+    "fixtures": []
+  },
+  {
+    "name": "print all basic types",
+    "out": "true\n[1, \"two\"]\n<function print>\n<People>\n",
+    "source": "copies-and-values/print-all-basic-types.lig",
+    "fixtures": []
+  },
+  {
+    "name": "string builtins",
+    "out": "true\n1\ndog dog\na//b/\nSS\nος\nx\ntrue\ntrue\n 猫!\n",
+    "source": "builtins/string-builtins.lig",
+    "fixtures": []
+  },
+  {
+    "name": "conversion builtins",
+    "out": "-31\nfalse\nfalse\n2.67\n1,234.50\n1e-5\n",
+    "source": "builtins/conversion-builtins.lig",
+    "fixtures": []
+  },
+  {
+    "name": "number and vector builtins",
+    "out": "5\n-3\n-2\n-3\n2.0\n2\n9\na\n5\n[1, 2, 3]\n犬猫\n[2, 3]\n",
+    "source": "builtins/number-and-vector-builtins.lig",
+    "fixtures": []
+  },
+  {
+    "name": "I/O and CLI builtins",
+    "out": "true\n[\"one\", \"two\"]\ntrue\ntrue\nab\n> input\nout[\"x\", \"y\"]\n",
+    "stdin": "input\r\n",
+    "args": [
+      "x",
+      "y"
+    ],
+    "status": 7,
+    "stderr": "err\n",
+    "source": "builtins/i-o-and-cli-builtins/main.lig",
+    "fixtures": [
+      {
+        "source": "builtins/i-o-and-cli-builtins/data.txt",
+        "name": "data.txt"
+      }
+    ]
+  },
+  {
+    "name": "deterministic random",
+    "out": "[58, 23, 1, 84, 72]\n0.7029218331588505\n",
+    "source": "builtins/deterministic-random.lig",
+    "fixtures": []
+  },
+  {
+    "name": "ranges and named arguments",
+    "out": "6\n[2, 3, 4, 9, 10]\nabc\n",
+    "source": "builtins/ranges-and-named-arguments.lig",
+    "fixtures": []
+  },
+  {
+    "name": "exit and destructor",
+    "out": "A\n",
+    "probe": true,
+    "source": "objects/exit-and-destructor.lig",
+    "fixtures": []
+  },
+  {
+    "name": "function identity across export boundary",
+    "out": "true\n",
+    "source": "imports/function-identity-across-export-boundary/main.lig",
+    "fixtures": [
+      {
+        "source": "imports/function-identity-across-export-boundary/functions.lig",
+        "name": "functions.lig"
+      }
+    ]
+  },
+  {
+    "name": "slots follow assignments and recursive frames",
+    "out": "10\n11\n10\n11\n10\n10\n10\n0\n1\n2\n",
+    "source": "assignment-and-scope/scope-slots.lig",
+    "fixtures": []
+  },
+  {
+    "name": "local slots shadow imported functions and variables",
+    "out": "1\n2\n1\n3\n1\n",
+    "source": "imports/slot-shadow/main.lig",
+    "fixtures": [
+      {
+        "source": "imports/slot-shadow/origin.lig",
+        "name": "origin.lig"
+      }
+    ]
+  }
+]
