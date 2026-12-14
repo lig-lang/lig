@@ -2,9 +2,8 @@ use super::*;
 
 impl Vm {
     pub(super) fn try_dot_loop(&mut self, frame: &mut Frame, dot: &syntax::DotLoop) -> bool {
-        // A method can assign to an instance field by name. A surrounding
-        // for can also make the accumulator name read-only.
-        if frame.receiver.is_some() || frame.iteration.iter().any(|(slot, _)| *slot == dot.target.slot) {
+        // A method can assign to an instance field by name.
+        if frame.receiver.is_some() {
             return false;
         }
 
@@ -35,20 +34,35 @@ impl Vm {
         let Some(right) = self.vectors[right].get(..count) else { return false; };
         let Ok(mut total) = self.lookup(frame, &dot.target) else { return false; };
         if total.numeric().is_none() { return false; }
+        if self.check_name_assignment(frame, &dot.target).is_err()
+            || dot.intermediate.as_ref().is_some_and(|name| self.check_name_assignment(frame, name).is_err())
+        {
+            return false;
+        }
+        let mut last_product = None;
         for ((_, left), (_, right)) in left.iter().zip(right) {
             // On overflow or incompatible values, the original loop reports
             // the Error at its original line and retains the original order.
-            let Some(next) = accumulate(total, left, right) else { return false; };
+            let Some((next, product)) = accumulate(total, left, right) else { return false; };
             total = next;
+            last_product = Some(product);
         }
-        self.assign(frame, Location::Name(&dot.target), total).is_ok()
+        // Commit only after success, so the fallback starts with untouched bindings.
+        let bindings = frame.local.as_mut().unwrap_or(&mut self.modules[frame.module].globals);
+        if let (Some(name), Some(product)) = (&dot.intermediate, last_product) {
+            bindings.set(name.slot, product);
+        }
+        bindings.set(dot.target.slot, total);
+        true
     }
 }
 
-fn accumulate(total: Value, left: &Value, right: &Value) -> Option<Value> {
+fn accumulate(total: Value, left: &Value, right: &Value) -> Option<(Value, Value)> {
     if let (Value::Int(total), Value::Int(left), Value::Int(right)) = (&total, left, right) {
-        return total.checked_add(left.checked_mul(*right)?).map(Value::Int);
+        let product = left.checked_mul(*right)?;
+        return Some((Value::Int(total.checked_add(product)?), Value::Int(product)));
     }
     let product = numeric_binary("*", left, right)?.ok()?;
-    numeric_binary("+", &total, &product)?.ok()
+    let sum = numeric_binary("+", &total, &product)?.ok()?;
+    Some((sum, product))
 }

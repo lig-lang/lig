@@ -28,8 +28,10 @@ cargo run --release --manifest-path rust/Cargo.toml -- examples/active-learning.
 | `a - b` | 要素ごとの差。 |
 | `a * k` / `k * a` | ベクトルのスカラー倍。 |
 | `a hadamard b` | 要素ごとの積。 |
+| `a dotprod b` | ベクトルの内積。 |
+| `matrix matmul v` | 行列とベクトルの積。 |
 
-両辺がベクトルの演算では要素数をそろえる。数値要素を格納順で計算し、結果は倍精度実数を要素とする新しいベクトルになる。内積と行列ベクトル積は `ml.lig` の `dot` と `matvec` を使う。
+要素ごとの演算や内積では、両辺のベクトルの要素数をそろえる。数値要素は格納順で計算する。`dotprod` と `matmul` は `ml.lig` の `dot` と `matvec` と同じ Rust の計算を使う。
 
 ```lig
 import "../stdlib/vector.lig"
@@ -38,4 +40,6 @@ weights = [0.5, 1.0]
 gradient = [0.5, -0.5]
 weights = weights - 0.5 * gradient
 print(weights) // [0.25, 1.25]
+print(weights dotprod [2, 4]) // 5.5
+print([[1, 2], [3, 4]] matmul weights) // [2.75, 5.75]
 ```

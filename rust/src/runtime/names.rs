@@ -55,6 +55,7 @@ impl Names {
                 Kind::For(name, values, body) => { self.symbol(name); self.expression(values); self.block(body); }
                 Kind::DotLoop(dot) => {
                     self.symbol(&mut dot.target);
+                    if let Some(name) = &mut dot.intermediate { self.symbol(name); }
                     self.symbol(&mut dot.left);
                     self.symbol(&mut dot.right);
                     if let syntax::DotBound::LeftLength(count) = &mut dot.bound { self.symbol(count); }

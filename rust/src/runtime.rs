@@ -634,14 +634,7 @@ impl Vm {
     fn assign(&mut self, frame: &mut Frame, location: Location<'_>, value: Value) -> Result<()> {
         match location {
             Location::Name(name) => {
-                if frame.iteration.iter().any(|(slot, _)| *slot == name.slot) {
-                    return Err(format!("iteration variable {} is read-only", name.text));
-                }
-                let bindings = frame.local.as_ref().unwrap_or(&self.modules[frame.module].globals);
-                if bindings.get(name.slot).is_none() {
-                    self.check_variable_name(frame.module, &name.text)?;
-                }
-                if name.builtin { return Err(format!("{:?} is reserved by a built-in function", name.text)); }
+                self.check_name_assignment(frame, name)?;
                 frame.local.as_mut().unwrap_or(&mut self.modules[frame.module].globals).set(name.slot, value);
             }
             Location::Field(id, name) => {
@@ -663,6 +656,18 @@ impl Vm {
                 } else { items.push((Some(name), value)); }
             }
         }
+        Ok(())
+    }
+
+    fn check_name_assignment(&self, frame: &Frame, name: &Symbol) -> Result<()> {
+        if frame.iteration.iter().any(|(slot, _)| *slot == name.slot) {
+            return Err(format!("iteration variable {} is read-only", name.text));
+        }
+        let bindings = frame.local.as_ref().unwrap_or(&self.modules[frame.module].globals);
+        if bindings.get(name.slot).is_none() {
+            self.check_variable_name(frame.module, &name.text)?;
+        }
+        if name.builtin { return Err(format!("{:?} is reserved by a built-in function", name.text)); }
         Ok(())
     }
 

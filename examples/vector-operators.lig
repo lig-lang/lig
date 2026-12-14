@@ -7,3 +7,5 @@ weights = weights - rate * gradient
 
 print(weights)
 print(weights hadamard [2.0, 3.0])
+print(weights dotprod [2, 4])
+print([[1, 2], [3, 4]] matmul weights)

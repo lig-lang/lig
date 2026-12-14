@@ -232,6 +232,7 @@ pub enum DotBound {
 #[derive(Clone)]
 pub struct DotLoop {
     pub target: Symbol,
+    pub intermediate: Option<Symbol>,
     pub left: Symbol,
     pub right: Symbol,
     pub bound: DotBound,

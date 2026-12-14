@@ -162,6 +162,15 @@ impl Emitter<'_> {
     fn dot_loop(&mut self, line: usize, dot: &DotLoop) -> fmt::Result {
         write!(self.out, "Stmt {{ line: {line}, kind: Kind::DotLoop(DotLoop {{ target: ")?;
         self.symbol(&dot.target)?;
+        self.out.push_str(", intermediate: ");
+        match &dot.intermediate {
+            Some(name) => {
+                self.out.push_str("Some(");
+                self.symbol(name)?;
+                self.out.write_char(')')?;
+            }
+            None => self.out.push_str("None"),
+        }
         self.out.push_str(", left: ");
         self.symbol(&dot.left)?;
         self.out.push_str(", right: ");

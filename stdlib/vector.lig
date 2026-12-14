@@ -12,3 +12,9 @@ export operator (num) * (vec) as (factor, values)
 
 export operator (vec) hadamard (vec) as (left, right)
     return mlhadamard(left, right)
+
+export operator (vec) dotprod (vec) as (left, right)
+    return mldot(left, right)
+
+export operator (vec) matmul (vec) as (matrix, vector)
+    return mlmatvec(matrix, vector)
