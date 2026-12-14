@@ -1,0 +1,74 @@
+export function shuffle(vec, num) as (values, seedvalue)
+    // Park–Miller with rejection sampling for a uniform index in each swap.
+    result = [0 .. count(values) - 1]
+    for i in [0 .. count(values) - 1]
+        result[i] = values[i]
+    space = 2147483646
+    state = floor(seedvalue) % space
+    if state < 0
+        state += space
+    state += 1
+    i = count(result) - 1
+    loop i > 0
+        size = i + 1
+        limit = space - space % size
+        state = state * 48271 % 2147483647
+        loop state - 1 >= limit
+            state = state * 48271 % 2147483647
+        j = (state - 1) % size
+        saved = result[i]
+        result[i] = result[j]
+        result[j] = saved
+        i -= 1
+    return result
+
+export function parsecsv(str) as (source)
+    text = replace(source, "\r\n", "\n")
+    // At most one record per physical line, even with quoted line breaks.
+    rows = [0 .. count(split(text, "\n")) - 1]
+    used = 0
+    row = []
+    field = ""
+    quote = "\""
+    state = 0
+    for ch in text
+        if state == 1
+            if ch == quote
+                state = 2
+            else
+                field += ch
+        else
+            if ch == quote
+                if state == 2
+                    field += quote
+                else
+                    if field != ""
+                        return ["ok": false, "reason": "unexpected quote in CSV field"]
+                state = 1
+            else
+                if ch == "," or ch == "\n"
+                    row = append(row, field)
+                    field = ""
+                    state = 0
+                    if ch == "\n"
+                        rows[used] = row
+                        used += 1
+                        row = []
+                else
+                    if state == 2
+                        return ["ok": false, "reason": "unexpected text after closing CSV quote"]
+                    field += ch
+    if state == 1
+        return ["ok": false, "reason": "unclosed CSV quote"]
+    if state == 2 or field != "" or count(row) > 0
+        rows[used] = append(row, field)
+        used += 1
+    if used == 0
+        return ["ok": true, "value": []]
+    return ["ok": true, "value": rows[0 .. used - 1]]
+
+export function readcsv(str) as (path)
+    file = readfile(path)
+    if not file["ok"]
+        return file
+    return parsecsv(file["value"])
