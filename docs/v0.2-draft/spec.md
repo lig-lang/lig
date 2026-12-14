@@ -165,11 +165,13 @@ if 0 //これは許可されていない
 
 ```lig
 object Hero {
-    public:
+
+
+    public: //これは変数の
         hp                        // 外から読んだり書いたりできる箱。
 
     function Hero(num) as (initial)
-        hp = initial              // 作られた Hero の箱に書く。
+        hp = initial              
 
     function damage(num) as (amount)
         hp -= amount
@@ -187,20 +189,16 @@ object Mage {
     public:
         hp                        // 外から読んだり書いたりできる箱。
 
-    function Hero(num) as (initial)
-        hp = initial              // 作られた Hero の箱に書く。
+    function Mage(num) as (initial)
+        hp = initial             
 
-    function damage(num) as (amount)//↓のオーバーライドでこの関数は外からは呼べない。（中からはsuper.damageで呼べる）
+    function damage(num) as (amount)//↓のオーバーライドのせいで、この関数は外からは呼べなくなった。（中からはsuper.damageで呼べる）
         hp -= amount
 
     @override
     function damage(num) as (amount)
         super.damage(amount / 2)  // ↑の damage() を使う。
 }
-
-
-
-
 */
 
 mage := Mage(100)                 // Mage のインスタンスを作り、固有の名前 mage を定義する。
@@ -226,10 +224,7 @@ print(mage2.hp)                   // 95
 ```
 
 ```lig
-// この例では、Mage は Hero のコンストラクタを使い、damage は外から呼べると仮定した。
-// 検討中：コンストラクタを引き継ぐ条件、メソッドの公開範囲、
 // private の箱を継承先から見られるか、@override の必須条件。
-// 検討中：インスタンスを受ける引数の型と書き方、
 // 箱やベクトルに別のインスタンスが入る場合に objcopy がどこまで複製するか。
 // 検討中：デストラクタ ~Hero をいつ呼ぶか。
 ```
