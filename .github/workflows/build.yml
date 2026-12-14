@@ -126,3 +126,10 @@ jobs:
           grep -F 'no matching function original' "$sample_dir/private-overload.err"
           grep -F '"f" is reserved' "$sample_dir/parameter.err"
           grep -F '"plus" is reserved' "$sample_dir/iteration.err"
+      - name: Check variable slots after shadowing and during recursion
+        shell: bash
+        run: |
+          set -euo pipefail
+          actual="$(timeout 15 rust/target/debug/lig examples/scope-slots.lig)"
+          printf '%s\n' "$actual"
+          test "$actual" = $'10\n11\n10\n11\n10\n10\n10\n0\n1\n2'
