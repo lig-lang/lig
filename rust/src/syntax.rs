@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::{collections::HashSet, rc::Rc};
 
 pub type Result<T> = std::result::Result<T, String>;
 
@@ -170,19 +170,30 @@ pub fn lex(source: &str) -> Result<Vec<Line>> {
 }
 
 #[derive(Clone)]
+pub struct Symbol {
+    pub text: String,
+    pub slot: usize,
+    pub builtin: bool,
+}
+
+impl From<String> for Symbol {
+    fn from(text: String) -> Self { Self { text, slot: usize::MAX, builtin: false } }
+}
+
+#[derive(Clone)]
 pub enum Expr {
     Literal(Token),
     Bool(bool),
-    Name(String),
+    Name(Symbol),
     Vec(Vec<(Option<Expr>, Expr)>),
     Get(Box<Expr>, Box<Expr>),
     Field(Box<Expr>, String),
     Call(Box<Expr>, Vec<(Option<Expr>, Expr)>),
     Range(Box<Expr>, Box<Expr>),
     Expand(Box<Expr>),
-    Unary(String, Box<Expr>),
-    Binary(String, Box<Expr>, Box<Expr>),
-    Compare(Box<Expr>, Vec<(String, Expr)>),
+    Unary(Symbol, Box<Expr>),
+    Binary(Symbol, Box<Expr>, Box<Expr>),
+    Compare(Box<Expr>, Vec<(Symbol, Expr)>),
 }
 
 #[derive(Clone)]
@@ -190,6 +201,7 @@ pub struct Function {
     pub name: String,
     pub types: Vec<String>,
     pub params: Vec<String>,
+    pub param_slots: Vec<usize>,
     pub body: Vec<Stmt>,
     pub line: usize,
     pub public: bool,
@@ -208,7 +220,7 @@ pub struct Class {
     pub name: String,
     pub parent: Option<String>,
     pub fields: Vec<Field>,
-    pub methods: Vec<Function>,
+    pub methods: Vec<Rc<Function>>,
 }
 
 #[derive(Clone)]
@@ -218,7 +230,7 @@ pub enum Kind {
     Return(Option<Expr>),
     If(Expr, Vec<Stmt>, Vec<Stmt>),
     Loop(Expr, Vec<Stmt>),
-    For(String, Expr, Vec<Stmt>),
+    For(Symbol, Expr, Vec<Stmt>),
 }
 
 #[derive(Clone)]
@@ -226,7 +238,7 @@ pub struct Stmt { pub line: usize, pub kind: Kind }
 
 pub struct Program {
     pub body: Vec<Stmt>,
-    pub functions: Vec<(Function, bool)>,
+    pub functions: Vec<(Rc<Function>, bool)>,
     pub classes: Vec<(Class, bool)>,
     pub special: Vec<(String, Vec<Expr>, Expr, usize)>,
 }
@@ -305,11 +317,11 @@ impl<'a> Cursor<'a> {
                     Expr::Literal(Token::Int(i64::MIN))
                 } else {
                     let power = if s == "not" { 3 } else { 8 };
-                    Expr::Unary(s, Box::new(self.expr(power)?))
+                    Expr::Unary(s.into(), Box::new(self.expr(power)?))
                 }
             }
             Token::MinimumMagnitude => return Err("integer out of range".into()),
-            Token::Word(s) if s.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_') => Expr::Name(s),
+            Token::Word(s) if s.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_') => Expr::Name(s.into()),
             Token::Word(s) => return Err(format!("unexpected {s:?} in expression")),
             other => Expr::Literal(other),
         };
@@ -335,7 +347,7 @@ impl<'a> Cursor<'a> {
                 }
                 op if self.ops.postfix.contains(op) => {
                     self.pos += 1;
-                    left = Expr::Unary(op.to_string(), Box::new(left));
+                    left = Expr::Unary(op.to_string().into(), Box::new(left));
                     continue;
                 }
                 _ => {}
@@ -344,14 +356,14 @@ impl<'a> Cursor<'a> {
             self.pos += 1;
             let right = self.expr(if op == "^" { power } else { power + 1 })?;
             if power == 4 {
-                let mut chain = vec![(op.to_string(), right)];
+                let mut chain = vec![(op.to_string().into(), right)];
                 while let Some(next) = self.peek().filter(|op| self.ops.precedence(op) == Some(4)) {
                     self.pos += 1;
-                    chain.push((next.to_string(), self.expr(5)?));
+                    chain.push((next.to_string().into(), self.expr(5)?));
                 }
                 left = Expr::Compare(Box::new(left), chain);
             } else {
-                left = Expr::Binary(op.to_string(), Box::new(left), Box::new(right));
+                left = Expr::Binary(op.to_string().into(), Box::new(left), Box::new(right));
             }
         }
         Ok(left)
@@ -443,7 +455,7 @@ pub fn parse(lines: &[Line], ops: &Ops) -> Result<Program> {
                 Some("function") => {
                     let function = p.function(&mut c, &line, true, false)?;
                     if function.name.starts_with('~') { return Err("destructor must be inside an object".into()); }
-                    program.functions.push((function, export));
+                    program.functions.push((Rc::new(function), export));
                 }
                 Some("operator" | "comparison") => {
                     let (name, _, _) = operator_header(&line.tokens)?.ok_or("expected operator")?;
@@ -451,20 +463,20 @@ pub fn parse(lines: &[Line], ops: &Ops) -> Result<Program> {
                     let mut types = if c.at("(") { c.names()? } else { Vec::new() };
                     c.pos += 1;
                     if c.at("(") { types.extend(c.names()?); }
-                    program.functions.push((p.function_tail(&mut c, &line, name, types, true, false)?, export));
+                    program.functions.push((Rc::new(p.function_tail(&mut c, &line, name, types, true, false)?), export));
                 }
                 Some("object") => program.classes.push((p.class(&mut c, &line)?, export)),
                 _ => {
                     let stmt = p.statement(&mut c, &line, export)?;
                     if let Kind::Set(Expr::Call(callee, args), op, value, exported) = &stmt.kind {
                         let Expr::Name(name) = callee.as_ref() else { return Err("expected a function name in a one-value definition".into()); };
-                        if op != "=" || *exported || !program.functions.iter().any(|(f, _)| f.name == *name) {
+                        if op != "=" || *exported || !program.functions.iter().any(|(f, _)| f.name == name.text) {
                             return Err("one-value definition must follow its function in this file".into());
                         }
                         let args = args.iter().map(|(key, argument)| {
                             if key.is_none() { Ok(argument.clone()) } else { Err("one-value definitions take positional arguments") }
                         }).collect::<std::result::Result<Vec<_>, _>>()?;
-                        program.special.push((name.clone(), args, value.clone(), line.number));
+                        program.special.push((name.text.clone(), args, value.clone(), line.number));
                     } else {
                         program.body.push(stmt);
                     }
@@ -520,7 +532,7 @@ impl Parser<'_> {
                 c.expect("in")?;
                 let values = c.expr(0)?;
                 c.end()?;
-                Kind::For(name, values, self.block(line.indent)?)
+                Kind::For(name.into(), values, self.block(line.indent)?)
             }
             Some("return") if !export => {
                 c.pos += 1;
@@ -557,7 +569,7 @@ impl Parser<'_> {
             types.iter().any(|t| !is_type(t)) {
             return Err("invalid function signature".into());
         }
-        Ok(Function { name, types, params, body: self.block(line.indent)?, line: line.number, public, override_ })
+        Ok(Function { name, types, params, param_slots: Vec::new(), body: self.block(line.indent)?, line: line.number, public, override_ })
     }
 
     fn class(&mut self, c: &mut Cursor<'_>, line: &Line) -> Result<Class> {
@@ -589,7 +601,7 @@ impl Parser<'_> {
                 if method.name.starts_with('~') && method.name[1..] != class.name {
                     return Err("destructor name must match the object".into());
                 }
-                class.methods.push(method);
+                class.methods.push(Rc::new(method));
                 override_ = false;
             } else {
                 let kind = m.name()?;

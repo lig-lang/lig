@@ -635,5 +635,22 @@
         "name": "functions.lig"
       }
     ]
+  },
+  {
+    "name": "slots follow assignments and recursive frames",
+    "out": "10\n11\n10\n11\n10\n10\n10\n0\n1\n2\n",
+    "source": "assignment-and-scope/scope-slots.lig",
+    "fixtures": []
+  },
+  {
+    "name": "local slots shadow imported functions and variables",
+    "out": "1\n2\n1\n3\n1\n",
+    "source": "imports/slot-shadow/main.lig",
+    "fixtures": [
+      {
+        "source": "imports/slot-shadow/origin.lig",
+        "name": "origin.lig"
+      }
+    ]
   }
 ]

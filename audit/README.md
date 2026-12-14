@@ -105,6 +105,8 @@ python3 audit/run.py rust/target/debug/lig audit/cases.json
 | [ranges and named arguments](samples/builtins/ranges-and-named-arguments.lig) | 正常終了 |
 | [exit and destructor](samples/objects/exit-and-destructor.lig) | 境界の確認 |
 | [function identity across export boundary](samples/imports/function-identity-across-export-boundary/main.lig) | 正常終了 |
+| [slots follow assignments and recursive frames](samples/assignment-and-scope/scope-slots.lig) | 正常終了 |
+| [local slots shadow imported functions and variables](samples/imports/slot-shadow/main.lig) | 正常終了 |
 
 ## CPython との速度比較
 

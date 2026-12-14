@@ -9,9 +9,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
       - run: rustup toolchain install stable --profile minimal
       - run: timeout 300 cargo +stable build --manifest-path rust/Cargo.toml
       - run: python3 audit/run.py rust/target/debug/lig audit/cases.json
       - run: rustc +stable --version
       - run: timeout 300 cargo +stable build --release --manifest-path rust/Cargo.toml
-      - run: timeout 180 python3 audit/bench/compare.py rust/target/release/lig
+      - name: Build the previous interpreter
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/lig-before" 81aadbccc89d9a10a115039162c569bbf67cc5cc
+          timeout 300 cargo +stable build --release --manifest-path "$RUNNER_TEMP/lig-before/rust/Cargo.toml"
+      - run: timeout 180 python3 audit/bench/compare.py rust/target/release/lig "$RUNNER_TEMP/lig-before/rust/target/release/lig"

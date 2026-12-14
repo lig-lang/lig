@@ -1,0 +1,5 @@
+export items = [1]
+export function f()
+    return items[0]
+export function origin_value()
+    return items[0]

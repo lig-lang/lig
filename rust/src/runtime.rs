@@ -1,6 +1,8 @@
 mod builtins;
+mod names;
 
-use crate::syntax::{self, Class, Expr, Function, Kind, Ops, Program, Result, Stmt, Token};
+use crate::syntax::{self, Class, Expr, Function, Kind, Ops, Program, Result, Stmt, Symbol, Token};
+use names::{Bindings, Names};
 use std::{
     cmp::Ordering,
     collections::{HashMap, HashSet},
@@ -13,11 +15,12 @@ use std::{
 type ModuleId = usize;
 type ClassId = (ModuleId, usize);
 type Entries = Vec<(Option<String>, Value)>;
+type Overload = (Rc<Function>, bool);
 
 #[derive(Clone, PartialEq)]
 enum Callable {
     Builtin(String),
-    Function(ModuleId, String, bool),
+    Function(ModuleId, usize, bool),
     Class(ClassId),
     Method(usize, ClassId, String),
     Parent(usize, ClassId),
@@ -59,13 +62,23 @@ impl Value {
 
 struct Module {
     path: PathBuf,
-    imports: Vec<ModuleId>,
+    imported_names: Vec<Option<ModuleId>>,
     exports: HashSet<String>,
-    globals: HashMap<String, Value>,
+    globals: Bindings,
     program: Program,
     operators: Vec<(String, String, bool)>,
-    functions: HashMap<String, Vec<Rc<Function>>>,
-    special: HashMap<String, Vec<(Vec<Value>, Value)>>,
+    functions: Vec<Vec<Overload>>,
+    special: HashMap<usize, Vec<(Vec<Value>, Value)>>,
+}
+
+impl Module {
+    fn overloads(&self, slot: usize) -> &[Overload] {
+        self.functions.get(slot).map(Vec::as_slice).unwrap_or_default()
+    }
+
+    fn imported_from(&self, slot: usize) -> Option<ModuleId> {
+        self.imported_names.get(slot).copied().flatten()
+    }
 }
 
 struct Instance {
@@ -75,13 +88,13 @@ struct Instance {
 
 struct Frame {
     module: ModuleId,
-    local: Option<HashMap<String, Value>>,
+    local: Option<Bindings>,
     receiver: Option<(usize, ClassId)>,
-    iteration: Vec<(String, Value)>,
+    iteration: Vec<(usize, Value)>,
 }
 
-enum Location {
-    Name(String),
+enum Location<'a> {
+    Name(&'a Symbol),
     Element(usize, Index),
     Field(usize, String),
 }
@@ -102,6 +115,7 @@ enum Flow { Next, Return(Value) }
 
 #[derive(Default)]
 struct Vm {
+    names: Names,
     modules: Vec<Module>,
     seen: HashMap<PathBuf, ModuleId>,
     loading: Vec<PathBuf>,
@@ -168,38 +182,45 @@ impl Vm {
                 }
             }
         }
-        let program = syntax::parse(&lines, &ops).map_err(annotate)?;
+        let mut program = syntax::parse(&lines, &ops).map_err(annotate)?;
+        self.names.prepare(&mut program);
         let mut exports = HashSet::new();
-        let mut functions: HashMap<String, Vec<Rc<Function>>> = HashMap::new();
+        let mut functions: Vec<Vec<Overload>> = Vec::new();
+        let mut definitions = HashSet::new();
         for (f, export) in &program.functions {
-            let overloads = functions.entry(f.name.clone()).or_default();
-            if let Some(previous) = overloads.iter().find(|candidate| candidate.types == f.types) {
+            let slot = self.names.intern(&f.name);
+            if functions.len() <= slot { functions.resize_with(slot + 1, Vec::new); }
+            let overloads = &mut functions[slot];
+            if let Some((previous, _)) = overloads.iter().find(|(candidate, _)| candidate.types == f.types) {
                 return Err(annotate(format!("duplicate {} ({:?}) (lines {} and {})", f.name, f.types, previous.line, f.line)));
             }
-            overloads.push(Rc::new(f.clone()));
+            overloads.push((f.clone(), *export));
+            definitions.insert(f.name.clone());
             if *export { exports.insert(f.name.clone()); }
         }
-        let mut seen_classes = HashSet::new();
         for (class, export) in &program.classes {
-            if functions.contains_key(&class.name) || !seen_classes.insert(class.name.clone()) {
+            self.names.intern(&class.name);
+            if !definitions.insert(class.name.clone()) {
                 return Err(annotate(format!("duplicate definition of {}", class.name)));
             }
             if *export { exports.insert(class.name.clone()); }
         }
         for stmt in &program.body {
-            if let Kind::Set(Expr::Name(name), _, _, true) = &stmt.kind { exports.insert(name.clone()); }
+            if let Kind::Set(Expr::Name(name), _, _, true) = &stmt.kind { exports.insert(name.text.clone()); }
         }
-        let mut imported_names = HashSet::new();
+        let mut imported_names = Vec::new();
         for &dep in &imports {
             for name in &self.modules[dep].exports {
-                if !imported_names.insert(name) {
+                let slot = self.names.intern(name);
+                if imported_names.len() <= slot { imported_names.resize(slot + 1, None); }
+                if imported_names[slot].replace(dep).is_some() {
                     return Err(annotate(format!("{} is exported by more than one imported file", name)));
                 }
             }
         }
         let i = self.modules.len();
         self.seen.insert(path.clone(), i);
-        self.modules.push(Module { path, imports, exports, program, globals: HashMap::new(), operators: all, functions, special: HashMap::new() });
+        self.modules.push(Module { path, imported_names, exports, program, globals: Bindings::default(), operators: all, functions, special: HashMap::new() });
         Ok(i)
     }
 
@@ -224,11 +245,12 @@ impl Vm {
                 let args = args.iter().map(|e| self.literal(e)).collect::<Result<Vec<_>>>()
                     .map_err(|e| self.at(module, line, e))?;
                 let value = self.literal(&value).map_err(|e| self.at(module, line, e))?;
-                let overloads = &self.modules[module].functions[&name];
-                if !overloads.iter().any(|f| matches_args(f, &args)) {
+                let slot = self.names.slot(&name).expect("registered function");
+                let overloads = self.modules[module].overloads(slot);
+                if !overloads.iter().any(|(f, _)| matches_args(f, &args)) {
                     return Err(self.at(module, line, format!("no matching function signature for {name}")));
                 }
-                let entries = self.modules[module].special.entry(name).or_default();
+                let entries = self.modules[module].special.entry(slot).or_default();
                 if entries.iter().any(|(key, _)| same_args(key, &args)) {
                     return Err(self.at(module, line, "duplicate one-value definition".into()));
                 }
@@ -246,7 +268,7 @@ impl Vm {
 
     fn check_variable_name(&self, module: ModuleId, name: &str) -> Result<()> {
         let module = &self.modules[module];
-        if module.functions.contains_key(name)
+        if self.names.slot(name).is_some_and(|slot| !module.overloads(slot).is_empty())
             || module.program.classes.iter().any(|(class, _)| class.name == name)
             || syntax::is_type(name)
         {
@@ -267,7 +289,7 @@ impl Vm {
         for statement in statements {
             match &statement.kind {
                 Kind::For(name, _, body) => {
-                    self.check_variable_name(module, name)
+                    self.check_variable_name(module, &name.text)
                         .map_err(|err| self.at(module, statement.line, err))?;
                     self.check_loop_names(module, body)?;
                 }
@@ -293,7 +315,10 @@ impl Vm {
     fn parent(&self, id: ClassId) -> Result<Option<ClassId>> {
         let Some(name) = &self.class(id).parent else { return Ok(None); };
         self.class_local(id.0, name, false)
-            .or_else(|| self.modules[id.0].imports.iter().find_map(|&dep| self.class_local(dep, name, true)))
+            .or_else(|| {
+                let module = self.modules[id.0].imported_from(self.names.slot(name)?)?;
+                self.class_local(module, name, true)
+            })
             .map(Some).ok_or_else(|| format!("unknown parent object {name}"))
     }
 
@@ -345,7 +370,7 @@ impl Vm {
                 let object = self.class(owner);
                 let name = format!("~{}", object.name);
                 if let Some(f) = object.methods.iter().find(|f| f.name == name).cloned() {
-                    self.invoke(owner.0, Rc::new(f), Vec::new(), Some((instance, owner)))?;
+                    self.invoke(owner.0, f, Vec::new(), Some((instance, owner)))?;
                 }
                 class = self.parent(owner)?;
             }
@@ -374,7 +399,7 @@ impl Vm {
         match expr {
             Expr::Literal(t) => literal_token(t),
             Expr::Bool(b) => Ok(Value::Bool(*b)),
-            Expr::Unary(op, value) if op == "-" || op == "+" => unary_number(op, self.literal(value)?),
+            Expr::Unary(op, value) if op.text == "-" || op.text == "+" => unary_number(&op.text, self.literal(value)?),
             Expr::Vec(items) => {
                 let mut data = Vec::new();
                 for (key, value) in items {
@@ -387,38 +412,38 @@ impl Vm {
         }
     }
 
-    fn lookup_local(&self, module: ModuleId, name: &str, exported_only: bool) -> Option<Value> {
+    fn lookup_local(&self, module: ModuleId, name: &Symbol, exported_only: bool) -> Option<Value> {
         let m = &self.modules[module];
-        if exported_only && !m.exports.contains(name) { return None; }
-        m.globals.get(name).cloned()
-            .or_else(|| m.functions.contains_key(name).then(|| Value::Call(Callable::Function(module, name.into(), exported_only))))
-            .or_else(|| self.class_local(module, name, exported_only).map(|id| Value::Call(Callable::Class(id))))
+        m.globals.get(name.slot).cloned()
+            .or_else(|| (!m.overloads(name.slot).is_empty()).then(|| Value::Call(Callable::Function(module, name.slot, exported_only))))
+            .or_else(|| self.class_local(module, &name.text, exported_only).map(|id| Value::Call(Callable::Class(id))))
     }
 
-    fn lookup(&self, frame: &Frame, name: &str) -> Result<Value> {
-        if let Some((_, value)) = frame.iteration.iter().rev().find(|(key, _)| key == name) {
+    fn lookup(&self, frame: &Frame, name: &Symbol) -> Result<Value> {
+        if let Some((_, value)) = frame.iteration.iter().rev().find(|(slot, _)| *slot == name.slot) {
             return Ok(value.clone());
         }
-        if let Some(value) = frame.local.as_ref().and_then(|values| values.get(name)) {
+        if let Some(value) = frame.local.as_ref().and_then(|values| values.get(name.slot)) {
             return Ok(value.clone());
         }
+        let text = &name.text;
         if let Some((instance, owner)) = frame.receiver {
-            if name == "super" {
+            if text == "super" {
                 let parent = self.parent(owner)?.ok_or("super has no parent")?;
                 return Ok(Value::Call(Callable::Parent(instance, parent)));
             }
             let object = &self.objects[instance];
-            if object.fields.contains_key(name) { return self.read_field(frame, instance, name); }
-            if self.has_method(frame, object.class, name)? {
-                return Ok(Value::Call(Callable::Method(instance, object.class, name.into())));
+            if object.fields.contains_key(text) { return self.read_field(frame, instance, text); }
+            if self.has_method(frame, object.class, text)? {
+                return Ok(Value::Call(Callable::Method(instance, object.class, text.clone())));
             }
         }
         if let Some(value) = self.lookup_local(frame.module, name, false) { return Ok(value); }
-        for &dep in &self.modules[frame.module].imports {
+        if let Some(dep) = self.modules[frame.module].imported_from(name.slot) {
             if let Some(value) = self.lookup_local(dep, name, true) { return Ok(value); }
         }
-        if BUILTINS.contains(&name) { return Ok(Value::Call(Callable::Builtin(name.into()))); }
-        Err(format!("{name:?} is not defined"))
+        if name.builtin { return Ok(Value::Call(Callable::Builtin(text.clone()))); }
+        Err(format!("{text:?} is not defined"))
     }
 
     fn has_method(&self, frame: &Frame, mut class: ClassId, name: &str) -> Result<bool> {
@@ -440,7 +465,7 @@ impl Vm {
             let definition = self.class(class);
             for f in definition.methods.iter().filter(|f| f.name == name && f.name != definition.name && !f.name.starts_with('~')) {
                 if let Some(values) = bind(f, args) {
-                    return Ok(Some((class, Rc::new(f.clone()), values)));
+                    return Ok(Some((class, f.clone(), values)));
                 }
             }
             let Some(parent) = self.parent(class)? else { return Ok(None); };
@@ -473,7 +498,10 @@ impl Vm {
                 let location = self.location(frame, target)?;
                 let old = if op == "=" { None } else { Some(self.read_location(frame, &location)?) };
                 let value = self.value(frame, expression)?;
-                let value = if let Some(old) = old { self.binary(frame, &op[..1], old, value)? } else { value };
+                let value = if let Some(old) = old {
+                    let op = &op[..1];
+                    self.binary(frame, op, self.names.slot(op), old, value)?
+                } else { value };
                 self.assign(frame, location, value)?;
             }
             Kind::Expression(expr) => { self.eval(frame, expr)?; }
@@ -494,7 +522,7 @@ impl Vm {
                     _ => return Err("for needs a vec or str".into()),
                 };
                 for value in values {
-                    frame.iteration.push((name.clone(), value));
+                    frame.iteration.push((name.slot, value));
                     let result = self.block(frame, body);
                     frame.iteration.pop();
                     if let Flow::Return(value) = result? { return Ok(Flow::Return(value)); }
@@ -504,15 +532,15 @@ impl Vm {
         Ok(Flow::Next)
     }
 
-    fn location(&mut self, frame: &mut Frame, target: &Expr) -> Result<Location> {
+    fn location<'a>(&mut self, frame: &mut Frame, target: &'a Expr) -> Result<Location<'a>> {
         match target {
             Expr::Name(name) => {
                 if let Some((instance, _)) = frame.receiver {
-                    if self.objects[instance].fields.contains_key(name) {
-                        return Ok(Location::Field(instance, name.clone()));
+                    if self.objects[instance].fields.contains_key(&name.text) {
+                        return Ok(Location::Field(instance, name.text.clone()));
                     }
                 }
-                Ok(Location::Name(name.clone()))
+                Ok(Location::Name(name))
             }
             Expr::Get(base, index) => {
                 let Value::Vec(id) = self.value(frame, base)? else { return Err("element assignment needs a vec".into()); };
@@ -526,7 +554,7 @@ impl Vm {
         }
     }
 
-    fn read_location(&self, frame: &Frame, location: &Location) -> Result<Value> {
+    fn read_location(&self, frame: &Frame, location: &Location<'_>) -> Result<Value> {
         match location {
             Location::Name(name) => self.lookup(frame, name),
             Location::Field(id, name) => self.read_field(frame, *id, name),
@@ -534,17 +562,18 @@ impl Vm {
         }
     }
 
-    fn assign(&mut self, frame: &mut Frame, location: Location, value: Value) -> Result<()> {
+    fn assign(&mut self, frame: &mut Frame, location: Location<'_>, value: Value) -> Result<()> {
         match location {
             Location::Name(name) => {
-                if frame.iteration.iter().any(|(key, _)| key == &name) {
-                    return Err(format!("iteration variable {name} is read-only"));
+                if frame.iteration.iter().any(|(slot, _)| *slot == name.slot) {
+                    return Err(format!("iteration variable {} is read-only", name.text));
                 }
-                self.check_variable_name(frame.module, &name)?;
-                if BUILTINS.contains(&name.as_str()) {
-                    return Err(format!("{name:?} is reserved by a built-in function"));
+                let bindings = frame.local.as_ref().unwrap_or(&self.modules[frame.module].globals);
+                if bindings.get(name.slot).is_none() {
+                    self.check_variable_name(frame.module, &name.text)?;
                 }
-                frame.local.as_mut().unwrap_or(&mut self.modules[frame.module].globals).insert(name, value);
+                if name.builtin { return Err(format!("{:?} is reserved by a built-in function", name.text)); }
+                frame.local.as_mut().unwrap_or(&mut self.modules[frame.module].globals).set(name.slot, value);
             }
             Location::Field(id, name) => {
                 self.field_access(frame, id, &name)?;
@@ -661,27 +690,27 @@ impl Vm {
             }
             Expr::Unary(op, operand) => {
                 let value = self.value(frame, operand)?;
-                match op.as_str() {
+                match op.text.as_str() {
                     "not" => Ok(Value::Bool(!value.boolean()?)),
-                    "+" | "-" if value.numeric().is_some() => unary_number(op, value),
-                    _ => self.custom(frame, op, vec![value]),
+                    "+" | "-" if value.numeric().is_some() => unary_number(&op.text, value),
+                    _ => self.custom(frame, &op.text, Some(op.slot), vec![value]),
                 }
             }
             Expr::Binary(op, a, b) => {
                 let left = self.value(frame, a)?;
-                if op == "and" || op == "or" {
+                if op.text == "and" || op.text == "or" {
                     let truth = left.boolean()?;
-                    if truth == (op == "or") { return Ok(Value::Bool(truth)); }
+                    if truth == (op.text == "or") { return Ok(Value::Bool(truth)); }
                     return Ok(Value::Bool(self.value(frame, b)?.boolean()?));
                 }
                 let right = self.value(frame, b)?;
-                self.binary(frame, op, left, right)
+                self.binary(frame, &op.text, Some(op.slot), left, right)
             }
             Expr::Compare(first, tests) => {
                 let mut left = self.value(frame, first)?;
                 for (op, expr) in tests {
                     let right = self.value(frame, expr)?;
-                    if !self.binary(frame, op, left, right.clone())?.boolean()? { return Ok(Value::Bool(false)); }
+                    if !self.binary(frame, &op.text, Some(op.slot), left, right.clone())?.boolean()? { return Ok(Value::Bool(false)); }
                     left = right;
                 }
                 Ok(Value::Bool(true))
@@ -689,24 +718,23 @@ impl Vm {
         }
     }
 
-    fn find_function(&self, module: ModuleId, name: &str, values: &[Value]) -> Option<Rc<Function>> {
-        self.modules[module].functions.get(name)?.iter().find(|f| matches_args(f, values)).cloned()
-    }
-
-    fn custom(&mut self, frame: &Frame, name: &str, args: Vec<Value>) -> Result<Value> {
+    fn custom(&mut self, frame: &Frame, name: &str, slot: Option<usize>, args: Vec<Value>) -> Result<Value> {
         let module = frame.module;
-        if let Some(f) = self.find_function(module, name, &args) { return self.invoke(module, f, args, None); }
-        for &dep in &self.modules[module].imports {
-            if let Some((f, _)) = self.modules[dep].program.functions.iter()
-                .find(|(f, exported)| *exported && f.name == name && matches_args(f, &args))
-            {
-                return self.invoke(dep, Rc::new(f.clone()), args, None);
+        if let Some(slot) = slot {
+            let sources = std::iter::once((module, false))
+                .chain(self.modules[module].imported_from(slot).map(|dep| (dep, true)));
+            for (source, exported_only) in sources {
+                if let Some((f, _)) = self.modules[source].overloads(slot).iter()
+                    .find(|(f, export)| (!exported_only || *export) && matches_args(f, &args))
+                {
+                    return self.invoke(source, f.clone(), args, None);
+                }
             }
         }
         Err(format!("no matching definition for {name}"))
     }
 
-    fn binary(&mut self, frame: &Frame, name: &str, left: Value, right: Value) -> Result<Value> {
+    fn binary(&mut self, frame: &Frame, name: &str, slot: Option<usize>, left: Value, right: Value) -> Result<Value> {
         if name == "==" || name == "!=" {
             return Ok(Value::Bool(equal(&left, &right) == (name == "==")));
         }
@@ -731,7 +759,7 @@ impl Vm {
             }
             _ => {}
         }
-        self.custom(frame, name, vec![left, right])
+        self.custom(frame, name, slot, vec![left, right])
     }
 
     fn call(&mut self, frame: &Frame, target: Value, args: Entries) -> Result<Value> {
@@ -743,27 +771,23 @@ impl Vm {
         }
         match target {
             Callable::Builtin(name) => self.builtin(frame, &name, args),
-            Callable::Function(module, name, exported_only) => {
-                let mut modules = vec![(module, exported_only)];
-                if !exported_only {
-                    modules.extend(self.modules[module].imports.iter().map(|&dep| (dep, true)));
-                }
-                for (source, exported_only) in modules {
-                    let definitions = self.modules[source].program.functions.iter().filter(|(f, exported)| {
-                        f.name == name && (!exported_only || *exported)
-                    });
-                    for (f, _) in definitions {
+            Callable::Function(module, slot, exported_only) => {
+                let imported = if exported_only { None } else { self.modules[module].imported_from(slot) };
+                let sources = std::iter::once((module, exported_only)).chain(imported.map(|dep| (dep, true)));
+                for (source, exported_only) in sources {
+                    for (f, exported) in self.modules[source].overloads(slot) {
+                        if exported_only && !exported { continue; }
                         let Some(values) = bind(f, &args) else { continue; };
                         if !named {
-                            if let Some(value) = self.modules[source].special.get(&name)
+                            if let Some(value) = self.modules[source].special.get(&slot)
                                 .and_then(|defs| defs.iter().find(|(key, _)| same_args(key, &values)).map(|(_, v)| v.clone())) {
                                 return Ok(value);
                             }
                         }
-                        return self.invoke(source, Rc::new(f.clone()), values, None);
+                        return self.invoke(source, f.clone(), values, None);
                     }
                 }
-                Err(format!("no matching function {name}"))
+                Err(format!("no matching function {}", self.names.text(slot)))
             }
             Callable::Class(class) => {
                 let mut id = Some(class);
@@ -774,7 +798,7 @@ impl Vm {
                     for f in definition.methods.iter().filter(|f| f.name == definition.name) {
                         has_constructor = true;
                         if let Some(values) = bind(f, &args) {
-                            constructor = Some((owner, Rc::new(f.clone()), values));
+                            constructor = Some((owner, f.clone(), values));
                             break;
                         }
                     }
@@ -803,7 +827,8 @@ impl Vm {
 
     fn invoke(&mut self, module: ModuleId, function: Rc<Function>, args: Vec<Value>, receiver: Option<(usize, ClassId)>) -> Result<Value> {
         if self.call_depth == 2048 { return Err("call depth limit exceeded".into()); }
-        let locals = function.params.iter().cloned().zip(args).collect();
+        let mut locals = Bindings::default();
+        for (&slot, value) in function.param_slots.iter().zip(args) { locals.set(slot, value); }
         let mut frame = Frame { module, local: Some(locals), receiver, iteration: Vec::new() };
         self.call_depth += 1;
         let result = self.block(&mut frame, &function.body);
@@ -835,7 +860,8 @@ impl Vm {
                 format!("[{elements}]")
             }
             Value::Obj(id) => format!("<{}>", self.class(self.objects[*id].class).name),
-            Value::Call(Callable::Builtin(name) | Callable::Function(_, name, _) | Callable::Method(_, _, name)) => format!("<function {name}>"),
+            Value::Call(Callable::Builtin(name) | Callable::Method(_, _, name)) => format!("<function {name}>"),
+            Value::Call(Callable::Function(_, slot, _)) => format!("<function {}>", self.names.text(*slot)),
             Value::Call(Callable::Class(id)) => format!("<object {}>", self.class(*id).name),
             Value::Call(Callable::Parent(..)) => "<super>".into(),
             Value::Void => String::new(),
@@ -951,6 +977,10 @@ fn slice_range(first: i64, last: i64, length: usize) -> Result<std::ops::Range<u
 
 fn bind(function: &Function, args: &Entries) -> Option<Vec<Value>> {
     if function.types.len() != args.len() { return None; }
+    if args.iter().all(|(name, _)| name.is_none()) {
+        return function.types.iter().zip(args)
+            .map(|(kind, (_, value))| (kind == value.kind()).then(|| value.clone())).collect();
+    }
     let mut values = vec![None; args.len()];
     for (index, (name, value)) in args.iter().enumerate() {
         let slot = if let Some(name) = name { function.params.iter().position(|p| p == name)? } else { index };

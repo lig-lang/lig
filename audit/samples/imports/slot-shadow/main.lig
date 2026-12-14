@@ -1,0 +1,11 @@
+import "origin.lig"
+function replacement()
+    return 2
+
+print(f())
+f = replacement
+print(f())
+print(origin_value())
+items = [3]
+print(items[0])
+print(origin_value())
