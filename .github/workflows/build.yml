@@ -1,7 +1,7 @@
 name: LIG 0.2 build
 on:
   push:
-    branches: [chatgpt/v0.2-rust-rewrite, chatgpt/v0.2-ai-foundation]
+    branches: [chatgpt/v0.2-rust-rewrite, chatgpt/v0.2-ai-foundation, chatgpt/v0.2-compiler]
 permissions:
   contents: read
 jobs:
@@ -172,3 +172,55 @@ jobs:
           expect_error 'matvec([], ["x"])' 'requires numeric values'
           expect_error 'log(0)' 'requires a positive number'
           expect_error 'exp(1000)' 'non-finite result'
+      - name: Compile and run standalone LIG executables
+        shell: bash
+        env:
+          RUSTUP_TOOLCHAIN: stable
+        run: |
+          set -euo pipefail
+          sample_dir="$(mktemp -d)"
+          trap 'rm -rf "$sample_dir"' EXIT
+          mkdir -p "$sample_dir/sources/examples" "$sample_dir/sources/stdlib"
+          cp examples/battle.lig examples/active-learning.lig "$sample_dir/sources/examples/"
+          cp stdlib/ml.lig "$sample_dir/sources/stdlib/"
+          lig="$PWD/rust/target/debug/lig"
+
+          for name in battle active-learning; do
+            source="$sample_dir/sources/examples/$name.lig"
+            timeout 15 "$lig" "$source" >"$sample_dir/$name.expected"
+            timeout 90 "$lig" compile "$source" -o "$sample_dir/$name"
+            timeout 15 "$sample_dir/$name" >"$sample_dir/$name.actual"
+            diff -u "$sample_dir/$name.expected" "$sample_dir/$name.actual"
+          done
+
+          cat >"$sample_dir/sources/arguments.lig" <<'LIG'
+          print(args())
+          print(input()["value"])
+          print(readfile("data.txt")["value"])
+          exit(7)
+          LIG
+          timeout 90 "$lig" compile "$sample_dir/sources/arguments.lig" -o "$sample_dir/arguments"
+          if timeout 15 "$lig" compile "$sample_dir/sources/arguments.lig" -o "$sample_dir/battle" 2>"$sample_dir/error"; then
+            exit 1
+          fi
+          grep -F 'output already exists' "$sample_dir/error"
+
+          printf 'print(\n' > "$sample_dir/sources/invalid.lig"
+          if timeout 15 "$lig" compile "$sample_dir/sources/invalid.lig" -o "$sample_dir/invalid" 2>"$sample_dir/error"; then
+            exit 1
+          fi
+          grep -F 'line 1' "$sample_dir/error"
+          test ! -e "$sample_dir/invalid"
+
+          rm -rf "$sample_dir/sources"
+          for name in battle active-learning; do
+            timeout 15 "$sample_dir/$name" >"$sample_dir/$name.actual"
+            diff -u "$sample_dir/$name.expected" "$sample_dir/$name.actual"
+          done
+
+          cd "$sample_dir"
+          printf data >data.txt
+          status=0
+          printf 'hello\n' | timeout 15 ./arguments one two >arguments.actual || status=$?
+          test "$status" -eq 7
+          printf '%s\n' '["one", "two"]' hello data | diff -u - arguments.actual

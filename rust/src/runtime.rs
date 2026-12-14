@@ -60,8 +60,15 @@ impl Value {
     }
 }
 
+pub(crate) struct CompiledModule {
+    pub path: PathBuf,
+    pub dependencies: Vec<usize>,
+    pub program: Program,
+}
+
 struct Module {
     path: PathBuf,
+    dependencies: Vec<ModuleId>,
     imported_names: Vec<Option<ModuleId>>,
     exports: HashSet<String>,
     globals: Bindings,
@@ -128,22 +135,63 @@ struct Vm {
 }
 
 pub fn run(path: &Path, args: Vec<String>) -> Result<()> {
-    // The interpreter uses the Rust stack to walk expressions and function calls.
     let path = path.to_path_buf();
+    run_on_stack(args, move |vm| vm.load(&path).map(|_| ()))
+}
+
+pub(crate) fn compile_modules(path: &Path, render: fn(&[CompiledModule]) -> String) -> Result<String> {
+    let path = path.to_path_buf();
+    // Use the same stack and validation for the compiler and interpreter.
+    on_stack(move || {
+        let mut vm = Vm::default();
+        let entry = vm.load(&path)?;
+        vm.prepare()?;
+        let root = vm.modules[entry].path.parent().unwrap_or(Path::new(".")).to_path_buf();
+        let modules: Vec<_> = vm.modules.into_iter().map(|module| {
+            let path = match module.path.strip_prefix(&root) {
+                Ok(relative) => relative.to_path_buf(),
+                Err(_) => module.path.file_name().map(PathBuf::from)
+                    .unwrap_or_else(|| PathBuf::from("<import>")),
+            };
+            CompiledModule { path, dependencies: module.dependencies, program: module.program }
+        }).collect();
+        Ok(render(&modules))
+    })
+}
+
+#[allow(dead_code)]
+pub(crate) fn run_compiled(args: Vec<String>, programs: fn() -> Vec<CompiledModule>) -> Result<()> {
+    run_on_stack(args, move |vm| {
+        for module in programs() {
+            vm.register_module(module.path, module.dependencies, module.program, Vec::new())?;
+        }
+        Ok(())
+    })
+}
+
+fn on_stack<T: Send + 'static>(job: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
+    // The interpreter walks expressions and function calls on the Rust stack.
     std::thread::Builder::new().name("lig".into()).stack_size(64 * 1024 * 1024)
-        .spawn(move || {
-            let mut vm = Vm { args, ..Vm::default() };
-            vm.load(&path)?;
-            vm.prepare()?;
-            for module in 0..vm.modules.len() {
-                let mut frame = Frame { module, local: None, receiver: None, iteration: Vec::new() };
-                if matches!(vm.block(&mut frame, &vm.modules[module].program.body.clone())?, Flow::Return(_)) {
-                    return Err("return outside a function".into());
-                }
+        .spawn(job).map_err(|e| e.to_string())?
+        .join().map_err(|_| "interpreter thread failed".to_string())?
+}
+
+fn run_on_stack(
+    args: Vec<String>,
+    load: impl FnOnce(&mut Vm) -> Result<()> + Send + 'static,
+) -> Result<()> {
+    on_stack(move || {
+        let mut vm = Vm { args, ..Vm::default() };
+        load(&mut vm)?;
+        vm.prepare()?;
+        for module in 0..vm.modules.len() {
+            let mut frame = Frame { module, local: None, receiver: None, iteration: Vec::new() };
+            if matches!(vm.block(&mut frame, &vm.modules[module].program.body.clone())?, Flow::Return(_)) {
+                return Err("return outside a function".into());
             }
-            vm.finalize()
-        })
-        .map_err(|e| e.to_string())?.join().map_err(|_| "interpreter thread failed".to_string())?
+        }
+        vm.finalize()
+    })
 }
 
 impl Vm {
@@ -182,7 +230,20 @@ impl Vm {
                 }
             }
         }
-        let mut program = syntax::parse(&lines, &ops).map_err(annotate)?;
+        let program = syntax::parse(&lines, &ops).map_err(annotate)?;
+        let id = self.register_module(path.clone(), imports, program, all)?;
+        self.seen.insert(path, id);
+        Ok(id)
+    }
+
+    fn register_module(
+        &mut self,
+        path: PathBuf,
+        imports: Vec<ModuleId>,
+        mut program: Program,
+        operators: Vec<(String, String, bool)>,
+    ) -> Result<ModuleId> {
+        let annotate = |e: String| format!("{}: {e}", path.display());
         self.names.prepare(&mut program);
         let mut exports = HashSet::new();
         let mut functions: Vec<Vec<Overload>> = Vec::new();
@@ -219,8 +280,10 @@ impl Vm {
             }
         }
         let i = self.modules.len();
-        self.seen.insert(path.clone(), i);
-        self.modules.push(Module { path, imported_names, exports, program, globals: Bindings::default(), operators: all, functions, special: HashMap::new() });
+        self.modules.push(Module {
+            path, dependencies: imports, imported_names, exports, program,
+            globals: Bindings::default(), operators, functions, special: HashMap::new(),
+        });
         Ok(i)
     }
 
