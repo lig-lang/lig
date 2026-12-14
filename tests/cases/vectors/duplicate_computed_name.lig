@@ -1,3 +1,0 @@
-key = "same"
-print("before")
-print(tostr(["same": 1, key: 2]))

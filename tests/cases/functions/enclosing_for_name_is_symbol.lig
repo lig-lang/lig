@@ -1,5 +1,0 @@
-function show()
-    print(tostr(item))
-for item in ["value"]
-    show()
-    print(item)

@@ -1,0 +1,1159 @@
+mod builtins;
+mod names;
+
+use crate::syntax::{self, Class, Expr, Function, Kind, Ops, Program, Result, Stmt, Symbol, Token};
+use names::{Bindings, Names};
+use std::{
+    cmp::Ordering,
+    collections::{HashMap, HashSet},
+    fs,
+    io::{self, Write},
+    path::{Path, PathBuf},
+    rc::Rc,
+};
+
+type ModuleId = usize;
+type ClassId = (ModuleId, usize);
+type Entries = Vec<(Option<String>, Value)>;
+type Overload = (Rc<Function>, bool);
+
+#[derive(Clone, PartialEq)]
+enum Callable {
+    Builtin(String),
+    Function(ModuleId, usize, bool),
+    Class(ClassId),
+    Method(usize, ClassId, String),
+    Parent(usize, ClassId),
+}
+
+#[derive(Clone)]
+enum Value {
+    Int(i64),
+    Real(f64),
+    Str(String),
+    Bool(bool),
+    Vec(usize),
+    Obj(usize),
+    Call(Callable),
+    Void,
+}
+
+impl Value {
+    fn kind(&self) -> &str {
+        match self {
+            Self::Int(_) | Self::Real(_) => "num",
+            Self::Str(_) => "str",
+            Self::Bool(_) => "bool",
+            Self::Vec(_) => "vec",
+            Self::Obj(_) => "obj",
+            Self::Call(_) => "func",
+            Self::Void => "no value",
+        }
+    }
+
+    fn boolean(self) -> Result<bool> {
+        match self { Self::Bool(value) => Ok(value), _ => Err("expected bool".into()) }
+    }
+
+    fn numeric(&self) -> Option<f64> {
+        match self { Self::Int(n) => Some(*n as f64), Self::Real(n) => Some(*n), _ => None }
+    }
+}
+
+pub(crate) struct CompiledModule {
+    pub path: PathBuf,
+    pub dependencies: Vec<usize>,
+    pub program: Program,
+}
+
+struct Module {
+    path: PathBuf,
+    dependencies: Vec<ModuleId>,
+    imported_names: Vec<Option<ModuleId>>,
+    exports: HashSet<String>,
+    globals: Bindings,
+    program: Program,
+    operators: Vec<(String, String, bool)>,
+    functions: Vec<Vec<Overload>>,
+    special: HashMap<usize, Vec<(Vec<Value>, Value)>>,
+}
+
+impl Module {
+    fn overloads(&self, slot: usize) -> &[Overload] {
+        self.functions.get(slot).map(Vec::as_slice).unwrap_or_default()
+    }
+
+    fn imported_from(&self, slot: usize) -> Option<ModuleId> {
+        self.imported_names.get(slot).copied().flatten()
+    }
+}
+
+struct Instance {
+    class: ClassId,
+    fields: HashMap<String, (ClassId, syntax::Field, Option<Value>)>,
+}
+
+struct Frame {
+    module: ModuleId,
+    local: Option<Bindings>,
+    receiver: Option<(usize, ClassId)>,
+    iteration: Vec<(usize, Value)>,
+}
+
+enum Location<'a> {
+    Name(&'a Symbol),
+    Element(usize, Index),
+    Field(usize, String),
+}
+
+enum Index { Offset(i64), Key(String) }
+
+impl Index {
+    fn from(value: Value) -> Result<Self> {
+        match value {
+            Value::Int(n) => Ok(Self::Offset(n)),
+            Value::Str(s) => Ok(Self::Key(s)),
+            _ => Err("index must be an integer or str".into()),
+        }
+    }
+}
+
+enum Flow { Next, Return(Value) }
+
+#[derive(Default)]
+struct Vm {
+    names: Names,
+    modules: Vec<Module>,
+    seen: HashMap<PathBuf, ModuleId>,
+    loading: Vec<PathBuf>,
+    vectors: Vec<Entries>,
+    objects: Vec<Instance>,
+    classes_ready: HashSet<ClassId>,
+    args: Vec<String>,
+    call_depth: usize,
+    rng: builtins::Random,
+}
+
+pub fn run(path: &Path, args: Vec<String>) -> Result<()> {
+    let path = path.to_path_buf();
+    run_on_stack(args, move |vm| vm.load(&path).map(|_| ()))
+}
+
+pub(crate) fn compile_modules(path: &Path, render: fn(&[CompiledModule]) -> String) -> Result<String> {
+    let path = path.to_path_buf();
+    // Use the same stack and validation for the compiler and interpreter.
+    on_stack(move || {
+        let mut vm = Vm::default();
+        let entry = vm.load(&path)?;
+        vm.prepare()?;
+        let root = vm.modules[entry].path.parent().unwrap_or(Path::new(".")).to_path_buf();
+        let modules: Vec<_> = vm.modules.into_iter().map(|module| {
+            let path = match module.path.strip_prefix(&root) {
+                Ok(relative) => relative.to_path_buf(),
+                Err(_) => module.path.file_name().map(PathBuf::from)
+                    .unwrap_or_else(|| PathBuf::from("<import>")),
+            };
+            CompiledModule { path, dependencies: module.dependencies, program: module.program }
+        }).collect();
+        Ok(render(&modules))
+    })
+}
+
+#[allow(dead_code)]
+pub(crate) fn run_compiled(args: Vec<String>, programs: fn() -> Vec<CompiledModule>) -> Result<()> {
+    run_on_stack(args, move |vm| {
+        for module in programs() {
+            vm.register_module(module.path, module.dependencies, module.program, Vec::new())?;
+        }
+        Ok(())
+    })
+}
+
+fn on_stack<T: Send + 'static>(job: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
+    // The interpreter walks expressions and function calls on the Rust stack.
+    std::thread::Builder::new().name("lig".into()).stack_size(64 * 1024 * 1024)
+        .spawn(job).map_err(|e| e.to_string())?
+        .join().map_err(|_| "interpreter thread failed".to_string())?
+}
+
+fn run_on_stack(
+    args: Vec<String>,
+    load: impl FnOnce(&mut Vm) -> Result<()> + Send + 'static,
+) -> Result<()> {
+    on_stack(move || {
+        let mut vm = Vm { args, ..Vm::default() };
+        load(&mut vm)?;
+        vm.prepare()?;
+        for module in 0..vm.modules.len() {
+            let mut frame = Frame { module, local: None, receiver: None, iteration: Vec::new() };
+            if matches!(vm.block(&mut frame, &vm.modules[module].program.body.clone())?, Flow::Return(_)) {
+                return Err("return outside a function".into());
+            }
+        }
+        vm.finalize()
+    })
+}
+
+impl Vm {
+    fn load(&mut self, path: &Path) -> Result<ModuleId> {
+        let path = fs::canonicalize(path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
+        if let Some(&i) = self.seen.get(&path) { return Ok(i); }
+        if self.loading.contains(&path) { return Err(format!("import cycle through {}", path.display())); }
+        let source = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let annotate = |e: String| format!("{}: {e}", path.display());
+        let lines = syntax::lex(&source).map_err(annotate)?;
+        self.loading.push(path.clone());
+        let mut imports = Vec::new();
+        for (line, name) in syntax::imports(&lines).map_err(annotate)? {
+            let dep = self.load(&path.parent().unwrap_or(Path::new(".")).join(name))
+                .map_err(|e| annotate(format!("{e} (import line {line})")))?;
+            if !imports.contains(&dep) { imports.push(dep); }
+        }
+        self.loading.pop();
+
+        let mut ops = Ops::default();
+        let mut all = Vec::new();
+        for line in &lines {
+            if let Some(op) = syntax::operator_header(&line.tokens).map_err(annotate)? {
+                if line.indent != 0 { return Err(annotate("operator must be at file scope".into())); }
+                if all.iter().any(|(name, style, _)| name == &op.0 && style != &op.1) {
+                    return Err(annotate(format!("operator {:?} has more than one placement", op.0)));
+                }
+                ops.insert(&op.0, &op.1);
+                all.push(op);
+            }
+        }
+        for &dep in &imports {
+            for (name, style, export) in &self.modules[dep].operators {
+                if *export && !all.iter().any(|(local, _, _)| local == name) {
+                    ops.insert(name, style);
+                }
+            }
+        }
+        let program = syntax::parse(&lines, &ops).map_err(annotate)?;
+        let id = self.register_module(path.clone(), imports, program, all)?;
+        self.seen.insert(path, id);
+        Ok(id)
+    }
+
+    fn register_module(
+        &mut self,
+        path: PathBuf,
+        imports: Vec<ModuleId>,
+        mut program: Program,
+        operators: Vec<(String, String, bool)>,
+    ) -> Result<ModuleId> {
+        let annotate = |e: String| format!("{}: {e}", path.display());
+        self.names.prepare(&mut program);
+        let mut exports = HashSet::new();
+        let mut functions: Vec<Vec<Overload>> = Vec::new();
+        let mut definitions = HashSet::new();
+        for (f, export) in &program.functions {
+            let slot = self.names.intern(&f.name);
+            if functions.len() <= slot { functions.resize_with(slot + 1, Vec::new); }
+            let overloads = &mut functions[slot];
+            if let Some((previous, _)) = overloads.iter().find(|(candidate, _)| candidate.types == f.types) {
+                return Err(annotate(format!("duplicate {} ({:?}) (lines {} and {})", f.name, f.types, previous.line, f.line)));
+            }
+            overloads.push((f.clone(), *export));
+            definitions.insert(f.name.clone());
+            if *export { exports.insert(f.name.clone()); }
+        }
+        for (class, export) in &program.classes {
+            self.names.intern(&class.name);
+            if !definitions.insert(class.name.clone()) {
+                return Err(annotate(format!("duplicate definition of {}", class.name)));
+            }
+            if *export { exports.insert(class.name.clone()); }
+        }
+        for stmt in &program.body {
+            if let Kind::Set(Expr::Name(name), _, _, true) = &stmt.kind { exports.insert(name.text.clone()); }
+        }
+        let mut imported_names = Vec::new();
+        for &dep in &imports {
+            for name in &self.modules[dep].exports {
+                let slot = self.names.intern(name);
+                if imported_names.len() <= slot { imported_names.resize(slot + 1, None); }
+                if imported_names[slot].replace(dep).is_some() {
+                    return Err(annotate(format!("{} is exported by more than one imported file", name)));
+                }
+            }
+        }
+        let i = self.modules.len();
+        self.modules.push(Module {
+            path, dependencies: imports, imported_names, exports, program,
+            globals: Bindings::default(), operators, functions, special: HashMap::new(),
+        });
+        Ok(i)
+    }
+
+    fn prepare(&mut self) -> Result<()> {
+        for module in 0..self.modules.len() {
+            let program = &self.modules[module].program;
+            self.check_loop_names(module, &program.body)?;
+            for (function, _) in &program.functions {
+                self.check_function_names(module, function)?;
+            }
+            for (class, _) in &program.classes {
+                for method in &class.methods {
+                    self.check_function_names(module, method)?;
+                }
+            }
+
+            let count = program.classes.len();
+            for index in 0..count {
+                self.validate_class((module, index), &mut HashSet::new())?;
+            }
+            for (name, args, value, line) in self.modules[module].program.special.clone() {
+                let args = args.iter().map(|e| self.literal(e)).collect::<Result<Vec<_>>>()
+                    .map_err(|e| self.at(module, line, e))?;
+                let value = self.literal(&value).map_err(|e| self.at(module, line, e))?;
+                let slot = self.names.slot(&name).expect("registered function");
+                let overloads = self.modules[module].overloads(slot);
+                if !overloads.iter().any(|(f, _)| matches_args(f, &args)) {
+                    return Err(self.at(module, line, format!("no matching function signature for {name}")));
+                }
+                let entries = self.modules[module].special.entry(slot).or_default();
+                if entries.iter().any(|(key, _)| same_args(key, &args)) {
+                    return Err(self.at(module, line, "duplicate one-value definition".into()));
+                }
+                entries.push((args, value));
+            }
+        }
+        Ok(())
+    }
+
+    fn at(&self, module: ModuleId, line: usize, error: String) -> String {
+        if error.contains("(line ") { error } else {
+            format!("{} (line {line}): {error}", self.modules[module].path.display())
+        }
+    }
+
+    fn check_variable_name(&self, module: ModuleId, name: &str) -> Result<()> {
+        let module = &self.modules[module];
+        if self.names.slot(name).is_some_and(|slot| !module.overloads(slot).is_empty())
+            || module.program.classes.iter().any(|(class, _)| class.name == name)
+            || syntax::is_type(name)
+        {
+            return Err(format!("{name:?} is reserved by another definition"));
+        }
+        Ok(())
+    }
+
+    fn check_function_names(&self, module: ModuleId, function: &Function) -> Result<()> {
+        for name in &function.params {
+            self.check_variable_name(module, name)
+                .map_err(|err| self.at(module, function.line, err))?;
+        }
+        self.check_loop_names(module, &function.body)
+    }
+
+    fn check_loop_names(&self, module: ModuleId, statements: &[Stmt]) -> Result<()> {
+        for statement in statements {
+            match &statement.kind {
+                Kind::For(name, _, body) => {
+                    self.check_variable_name(module, &name.text)
+                        .map_err(|err| self.at(module, statement.line, err))?;
+                    self.check_loop_names(module, body)?;
+                }
+                Kind::If(_, yes, no) => {
+                    self.check_loop_names(module, yes)?;
+                    self.check_loop_names(module, no)?;
+                }
+                Kind::Loop(_, body) => self.check_loop_names(module, body)?,
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn class(&self, id: ClassId) -> &Class { &self.modules[id.0].program.classes[id.1].0 }
+
+    fn class_local(&self, module: ModuleId, name: &str, exported_only: bool) -> Option<ClassId> {
+        self.modules[module].program.classes.iter()
+            .position(|(c, exported)| c.name == name && (!exported_only || *exported))
+            .map(|i| (module, i))
+    }
+
+    fn parent(&self, id: ClassId) -> Result<Option<ClassId>> {
+        let Some(name) = &self.class(id).parent else { return Ok(None); };
+        self.class_local(id.0, name, false)
+            .or_else(|| {
+                let module = self.modules[id.0].imported_from(self.names.slot(name)?)?;
+                self.class_local(module, name, true)
+            })
+            .map(Some).ok_or_else(|| format!("unknown parent object {name}"))
+    }
+
+    fn validate_class(&mut self, id: ClassId, pending: &mut HashSet<ClassId>) -> Result<()> {
+        if self.classes_ready.contains(&id) { return Ok(()); }
+        if !pending.insert(id) { return Err(format!("inheritance cycle at {}", self.class(id).name)); }
+        let parent = self.parent(id)?;
+        if let Some(base) = parent { self.validate_class(base, pending)?; }
+        let mut fields = self.fields(parent)?;
+        let definition = self.class(id);
+        for field in &definition.fields {
+            if fields.insert(field.name.clone(), (id, field.clone(), None)).is_some() {
+                return Err(format!("duplicate field {} in {}", field.name, definition.name));
+            }
+        }
+        for (i, f) in definition.methods.iter().enumerate() {
+            if f.params.iter().any(|p| fields.contains_key(p)) {
+                return Err(format!("argument of {} conflicts with an object field", f.name));
+            }
+            if definition.methods[..i].iter().any(|m| m.name == f.name && m.types == f.types) {
+                return Err(format!("duplicate method {} in {}", f.name, definition.name));
+            }
+            if f.name == definition.name || f.name.starts_with('~') { continue; }
+            let mut base = parent;
+            let mut inherited = false;
+            while let Some(ancestor) = base {
+                if self.class(ancestor).methods.iter().any(|m| m.name == f.name && m.types == f.types &&
+                    m.name != self.class(ancestor).name) {
+                    inherited = true;
+                    break;
+                }
+                base = self.parent(ancestor)?;
+            }
+            if inherited != f.override_ {
+                return Err(format!("invalid @override for {} in {}", f.name, definition.name));
+            }
+        }
+        pending.remove(&id);
+        self.classes_ready.insert(id);
+        Ok(())
+    }
+
+    fn finalize(&mut self) -> Result<()> {
+        // The arena retains references until the program ends. Run finalizers in
+        // reverse allocation order, then walk each object's inheritance chain.
+        for instance in (0..self.objects.len()).rev() {
+            let mut class = Some(self.objects[instance].class);
+            while let Some(owner) = class {
+                let object = self.class(owner);
+                let name = format!("~{}", object.name);
+                if let Some(f) = object.methods.iter().find(|f| f.name == name).cloned() {
+                    self.invoke(owner.0, f, Vec::new(), Some((instance, owner)))?;
+                }
+                class = self.parent(owner)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn fields(&self, mut class: Option<ClassId>) -> Result<HashMap<String, (ClassId, syntax::Field, Option<Value>)>> {
+        let mut result = HashMap::new();
+        while let Some(id) = class {
+            for field in &self.class(id).fields {
+                result.insert(field.name.clone(), (id, field.clone(), None));
+            }
+            class = self.parent(id)?;
+        }
+        Ok(result)
+    }
+
+    fn vector(&mut self, data: Entries) -> Value {
+        let id = self.vectors.len();
+        self.vectors.push(data);
+        Value::Vec(id)
+    }
+
+    fn literal(&mut self, expr: &Expr) -> Result<Value> {
+        match expr {
+            Expr::Literal(t) => literal_token(t),
+            Expr::Bool(b) => Ok(Value::Bool(*b)),
+            Expr::Unary(op, value) if op.text == "-" || op.text == "+" => unary_number(&op.text, self.literal(value)?),
+            Expr::Vec(items) => {
+                let mut data = Vec::new();
+                for (key, value) in items {
+                    let name = key.as_ref().map(|k| self.literal(k).and_then(as_key)).transpose()?;
+                    insert_literal(&mut data, name, self.literal(value)?)?;
+                }
+                Ok(self.vector(data))
+            }
+            _ => Err("one-value definitions require literals".into()),
+        }
+    }
+
+    fn lookup_local(&self, module: ModuleId, name: &Symbol, exported_only: bool) -> Option<Value> {
+        let m = &self.modules[module];
+        m.globals.get(name.slot).cloned()
+            .or_else(|| (!m.overloads(name.slot).is_empty()).then(|| Value::Call(Callable::Function(module, name.slot, exported_only))))
+            .or_else(|| self.class_local(module, &name.text, exported_only).map(|id| Value::Call(Callable::Class(id))))
+    }
+
+    fn lookup(&self, frame: &Frame, name: &Symbol) -> Result<Value> {
+        if let Some((_, value)) = frame.iteration.iter().rev().find(|(slot, _)| *slot == name.slot) {
+            return Ok(value.clone());
+        }
+        if let Some(value) = frame.local.as_ref().and_then(|values| values.get(name.slot)) {
+            return Ok(value.clone());
+        }
+        let text = &name.text;
+        if let Some((instance, owner)) = frame.receiver {
+            if text == "super" {
+                let parent = self.parent(owner)?.ok_or("super has no parent")?;
+                return Ok(Value::Call(Callable::Parent(instance, parent)));
+            }
+            let object = &self.objects[instance];
+            if object.fields.contains_key(text) { return self.read_field(frame, instance, text); }
+            if self.has_method(frame, object.class, text)? {
+                return Ok(Value::Call(Callable::Method(instance, object.class, text.clone())));
+            }
+        }
+        if let Some(value) = self.lookup_local(frame.module, name, false) { return Ok(value); }
+        if let Some(dep) = self.modules[frame.module].imported_from(name.slot) {
+            if let Some(value) = self.lookup_local(dep, name, true) { return Ok(value); }
+        }
+        if name.builtin { return Ok(Value::Call(Callable::Builtin(text.clone()))); }
+        Err(format!("{text:?} is not defined"))
+    }
+
+    fn has_method(&self, frame: &Frame, mut class: ClassId, name: &str) -> Result<bool> {
+        loop {
+            let definition = self.class(class);
+            if definition.methods.iter().any(|m| {
+                m.name == name && m.name != definition.name && !m.name.starts_with('~')
+                    && (m.public || frame.receiver.is_some_and(|(_, owner)| owner == class))
+            }) {
+                return Ok(true);
+            }
+            let Some(parent) = self.parent(class)? else { return Ok(false); };
+            class = parent;
+        }
+    }
+
+    fn find_method(&self, mut class: ClassId, name: &str, args: &Entries) -> Result<Option<(ClassId, Rc<Function>, Vec<Value>)>> {
+        loop {
+            let definition = self.class(class);
+            for f in definition.methods.iter().filter(|f| f.name == name && f.name != definition.name && !f.name.starts_with('~')) {
+                if let Some(values) = bind(f, args) {
+                    return Ok(Some((class, f.clone(), values)));
+                }
+            }
+            let Some(parent) = self.parent(class)? else { return Ok(None); };
+            class = parent;
+        }
+    }
+
+    fn field_access(&self, frame: &Frame, instance: usize, name: &str) -> Result<()> {
+        let (owner, field, _) = self.objects[instance].fields.get(name).ok_or_else(|| format!("unknown field {name}"))?;
+        if field.public || frame.receiver.is_some_and(|(_, caller)| caller == *owner) { Ok(()) }
+        else { Err(format!("field {name} is private")) }
+    }
+
+    fn read_field(&self, frame: &Frame, instance: usize, name: &str) -> Result<Value> {
+        self.field_access(frame, instance, name)?;
+        self.objects[instance].fields[name].2.clone().ok_or_else(|| format!("field {name} is uninitialized"))
+    }
+
+    fn block(&mut self, frame: &mut Frame, body: &[Stmt]) -> Result<Flow> {
+        for stmt in body {
+            let flow = self.statement(frame, stmt).map_err(|e| self.at(frame.module, stmt.line, e))?;
+            if matches!(flow, Flow::Return(_)) { return Ok(flow); }
+        }
+        Ok(Flow::Next)
+    }
+
+    fn statement(&mut self, frame: &mut Frame, stmt: &Stmt) -> Result<Flow> {
+        match &stmt.kind {
+            Kind::Set(target, op, expression, _) => {
+                let location = self.location(frame, target)?;
+                let old = if op == "=" { None } else { Some(self.read_location(frame, &location)?) };
+                let value = self.value(frame, expression)?;
+                let value = if let Some(old) = old {
+                    let op = &op[..1];
+                    self.binary(frame, op, self.names.slot(op), old, value)?
+                } else { value };
+                self.assign(frame, location, value)?;
+            }
+            Kind::Expression(expr) => { self.eval(frame, expr)?; }
+            Kind::Return(expr) => return Ok(Flow::Return(if let Some(e) = expr { self.value(frame, e)? } else { Value::Void })),
+            Kind::If(condition, yes, no) => {
+                let body = if self.value(frame, condition)?.boolean()? { yes } else { no };
+                return self.block(frame, body);
+            }
+            Kind::Loop(condition, body) => {
+                while self.value(frame, condition)?.boolean()? {
+                    if let Flow::Return(value) = self.block(frame, body)? { return Ok(Flow::Return(value)); }
+                }
+            }
+            Kind::For(name, expression, body) => {
+                let values: Vec<Value> = match self.value(frame, expression)? {
+                    Value::Vec(id) => self.vectors[id].iter().map(|(_, value)| value.clone()).collect(),
+                    Value::Str(s) => s.chars().map(|ch| Value::Str(ch.to_string())).collect(),
+                    _ => return Err("for needs a vec or str".into()),
+                };
+                for value in values {
+                    frame.iteration.push((name.slot, value));
+                    let result = self.block(frame, body);
+                    frame.iteration.pop();
+                    if let Flow::Return(value) = result? { return Ok(Flow::Return(value)); }
+                }
+            }
+        }
+        Ok(Flow::Next)
+    }
+
+    fn location<'a>(&mut self, frame: &mut Frame, target: &'a Expr) -> Result<Location<'a>> {
+        match target {
+            Expr::Name(name) => {
+                if let Some((instance, _)) = frame.receiver {
+                    if self.objects[instance].fields.contains_key(&name.text) {
+                        return Ok(Location::Field(instance, name.text.clone()));
+                    }
+                }
+                Ok(Location::Name(name))
+            }
+            Expr::Get(base, index) => {
+                let Value::Vec(id) = self.value(frame, base)? else { return Err("element assignment needs a vec".into()); };
+                Ok(Location::Element(id, Index::from(self.value(frame, index)?)?))
+            }
+            Expr::Field(base, name) => {
+                let Value::Obj(id) = self.value(frame, base)? else { return Err("field assignment needs an obj".into()); };
+                Ok(Location::Field(id, name.clone()))
+            }
+            _ => Err("invalid assignment target".into()),
+        }
+    }
+
+    fn read_location(&self, frame: &Frame, location: &Location<'_>) -> Result<Value> {
+        match location {
+            Location::Name(name) => self.lookup(frame, name),
+            Location::Field(id, name) => self.read_field(frame, *id, name),
+            Location::Element(id, index) => element(&self.vectors[*id], index).cloned(),
+        }
+    }
+
+    fn assign(&mut self, frame: &mut Frame, location: Location<'_>, value: Value) -> Result<()> {
+        match location {
+            Location::Name(name) => {
+                if frame.iteration.iter().any(|(slot, _)| *slot == name.slot) {
+                    return Err(format!("iteration variable {} is read-only", name.text));
+                }
+                let bindings = frame.local.as_ref().unwrap_or(&self.modules[frame.module].globals);
+                if bindings.get(name.slot).is_none() {
+                    self.check_variable_name(frame.module, &name.text)?;
+                }
+                if name.builtin { return Err(format!("{:?} is reserved by a built-in function", name.text)); }
+                frame.local.as_mut().unwrap_or(&mut self.modules[frame.module].globals).set(name.slot, value);
+            }
+            Location::Field(id, name) => {
+                self.field_access(frame, id, &name)?;
+                let (_, field, slot) = self.objects[id].fields.get_mut(&name).unwrap();
+                if value.kind() != field.kind { return Err(format!("field {name} expects {}", field.kind)); }
+                *slot = Some(value);
+            }
+            Location::Element(id, Index::Offset(index)) => {
+                let items = &mut self.vectors[id];
+                let index = normalize_index(index, items.len())?;
+                let entry = &mut items[index];
+                entry.1 = value;
+            }
+            Location::Element(id, Index::Key(name)) => {
+                let items = &mut self.vectors[id];
+                if let Some((_, previous)) = items.iter_mut().find(|(key, _)| key.as_deref() == Some(&name)) {
+                    *previous = value;
+                } else { items.push((Some(name), value)); }
+            }
+        }
+        Ok(())
+    }
+
+    fn value(&mut self, frame: &mut Frame, expr: &Expr) -> Result<Value> {
+        let value = self.eval(frame, expr)?;
+        if matches!(value, Value::Void) { Err("expression produced no value".into()) } else { Ok(value) }
+    }
+
+    fn eval_entries(&mut self, frame: &mut Frame, items: &[(Option<Expr>, Expr)]) -> Result<Entries> {
+        let mut data = Vec::new();
+        for (key, expr) in items {
+            let name = key.as_ref().map(|k| self.value(frame, k).and_then(as_key)).transpose()?;
+            match (name, expr) {
+                (None, Expr::Range(first, last)) => {
+                    let (first, last) = self.bounds(frame, first, last)?;
+                    let count = (i128::from(last) - i128::from(first) + 1).max(0);
+                    let count = usize::try_from(count).ok().filter(|n| *n <= 10_000_000).ok_or("range is too large")?;
+                    data.try_reserve(count).map_err(|_| "range is too large")?;
+                    data.extend((first..=last).map(|n| (None, Value::Int(n))));
+                }
+                (None, Expr::Expand(expr)) => {
+                    let entries = match self.value(frame, expr)? {
+                        Value::Vec(id) => self.vectors[id].clone(),
+                        Value::Str(s) => s.chars().map(|c| (None, Value::Str(c.to_string()))).collect(),
+                        _ => return Err("expansion needs a vec or str".into()),
+                    };
+                    for (key, value) in entries { insert_literal(&mut data, key, value)?; }
+                }
+                (name, expr) => insert_literal(&mut data, name, self.value(frame, expr)?)?,
+            }
+        }
+        Ok(data)
+    }
+
+    fn bounds(&mut self, frame: &mut Frame, first: &Expr, last: &Expr) -> Result<(i64, i64)> {
+        let first = self.value(frame, first)?;
+        let last = self.value(frame, last)?;
+        match (first, last) {
+            (Value::Int(first), Value::Int(last)) => Ok((first, last)),
+            _ => Err("range endpoints must be integers".into()),
+        }
+    }
+
+    fn eval(&mut self, frame: &mut Frame, expr: &Expr) -> Result<Value> {
+        match expr {
+            Expr::Literal(t) => literal_token(t),
+            Expr::Bool(b) => Ok(Value::Bool(*b)),
+            Expr::Name(name) => self.lookup(frame, name),
+            Expr::Vec(items) => {
+                let data = self.eval_entries(frame, items)?;
+                Ok(self.vector(data))
+            }
+            Expr::Range(..) | Expr::Expand(..) => Err("range or expansion is not allowed here".into()),
+            Expr::Get(base, index) => {
+                let base = self.value(frame, base)?;
+                if let Expr::Range(first, last) = index.as_ref() {
+                    let (first, last) = self.bounds(frame, first, last)?;
+                    return match base {
+                        Value::Vec(id) => {
+                            let range = slice_range(first, last, self.vectors[id].len())?;
+                            Ok(self.vector(self.vectors[id][range].to_vec()))
+                        }
+                        Value::Str(s) => {
+                            let range = slice_range(first, last, s.chars().count())?;
+                            Ok(Value::Str(s.chars().skip(range.start).take(range.len()).collect()))
+                        }
+                        _ => Err("a slice needs a vec or str".into()),
+                    };
+                }
+                let index = Index::from(self.value(frame, index)?)?;
+                match (base, index) {
+                    (Value::Vec(id), index) => element(&self.vectors[id], &index).cloned(),
+                    (Value::Str(s), Index::Offset(index)) => {
+                        let offset = normalize_index(index, s.chars().count())?;
+                        Ok(Value::Str(s.chars().nth(offset).ok_or("index out of range")?.to_string()))
+                    }
+                    _ => Err("index does not apply to this value".into()),
+                }
+            }
+            Expr::Field(base, name) => {
+                match self.value(frame, base)? {
+                    Value::Obj(id) if self.objects[id].fields.contains_key(name) => self.read_field(frame, id, name),
+                    Value::Obj(id) if self.has_method(frame, self.objects[id].class, name)? =>
+                        Ok(Value::Call(Callable::Method(id, self.objects[id].class, name.clone()))),
+                    Value::Call(Callable::Parent(id, parent)) if self.has_method(frame, parent, name)? =>
+                        Ok(Value::Call(Callable::Method(id, parent, name.clone()))),
+                    _ => Err(format!("unknown member {name}")),
+                }
+            }
+            Expr::Call(target, args) => {
+                let target = self.value(frame, target)?;
+                let args = self.eval_entries(frame, args)?;
+                self.call(frame, target, args)
+            }
+            Expr::Unary(op, operand) => {
+                let value = self.value(frame, operand)?;
+                match op.text.as_str() {
+                    "not" => Ok(Value::Bool(!value.boolean()?)),
+                    "+" | "-" if value.numeric().is_some() => unary_number(&op.text, value),
+                    _ => self.custom(frame, &op.text, Some(op.slot), vec![value]),
+                }
+            }
+            Expr::Binary(op, a, b) => {
+                let left = self.value(frame, a)?;
+                if op.text == "and" || op.text == "or" {
+                    let truth = left.boolean()?;
+                    if truth == (op.text == "or") { return Ok(Value::Bool(truth)); }
+                    return Ok(Value::Bool(self.value(frame, b)?.boolean()?));
+                }
+                let right = self.value(frame, b)?;
+                self.binary(frame, &op.text, Some(op.slot), left, right)
+            }
+            Expr::Compare(first, tests) => {
+                let mut left = self.value(frame, first)?;
+                for (op, expr) in tests {
+                    let right = self.value(frame, expr)?;
+                    if !self.binary(frame, &op.text, Some(op.slot), left, right.clone())?.boolean()? { return Ok(Value::Bool(false)); }
+                    left = right;
+                }
+                Ok(Value::Bool(true))
+            }
+        }
+    }
+
+    fn custom(&mut self, frame: &Frame, name: &str, slot: Option<usize>, args: Vec<Value>) -> Result<Value> {
+        let module = frame.module;
+        if let Some(slot) = slot {
+            let sources = std::iter::once((module, false))
+                .chain(self.modules[module].imported_from(slot).map(|dep| (dep, true)));
+            for (source, exported_only) in sources {
+                if let Some((f, _)) = self.modules[source].overloads(slot).iter()
+                    .find(|(f, export)| (!exported_only || *export) && matches_args(f, &args))
+                {
+                    return self.invoke(source, f.clone(), args, None);
+                }
+            }
+        }
+        Err(format!("no matching definition for {name}"))
+    }
+
+    fn binary(&mut self, frame: &Frame, name: &str, slot: Option<usize>, left: Value, right: Value) -> Result<Value> {
+        if name == "==" || name == "!=" {
+            return Ok(Value::Bool(equal(&left, &right) == (name == "==")));
+        }
+        if matches!((&left, &right), (Value::Int(_) | Value::Real(_), Value::Int(_) | Value::Real(_))) {
+            if let Some(value) = numeric_binary(name, &left, &right) { return value; }
+        }
+        match (name, &left, &right) {
+            ("+", Value::Str(a), Value::Str(b)) => return Ok(Value::Str(format!("{a}{b}"))),
+            ("<" | ">" | "<=" | ">=", Value::Str(a), Value::Str(b)) => return Ok(Value::Bool(compare(name, a.cmp(b)))),
+            ("*", Value::Str(s), Value::Int(n)) => {
+                let count = usize::try_from(*n).map_err(|_| "invalid repetition count")?;
+                let length = s.len().checked_mul(count).ok_or("result too large")?;
+                let mut value = String::new();
+                value.try_reserve(length).map_err(|_| "result too large")?;
+                if !s.is_empty() {
+                    for _ in 0..count { value.push_str(s); }
+                }
+                return Ok(Value::Str(value));
+            }
+            ("*", Value::Call(_), Value::Vec(id)) => {
+                return self.call(frame, left, self.vectors[*id].clone());
+            }
+            _ => {}
+        }
+        self.custom(frame, name, slot, vec![left, right])
+    }
+
+    fn call(&mut self, frame: &Frame, target: Value, args: Entries) -> Result<Value> {
+        let Value::Call(target) = target else { return Err("value is not callable".into()); };
+        let mut named = false;
+        for (name, _) in &args {
+            if name.is_some() { named = true; }
+            else if named { return Err("positional arguments must precede named arguments".into()); }
+        }
+        match target {
+            Callable::Builtin(name) => self.builtin(frame, &name, args),
+            Callable::Function(module, slot, exported_only) => {
+                let imported = if exported_only { None } else { self.modules[module].imported_from(slot) };
+                let sources = std::iter::once((module, exported_only)).chain(imported.map(|dep| (dep, true)));
+                for (source, exported_only) in sources {
+                    for (f, exported) in self.modules[source].overloads(slot) {
+                        if exported_only && !exported { continue; }
+                        let Some(values) = bind(f, &args) else { continue; };
+                        if !named {
+                            if let Some(value) = self.modules[source].special.get(&slot)
+                                .and_then(|defs| defs.iter().find(|(key, _)| same_args(key, &values)).map(|(_, v)| v.clone())) {
+                                return Ok(value);
+                            }
+                        }
+                        return self.invoke(source, f.clone(), values, None);
+                    }
+                }
+                Err(format!("no matching function {}", self.names.text(slot)))
+            }
+            Callable::Class(class) => {
+                let mut id = Some(class);
+                let mut constructor = None;
+                let mut has_constructor = false;
+                while let Some(owner) = id {
+                    let definition = self.class(owner);
+                    for f in definition.methods.iter().filter(|f| f.name == definition.name) {
+                        has_constructor = true;
+                        if let Some(values) = bind(f, &args) {
+                            constructor = Some((owner, f.clone(), values));
+                            break;
+                        }
+                    }
+                    if constructor.is_some() { break; }
+                    id = self.parent(owner)?;
+                }
+                if constructor.is_none() && (has_constructor || !args.is_empty()) { return Err("no matching constructor".into()); }
+                let fields = self.fields(Some(class))?;
+                let instance = self.objects.len();
+                self.objects.push(Instance { class, fields });
+                if let Some((owner, f, values)) = constructor {
+                    self.invoke(owner.0, f, values, Some((instance, owner)))?;
+                }
+                Ok(Value::Obj(instance))
+            }
+            Callable::Method(instance, start, name) => {
+                let (owner, f, values) = self.find_method(start, &name, &args)?.ok_or_else(|| format!("no matching method {name}"))?;
+                if !f.public && !frame.receiver.is_some_and(|(_, caller)| caller == owner) {
+                    return Err(format!("method {name} is private"));
+                }
+                self.invoke(owner.0, f, values, Some((instance, owner)))
+            }
+            Callable::Parent(..) => Err("super must name a method".into()),
+        }
+    }
+
+    fn invoke(&mut self, module: ModuleId, function: Rc<Function>, args: Vec<Value>, receiver: Option<(usize, ClassId)>) -> Result<Value> {
+        if self.call_depth == 2048 { return Err("call depth limit exceeded".into()); }
+        let mut locals = Bindings::default();
+        for (&slot, value) in function.param_slots.iter().zip(args) { locals.set(slot, value); }
+        let mut frame = Frame { module, local: Some(locals), receiver, iteration: Vec::new() };
+        self.call_depth += 1;
+        let result = self.block(&mut frame, &function.body);
+        self.call_depth -= 1;
+        match result? {
+            Flow::Next => Ok(Value::Void),
+            Flow::Return(value) => Ok(value),
+        }
+    }
+
+    fn display(&self, value: &Value) -> String {
+        self.render(value, &mut HashSet::new(), false)
+    }
+
+    fn render(&self, v: &Value, active: &mut HashSet<usize>, quoted: bool) -> String {
+        match v {
+            Value::Int(value) => value.to_string(),
+            Value::Real(value) => builtins::format_real(*value),
+            Value::Bool(value) => value.to_string(),
+            Value::Str(value) if quoted => format!("{value:?}"),
+            Value::Str(value) => value.clone(),
+            Value::Vec(id) => {
+                if !active.insert(*id) { return "[…]".into(); }
+                let elements = self.vectors[*id].iter().map(|(key, element)| {
+                    let text = self.render(element, active, true);
+                    key.as_ref().map_or(text.clone(), |key| format!("{key:?}: {text}"))
+                }).collect::<Vec<_>>().join(", ");
+                active.remove(id);
+                format!("[{elements}]")
+            }
+            Value::Obj(id) => format!("<{}>", self.class(self.objects[*id].class).name),
+            Value::Call(Callable::Builtin(name) | Callable::Method(_, _, name)) => format!("<function {name}>"),
+            Value::Call(Callable::Function(_, slot, _)) => format!("<function {}>", self.names.text(*slot)),
+            Value::Call(Callable::Class(id)) => format!("<object {}>", self.class(*id).name),
+            Value::Call(Callable::Parent(..)) => "<super>".into(),
+            Value::Void => String::new(),
+        }
+    }
+
+    fn io_result(&mut self, result: io::Result<Value>) -> Value {
+        let items = match result {
+            Ok(value) => vec![(Some("ok".into()), Value::Bool(true)), (Some("value".into()), value)],
+            Err(err) => vec![(Some("ok".into()), Value::Bool(false)), (Some("reason".into()), Value::Str(builtins::io_reason(&err)))],
+        };
+        self.vector(items)
+    }
+
+    fn basic_builtin(&mut self, name: &str, args: Vec<Value>) -> Result<Value> {
+        match (name, args.as_slice()) {
+            ("print" | "put" | "warn", [value]) => {
+                let text = self.display(value);
+                if name == "warn" {
+                    writeln!(io::stderr().lock(), "{text}").map_err(|e| e.to_string())?;
+                } else {
+                    let mut out = io::stdout().lock();
+                    if name == "print" { writeln!(out, "{text}") } else { write!(out, "{text}") }
+                        .and_then(|_| out.flush()).map_err(|e| e.to_string())?;
+                }
+                Ok(Value::Void)
+            }
+            ("count", [Value::Vec(id)]) => Ok(Value::Int(self.vectors[*id].len() as i64)),
+            ("count", [Value::Str(s)]) => Ok(Value::Int(s.chars().count() as i64)),
+            ("veccopy", [Value::Vec(id)]) => Ok(self.vector(self.vectors[*id].clone())),
+            ("objcopy", [Value::Obj(id)]) => {
+                let original = &self.objects[*id];
+                let object = Instance { class: original.class, fields: original.fields.clone() };
+                let next = self.objects.len();
+                self.objects.push(object);
+                Ok(Value::Obj(next))
+            }
+            ("args", []) => {
+                let items = self.args.iter().map(|s| (None, Value::Str(s.clone()))).collect();
+                Ok(self.vector(items))
+            }
+            ("floor" | "ceil" | "round" | "abs" | "sqrt", [v]) if v.numeric().is_some() => {
+                let n = v.numeric().unwrap();
+                if name == "abs" {
+                    return match v { Value::Int(x) => checked(x.checked_abs()), _ => finite(n.abs()) };
+                }
+                if name == "sqrt" { return finite(n.sqrt()); }
+                if let Value::Int(n) = v { return Ok(Value::Int(*n)); }
+                let n = match name { "floor" => n.floor(), "ceil" => n.ceil(), _ => n.round() };
+                if n < i64::MIN as f64 || n >= -(i64::MIN as f64) { return Err("integer out of range".into()); }
+                Ok(Value::Int(n as i64))
+            }
+            ("exit", [Value::Int(status)]) => {
+                let status = u8::try_from(*status).map_err(|_| "exit status must be between 0 and 255")?;
+                std::process::exit(status.into());
+            }
+            _ => Err(format!("invalid arguments to {name}")),
+        }
+    }
+}
+
+const BUILTINS: &[&str] = &[
+    "print", "put", "warn", "tostr", "cantostr", "tonum", "cantonum", "count", "args",
+    "input", "readfile", "writefile", "appendfile", "veccopy", "objcopy", "floor", "ceil",
+    "round", "abs", "sqrt", "exit", "readlines", "exists", "contains", "find", "replace",
+    "split", "join", "upper", "lower", "trim", "startswith", "endswith", "pad", "min",
+    "max", "sum", "sort", "reverse", "random", "randint", "seed", "set", "append",
+    "mlexp", "mllog", "mldot", "mlmatvec",
+];
+
+fn literal_token(token: &Token) -> Result<Value> {
+    match token {
+        Token::Int(n) => Ok(Value::Int(*n)),
+        Token::Real(n) => Ok(Value::Real(*n)),
+        Token::Str(s) => Ok(Value::Str(s.clone())),
+        Token::Word(_) | Token::MinimumMagnitude => Err("expected a literal".into()),
+    }
+}
+
+fn as_key(value: Value) -> Result<String> {
+    match value { Value::Str(s) => Ok(s), _ => Err("a vector key must be str".into()) }
+}
+
+fn insert_literal(data: &mut Entries, name: Option<String>, value: Value) -> Result<()> {
+    if let Some(key) = &name {
+        if data.iter().any(|(name, _)| name.as_ref() == Some(key)) { return Err(format!("duplicate key {key:?}")); }
+    }
+    data.push((name, value));
+    Ok(())
+}
+
+fn element<'a>(entries: &'a Entries, index: &Index) -> Result<&'a Value> {
+    match index {
+        Index::Offset(n) => Ok(&entries[normalize_index(*n, entries.len())?].1),
+        Index::Key(name) => entries.iter().find(|(key, _)| key.as_ref() == Some(name))
+            .map(|(_, v)| v).ok_or_else(|| format!("unknown key {name:?}")),
+    }
+}
+
+fn normalized(index: i64, length: usize) -> i128 {
+    let index = i128::from(index);
+    if index < 0 { length as i128 + index } else { index }
+}
+
+fn normalize_index(index: i64, length: usize) -> Result<usize> {
+    usize::try_from(normalized(index, length)).ok().filter(|i| *i < length)
+        .ok_or_else(|| "index out of range".into())
+}
+
+fn slice_range(first: i64, last: i64, length: usize) -> Result<std::ops::Range<usize>> {
+    if normalized(first, length) > normalized(last, length) { return Ok(0..0); }
+    Ok(normalize_index(first, length)?..normalize_index(last, length)? + 1)
+}
+
+fn bind(function: &Function, args: &Entries) -> Option<Vec<Value>> {
+    if function.types.len() != args.len() { return None; }
+    if args.iter().all(|(name, _)| name.is_none()) {
+        return function.types.iter().zip(args)
+            .map(|(kind, (_, value))| (kind == value.kind()).then(|| value.clone())).collect();
+    }
+    let mut values = vec![None; args.len()];
+    for (index, (name, value)) in args.iter().enumerate() {
+        let slot = if let Some(name) = name { function.params.iter().position(|p| p == name)? } else { index };
+        if values[slot].is_some() || function.types[slot] != value.kind() { return None; }
+        values[slot] = Some(value.clone());
+    }
+    values.into_iter().collect()
+}
+
+fn matches_args(function: &Function, args: &[Value]) -> bool {
+    function.types.len() == args.len() && function.types.iter().zip(args).all(|(kind, value)| kind == value.kind())
+}
+
+fn same_args(a: &[Value], b: &[Value]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| equal(a, b))
+}
+
+fn equal(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Int(_) | Value::Real(_), Value::Int(_) | Value::Real(_)) => number_cmp(a, b) == Ordering::Equal,
+        (Value::Str(a), Value::Str(b)) => a == b,
+        (Value::Bool(a), Value::Bool(b)) => a == b,
+        (Value::Vec(a), Value::Vec(b)) | (Value::Obj(a), Value::Obj(b)) => a == b,
+        // An exported view restricts which overloads can be called, but refers
+        // to the same function as a value obtained inside the defining module.
+        (Value::Call(Callable::Function(a_module, a_name, _)), Value::Call(Callable::Function(b_module, b_name, _))) => {
+            a_module == b_module && a_name == b_name
+        }
+        (Value::Call(a), Value::Call(b)) => a == b,
+        _ => false,
+    }
+}
+
+fn number_cmp(a: &Value, b: &Value) -> Ordering {
+    fn compare_mixed(i: i64, f: f64) -> Ordering {
+        if f >= -(i64::MIN as f64) { return Ordering::Less; }
+        if f < i64::MIN as f64 { return Ordering::Greater; }
+        let whole = f as i64;
+        i.cmp(&whole).then_with(|| f64::from(0).partial_cmp(&f.fract()).unwrap())
+    }
+    match (a, b) {
+        (Value::Int(i), Value::Int(j)) => i.cmp(j),
+        (Value::Int(i), Value::Real(f)) => compare_mixed(*i, *f),
+        (Value::Real(f), Value::Int(i)) => compare_mixed(*i, *f).reverse(),
+        (Value::Real(a), Value::Real(b)) => a.partial_cmp(b).unwrap(),
+        _ => unreachable!(),
+    }
+}
+
+fn compare(name: &str, ordering: Ordering) -> bool {
+    match name { "<" => ordering.is_lt(), ">" => ordering.is_gt(), "<=" => ordering.is_le(), _ => ordering.is_ge() }
+}
+
+fn checked(n: Option<i64>) -> Result<Value> {
+    n.map(Value::Int).ok_or_else(|| "integer out of range".into())
+}
+
+fn finite(n: f64) -> Result<Value> {
+    if n.is_finite() { Ok(Value::Real(if n == 0.0 { 0.0 } else { n })) }
+    else { Err("non-finite result".into()) }
+}
+
+fn unary_number(name: &str, value: Value) -> Result<Value> {
+    match (name, value) {
+        ("-", Value::Int(n)) => checked(n.checked_neg()),
+        ("-", Value::Real(n)) => finite(-n),
+        ("+", value @ (Value::Int(_) | Value::Real(_))) => Ok(value),
+        _ => Err("expected num".into()),
+    }
+}
+
+fn numeric_binary(name: &str, a: &Value, b: &Value) -> Option<Result<Value>> {
+    if matches!(name, "<" | ">" | "<=" | ">=") {
+        return Some(Ok(Value::Bool(compare(name, number_cmp(a, b)))));
+    }
+    let (x, y) = (a.numeric()?, b.numeric()?);
+    if y == 0.0 && matches!(name, "/" | "%") { return Some(Err("division by zero".into())); }
+    if let (Value::Int(i), Value::Int(j)) = (a, b) {
+        match name {
+            "+" => return Some(checked(i.checked_add(*j))),
+            "-" => return Some(checked(i.checked_sub(*j))),
+            "*" => return Some(checked(i.checked_mul(*j))),
+            "%" => {
+                let mut n = i.checked_rem(*j).unwrap_or(0);
+                if n != 0 && n.signum() != j.signum() { n += j; }
+                return Some(Ok(Value::Int(n)));
+            }
+            "^" if *j >= 0 => {
+                if *j > u32::MAX as i64 {
+                    return Some(match i {
+                        0 => Ok(Value::Int(0)),
+                        1 => Ok(Value::Int(1)),
+                        -1 => Ok(Value::Int(if j % 2 == 0 { 1 } else { -1 })),
+                        _ => Err("integer out of range".into()),
+                    });
+                }
+                return Some(checked(i.checked_pow(*j as u32)));
+            }
+            _ => {}
+        }
+    }
+    let result = match name {
+        "+" => x + y, "-" => x - y, "*" => x * y, "/" => x / y,
+        "%" => {
+            let n = x % y;
+            if n != 0.0 && n.signum() != y.signum() { n + y } else { n }
+        }
+        "^" => x.powf(y),
+        _ => return None,
+    };
+    Some(finite(result))
+}

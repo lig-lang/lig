@@ -1,4 +1,0 @@
-amount = 0
-export amount = 1
-export function tick()
-    outer amount = amount + 1

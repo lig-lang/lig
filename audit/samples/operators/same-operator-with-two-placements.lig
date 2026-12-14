@@ -1,0 +1,4 @@
+operator (num) plus (num) as (left, right)
+    return left + right
+operator plus (num) as (right)
+    return right

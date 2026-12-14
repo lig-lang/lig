@@ -1,7 +1,0 @@
-import ../../case-fixtures/import/overloads/first.lig
-import ../../case-fixtures/import/overloads/second.lig
-function select(num) as (n)
-    return "local num"
-print(select(0))
-print(select(1))
-print(select("name"))

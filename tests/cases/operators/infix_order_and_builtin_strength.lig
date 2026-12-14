@@ -1,5 +1,0 @@
-operator (num) dot (num) as (a, b)
-    return a * 10 + b
-operator (num) cross (num) as (a, b)
-    return a - b
-print(tostr(2 + 3 dot 4 * 2 cross 1))

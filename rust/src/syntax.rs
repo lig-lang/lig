@@ -1,0 +1,619 @@
+use std::{collections::HashSet, rc::Rc};
+
+pub type Result<T> = std::result::Result<T, String>;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Token {
+    Word(String),
+    Str(String),
+    Int(i64),
+    Real(f64),
+    MinimumMagnitude,
+}
+
+#[derive(Clone)]
+pub struct Line {
+    pub number: usize,
+    pub indent: usize,
+    pub tokens: Vec<Token>,
+}
+
+pub fn word(token: Option<&Token>) -> Option<&str> {
+    match token {
+        Some(Token::Word(s)) => Some(s),
+        _ => None,
+    }
+}
+
+pub fn number(s: &str) -> Result<Token> {
+    fn valid_digits(s: &str, radix: u32) -> bool {
+        let is_digit = |c: char| c.is_ascii() && c.is_digit(radix);
+        let mut previous = false;
+        let mut chars = s.chars().peekable();
+        while let Some(c) = chars.next() {
+            if is_digit(c) {
+                previous = true;
+            } else if c == '_' && previous && chars.peek().is_some_and(|c| is_digit(*c)) {
+                previous = false;
+            } else {
+                return false;
+            }
+        }
+        previous
+    }
+
+    let invalid = || format!("invalid number {s:?}");
+    let (sign, unsigned) = match s.as_bytes().first() {
+        Some(b'+') => (1i128, &s[1..]),
+        Some(b'-') => (-1, &s[1..]),
+        _ => (1, s),
+    };
+    if let Some((radix, digits)) = [("0x", 16), ("0X", 16), ("0b", 2), ("0o", 8)]
+        .iter().find_map(|(prefix, radix)| unsigned.strip_prefix(*prefix).map(|d| (*radix, d)))
+    {
+        if !valid_digits(digits, radix) { return Err(invalid()); }
+        let n = i128::from_str_radix(&digits.replace('_', ""), radix).map_err(|_| invalid())?;
+        return i64::try_from(n * sign).map(Token::Int).map_err(|_| invalid());
+    }
+    let (mantissa, exponent) = match unsigned.split_once(['e', 'E']) {
+        Some((m, e)) => (m, Some(e.strip_prefix(['+', '-']).unwrap_or(e))),
+        None => (unsigned, None),
+    };
+    let fraction = mantissa.split_once('.');
+    let valid_mantissa = if let Some((whole, part)) = fraction {
+        valid_digits(whole, 10) && valid_digits(part, 10)
+    } else {
+        valid_digits(mantissa, 10)
+    };
+    if !valid_mantissa || exponent.is_some_and(|e| !valid_digits(e, 10)) { return Err(invalid()); }
+    let clean = s.replace('_', "");
+    if fraction.is_some() || exponent.is_some() {
+        let n: f64 = clean.parse().map_err(|_| invalid())?;
+        if n.is_finite() { return Ok(Token::Real(if n == 0.0 { 0.0 } else { n })); }
+    } else if let Ok(n) = clean.parse() {
+        return Ok(Token::Int(n));
+    }
+    Err(invalid())
+}
+
+pub fn lex(source: &str) -> Result<Vec<Line>> {
+    if source.starts_with('\u{feff}') { return Err("unexpected UTF-8 BOM (line 1)".into()); }
+    let mut lines = Vec::new();
+    let mut comment = false;
+    for (row, line) in source.lines().enumerate() {
+        let mut chars = line.chars().peekable();
+        let mut indent = 0;
+        while matches!(chars.peek(), Some(' ' | '\t')) {
+            indent += if chars.next() == Some('\t') { 4 } else { 1 };
+        }
+        let mut tokens = Vec::new();
+        while let Some(c) = chars.next() {
+            if comment {
+                if c == '*' && chars.next_if_eq(&'/').is_some() { comment = false; }
+                continue;
+            }
+            if c == '/' {
+                if chars.next_if_eq(&'/').is_some() { break; }
+                if chars.next_if_eq(&'*').is_some() { comment = true; continue; }
+            }
+            let result = if c == ' ' || c == '\t' {
+                continue;
+            } else if c == '"' {
+                let mut value = String::new();
+                let mut closed = false;
+                while let Some(next) = chars.next() {
+                    match next {
+                        '"' => { closed = true; break; }
+                        '\\' => {
+                            let escaped = match chars.next() {
+                                Some('n') => '\n', Some('r') => '\r', Some('t') => '\t',
+                                Some('"') => '"', Some('\\') => '\\',
+                                Some('u') if chars.next_if_eq(&'{').is_some() => {
+                                    let mut digits = String::new();
+                                    while let Some(digit) = chars.next_if(|ch| ch.is_ascii_hexdigit()) { digits.push(digit); }
+                                    if chars.next_if_eq(&'}').is_none() {
+                                        return Err(format!("unfinished Unicode escape (line {})", row + 1));
+                                    }
+                                    u32::from_str_radix(&digits, 16).ok().and_then(char::from_u32)
+                                        .ok_or_else(|| format!("invalid Unicode escape (line {})", row + 1))?
+                                }
+                                _ => return Err(format!("invalid escape (line {})", row + 1)),
+                            };
+                            value.push(escaped);
+                        }
+                        '\r' => return Err(format!("unescaped carriage return (line {})", row + 1)),
+                        _ => value.push(next),
+                    }
+                }
+                if closed { Ok(Token::Str(value)) } else { Err("unfinished string".into()) }
+            } else if c.is_ascii_digit() {
+                let mut s = String::from(c);
+                while let Some(&next) = chars.peek() {
+                    let exponent_sign = !s.starts_with("0x") && !s.starts_with("0X")
+                        && matches!(next, '+' | '-') && s.ends_with(['e', 'E']);
+                    if !next.is_ascii_alphanumeric() && !matches!(next, '_' | '.') && !exponent_sign {
+                        break;
+                    }
+                    if next == '.' && !chars.clone().nth(1).is_some_and(|ch| ch.is_ascii_digit()) {
+                        break;
+                    }
+                    s.push(chars.next().unwrap());
+                }
+                number(&s).or_else(|error| {
+                    if number(&format!("-{s}")) == Ok(Token::Int(i64::MIN)) { Ok(Token::MinimumMagnitude) }
+                    else { Err(error) }
+                })
+            } else if c == '.' && chars.next_if_eq(&'.').is_some() {
+                let op = if chars.next_if_eq(&'.').is_some() { "..." } else { ".." };
+                Ok(Token::Word(op.into()))
+            } else if c.is_ascii_alphabetic() || c == '_' {
+                let mut s = String::from(c);
+                while let Some(&next) = chars.peek() {
+                    if !(next.is_ascii_alphanumeric() || matches!(next, '_' | '?' | '!'))
+                        || next == '!' && chars.clone().nth(1) == Some('=') { break; }
+                    s.push(chars.next().unwrap());
+                }
+                Ok(Token::Word(s))
+            } else if "()[]{},:.+-*/%^<>=!@&|~?$".contains(c) {
+                let mut s = String::from(c);
+                if "+-*/%^<>=!".contains(c) && chars.next_if_eq(&'=').is_some() { s.push('='); }
+                Ok(Token::Word(s))
+            } else {
+                Err(format!("unexpected character {c:?}"))
+            };
+            tokens.push(result.map_err(|err| format!("{err} (line {})", row + 1))?);
+        }
+        if !tokens.is_empty() { lines.push(Line { number: row + 1, indent, tokens }); }
+    }
+    if comment { return Err("unfinished block comment".into()); }
+    Ok(lines)
+}
+
+#[derive(Clone)]
+pub struct Symbol {
+    pub text: String,
+    pub slot: usize,
+    pub builtin: bool,
+}
+
+impl From<String> for Symbol {
+    fn from(text: String) -> Self { Self { text, slot: usize::MAX, builtin: false } }
+}
+
+#[derive(Clone)]
+pub enum Expr {
+    Literal(Token),
+    Bool(bool),
+    Name(Symbol),
+    Vec(Vec<(Option<Expr>, Expr)>),
+    Get(Box<Expr>, Box<Expr>),
+    Field(Box<Expr>, String),
+    Call(Box<Expr>, Vec<(Option<Expr>, Expr)>),
+    Range(Box<Expr>, Box<Expr>),
+    Expand(Box<Expr>),
+    Unary(Symbol, Box<Expr>),
+    Binary(Symbol, Box<Expr>, Box<Expr>),
+    Compare(Box<Expr>, Vec<(Symbol, Expr)>),
+}
+
+#[derive(Clone)]
+pub struct Function {
+    pub name: String,
+    pub types: Vec<String>,
+    pub params: Vec<String>,
+    pub param_slots: Vec<usize>,
+    pub body: Vec<Stmt>,
+    pub line: usize,
+    pub public: bool,
+    pub override_: bool,
+}
+
+#[derive(Clone)]
+pub struct Field {
+    pub name: String,
+    pub kind: String,
+    pub public: bool,
+}
+
+#[derive(Clone)]
+pub struct Class {
+    pub name: String,
+    pub parent: Option<String>,
+    pub fields: Vec<Field>,
+    pub methods: Vec<Rc<Function>>,
+}
+
+#[derive(Clone)]
+pub enum Kind {
+    Set(Expr, String, Expr, bool),
+    Expression(Expr),
+    Return(Option<Expr>),
+    If(Expr, Vec<Stmt>, Vec<Stmt>),
+    Loop(Expr, Vec<Stmt>),
+    For(Symbol, Expr, Vec<Stmt>),
+}
+
+#[derive(Clone)]
+pub struct Stmt { pub line: usize, pub kind: Kind }
+
+pub struct Program {
+    pub body: Vec<Stmt>,
+    pub functions: Vec<(Rc<Function>, bool)>,
+    pub classes: Vec<(Class, bool)>,
+    pub special: Vec<(String, Vec<Expr>, Expr, usize)>,
+}
+
+#[derive(Clone, Default)]
+pub struct Ops {
+    pub infix: HashSet<String>,
+    pub prefix: HashSet<String>,
+    pub postfix: HashSet<String>,
+    pub compare: HashSet<String>,
+}
+
+impl Ops {
+    pub fn insert(&mut self, name: &str, style: &str) {
+        match style {
+            "prefix" => &mut self.prefix,
+            "postfix" => &mut self.postfix,
+            "comparison" => &mut self.compare,
+            _ => &mut self.infix,
+        }.insert(name.to_string());
+    }
+
+    fn precedence(&self, op: &str) -> Option<u8> {
+        Some(match op {
+            "or" => 1, "and" => 2,
+            "==" | "!=" | "<" | "<=" | ">" | ">=" => 4,
+            "+" | "-" => 6, "*" | "/" | "%" => 7, "^" => 9,
+            op if self.compare.contains(op) => 4,
+            op if self.infix.contains(op) => 5,
+            _ => return None,
+        })
+    }
+}
+
+struct Cursor<'a> { tokens: &'a [Token], pos: usize, ops: &'a Ops }
+
+impl<'a> Cursor<'a> {
+    fn new(tokens: &'a [Token], ops: &'a Ops) -> Self { Self { tokens, pos: 0, ops } }
+    fn peek(&self) -> Option<&'a str> { word(self.tokens.get(self.pos)) }
+    fn at(&self, s: &str) -> bool { self.peek() == Some(s) }
+    fn eat(&mut self, s: &str) -> bool {
+        if self.at(s) { self.pos += 1; true } else { false }
+    }
+    fn expect(&mut self, s: &str) -> Result<()> {
+        if self.eat(s) { Ok(()) } else { Err(format!("expected {s:?}")) }
+    }
+    fn name(&mut self) -> Result<String> {
+        let name = self.peek().filter(|s| s.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_'))
+            .ok_or("expected a name")?.to_string();
+        self.pos += 1;
+        Ok(name)
+    }
+    fn end(&self) -> Result<()> {
+        if self.pos == self.tokens.len() { Ok(()) } else {
+            Err(format!("unexpected token {:?}", self.tokens[self.pos]))
+        }
+    }
+
+    fn expr(&mut self, min: u8) -> Result<Expr> {
+        let token = self.tokens.get(self.pos).ok_or("expected an expression")?.clone();
+        self.pos += 1;
+        let mut left = match token {
+            Token::Word(ref s) if s == "(" => {
+                let result = self.expr(0)?;
+                self.expect(")")?;
+                result
+            }
+            Token::Word(ref s) if s == "[" => {
+                Expr::Vec(self.entries("]")?)
+            }
+            Token::Word(ref s) if s == "true" || s == "false" => Expr::Bool(s == "true"),
+            Token::Word(s) if s == "not" || s == "+" || s == "-" || self.ops.prefix.contains(&s) => {
+                if s == "-" && self.tokens.get(self.pos) == Some(&Token::MinimumMagnitude)
+                    && word(self.tokens.get(self.pos + 1)) != Some("^") {
+                    self.pos += 1;
+                    Expr::Literal(Token::Int(i64::MIN))
+                } else {
+                    let power = if s == "not" { 3 } else { 8 };
+                    Expr::Unary(s.into(), Box::new(self.expr(power)?))
+                }
+            }
+            Token::MinimumMagnitude => return Err("integer out of range".into()),
+            Token::Word(s) if s.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_') => Expr::Name(s.into()),
+            Token::Word(s) => return Err(format!("unexpected {s:?} in expression")),
+            other => Expr::Literal(other),
+        };
+
+        while let Some(op) = self.peek() {
+            match op {
+                "(" => {
+                    self.pos += 1;
+                    left = Expr::Call(Box::new(left), self.entries(")")?);
+                    continue;
+                }
+                "[" => {
+                    self.pos += 1;
+                    let index = self.sequence()?;
+                    self.expect("]")?;
+                    left = Expr::Get(Box::new(left), Box::new(index));
+                    continue;
+                }
+                "." => {
+                    self.pos += 1;
+                    left = Expr::Field(Box::new(left), self.name()?);
+                    continue;
+                }
+                op if self.ops.postfix.contains(op) => {
+                    self.pos += 1;
+                    left = Expr::Unary(op.to_string().into(), Box::new(left));
+                    continue;
+                }
+                _ => {}
+            }
+            let Some(power) = self.ops.precedence(op).filter(|power| *power >= min) else { break; };
+            self.pos += 1;
+            let right = self.expr(if op == "^" { power } else { power + 1 })?;
+            if power == 4 {
+                let mut chain = vec![(op.to_string().into(), right)];
+                while let Some(next) = self.peek().filter(|op| self.ops.precedence(op) == Some(4)) {
+                    self.pos += 1;
+                    chain.push((next.to_string().into(), self.expr(5)?));
+                }
+                left = Expr::Compare(Box::new(left), chain);
+            } else {
+                left = Expr::Binary(op.to_string().into(), Box::new(left), Box::new(right));
+            }
+        }
+        Ok(left)
+    }
+
+    fn sequence(&mut self) -> Result<Expr> {
+        let first = self.expr(0)?;
+        if self.eat("..") {
+            Ok(Expr::Range(Box::new(first), Box::new(self.expr(0)?)))
+        } else if self.eat("...") {
+            Ok(Expr::Expand(Box::new(first)))
+        } else {
+            Ok(first)
+        }
+    }
+
+    fn entries(&mut self, close: &str) -> Result<Vec<(Option<Expr>, Expr)>> {
+        let mut entries = Vec::new();
+        if self.eat(close) { return Ok(entries); }
+        loop {
+            let first = self.sequence()?;
+            entries.push(if self.eat(":") { (Some(first), self.expr(0)?) } else { (None, first) });
+            if self.eat(close) { return Ok(entries); }
+            self.expect(",")?;
+        }
+    }
+
+    fn names(&mut self) -> Result<Vec<String>> {
+        self.expect("(")?;
+        let mut names = Vec::new();
+        if self.eat(")") { return Ok(names); }
+        loop {
+            names.push(self.name()?);
+            if self.eat(")") { return Ok(names); }
+            self.expect(",")?;
+        }
+    }
+}
+
+pub fn operator_header(tokens: &[Token]) -> Result<Option<(String, String, bool)>> {
+    let exported = word(tokens.first()) == Some("export");
+    let index = usize::from(exported);
+    let kind = word(tokens.get(index));
+    if !matches!(kind, Some("operator" | "comparison")) { return Ok(None); }
+    let default_ops = Ops::default();
+    let mut c = Cursor::new(&tokens[index + 1..], &default_ops);
+    let prefix = !c.at("(");
+    if !prefix { c.names()?; }
+    let name = c.peek().ok_or("expected an operator name")?.to_string();
+    c.pos += 1;
+    let style = if kind == Some("comparison") { "comparison" }
+        else if prefix { "prefix" } else if c.at("(") { "infix" } else { "postfix" };
+    Ok(Some((name, style.into(), exported)))
+}
+
+pub fn imports(lines: &[Line]) -> Result<Vec<(usize, String)>> {
+    let mut imports = Vec::new();
+    let mut has_body = false;
+    for line in lines {
+        if word(line.tokens.first()) != Some("import") {
+            has_body = true;
+            continue;
+        }
+        if line.indent != 0 || has_body { return Err(format!("import must be at the start of the file (line {})", line.number)); }
+        for (index, token) in line.tokens[1..].iter().enumerate() {
+            match (index % 2, token) {
+                (0, Token::Str(path)) => imports.push((line.number, path.clone())),
+                (1, Token::Word(comma)) if comma == "," => {}
+                _ => return Err(format!("expected a quoted import path (line {})", line.number)),
+            }
+        }
+        if line.tokens.len() % 2 != 0 { return Err(format!("expected a quoted import path (line {})", line.number)); }
+    }
+    Ok(imports)
+}
+
+pub fn parse(lines: &[Line], ops: &Ops) -> Result<Program> {
+    let mut p = Parser { lines, i: 0, ops };
+    let mut program = Program { body: Vec::new(), functions: Vec::new(), classes: Vec::new(), special: Vec::new() };
+    while let Some(line) = p.lines.get(p.i) {
+        let line = line.clone();
+        if line.indent != 0 { return Err(format!("unexpected indentation (line {})", line.number)); }
+        p.i += 1;
+        let mut c = Cursor::new(&line.tokens, ops);
+        let export = c.eat("export");
+        let result: Result<()> = (|| {
+            match c.peek() {
+                Some("import") => {}
+                Some("function") => {
+                    let function = p.function(&mut c, &line, true, false)?;
+                    if function.name.starts_with('~') { return Err("destructor must be inside an object".into()); }
+                    program.functions.push((Rc::new(function), export));
+                }
+                Some("operator" | "comparison") => {
+                    let (name, _, _) = operator_header(&line.tokens)?.ok_or("expected operator")?;
+                    c.pos += 1;
+                    let mut types = if c.at("(") { c.names()? } else { Vec::new() };
+                    c.pos += 1;
+                    if c.at("(") { types.extend(c.names()?); }
+                    program.functions.push((Rc::new(p.function_tail(&mut c, &line, name, types, true, false)?), export));
+                }
+                Some("object") => program.classes.push((p.class(&mut c, &line)?, export)),
+                _ => {
+                    let stmt = p.statement(&mut c, &line, export)?;
+                    if let Kind::Set(Expr::Call(callee, args), op, value, exported) = &stmt.kind {
+                        let Expr::Name(name) = callee.as_ref() else { return Err("expected a function name in a one-value definition".into()); };
+                        if op != "=" || *exported || !program.functions.iter().any(|(f, _)| f.name == name.text) {
+                            return Err("one-value definition must follow its function in this file".into());
+                        }
+                        let args = args.iter().map(|(key, argument)| {
+                            if key.is_none() { Ok(argument.clone()) } else { Err("one-value definitions take positional arguments") }
+                        }).collect::<std::result::Result<Vec<_>, _>>()?;
+                        program.special.push((name.text.clone(), args, value.clone(), line.number));
+                    } else {
+                        program.body.push(stmt);
+                    }
+                }
+            }
+            Ok(())
+        })();
+        result.map_err(|e| if e.contains("(line ") { e } else { format!("{e} (line {})", line.number) })?;
+    }
+    Ok(program)
+}
+
+struct Parser<'a> { lines: &'a [Line], i: usize, ops: &'a Ops }
+
+impl Parser<'_> {
+    fn block(&mut self, parent: usize) -> Result<Vec<Stmt>> {
+        let indent = self.lines.get(self.i).filter(|line| line.indent > parent).ok_or("expected an indented block")?.indent;
+        let mut stmts = Vec::new();
+        while let Some(line) = self.lines.get(self.i).filter(|line| line.indent >= indent).cloned() {
+            if line.indent != indent { return Err(format!("unexpected indentation (line {})", line.number)); }
+            self.i += 1;
+            let mut c = Cursor::new(&line.tokens, self.ops);
+            stmts.push(self.statement(&mut c, &line, false)
+                .map_err(|e| if e.contains("(line ") { e } else { format!("{e} (line {})", line.number) })?);
+        }
+        Ok(stmts)
+    }
+
+    fn statement(&mut self, c: &mut Cursor<'_>, line: &Line, export: bool) -> Result<Stmt> {
+        let kind = match c.peek() {
+            Some("if") if !export => {
+                c.pos += 1;
+                let cond = c.expr(0)?;
+                c.end()?;
+                let yes = self.block(line.indent)?;
+                let mut no = Vec::new();
+                if let Some(next) = self.lines.get(self.i).filter(|l| l.indent == line.indent && word(l.tokens.first()) == Some("else")) {
+                    if next.tokens.len() != 1 { return Err("expected a block after else".into()); }
+                    self.i += 1;
+                    no = self.block(line.indent)?;
+                }
+                Kind::If(cond, yes, no)
+            }
+            Some("loop") if !export => {
+                c.pos += 1;
+                let cond = c.expr(0)?;
+                c.end()?;
+                Kind::Loop(cond, self.block(line.indent)?)
+            }
+            Some("for") if !export => {
+                c.pos += 1;
+                let name = c.name()?;
+                c.expect("in")?;
+                let values = c.expr(0)?;
+                c.end()?;
+                Kind::For(name.into(), values, self.block(line.indent)?)
+            }
+            Some("return") if !export => {
+                c.pos += 1;
+                Kind::Return(if c.pos == c.tokens.len() { None } else { Some(c.expr(0)?) })
+            }
+            _ => {
+                let target = c.expr(0)?;
+                if let Some(op @ ("=" | "+=" | "-=" | "*=" | "/=")) = c.peek() {
+                    c.pos += 1;
+                    if export && !matches!(&target, Expr::Name(_)) { return Err("expected an exported name".into()); }
+                    Kind::Set(target, op.to_string(), c.expr(0)?, export)
+                } else if export { return Err("expected a definition after export".into()); }
+                else { Kind::Expression(target) }
+            }
+        };
+        c.end()?;
+        Ok(Stmt { line: line.number, kind })
+    }
+
+    fn function(&mut self, c: &mut Cursor<'_>, line: &Line, public: bool, override_: bool) -> Result<Function> {
+        c.expect("function")?;
+        let destructor = c.eat("~");
+        let mut name = c.name()?;
+        if destructor { name.insert(0, '~'); }
+        let types = c.names()?;
+        if destructor && !types.is_empty() { return Err("destructor must have no arguments".into()); }
+        self.function_tail(c, line, name, types, public, override_)
+    }
+
+    fn function_tail(&mut self, c: &mut Cursor<'_>, line: &Line, name: String, types: Vec<String>, public: bool, override_: bool) -> Result<Function> {
+        let params = if c.eat("as") { c.names()? } else { Vec::new() };
+        c.end()?;
+        if types.len() != params.len() || params.iter().collect::<HashSet<_>>().len() != params.len() ||
+            types.iter().any(|t| !is_type(t)) {
+            return Err("invalid function signature".into());
+        }
+        Ok(Function { name, types, params, param_slots: Vec::new(), body: self.block(line.indent)?, line: line.number, public, override_ })
+    }
+
+    fn class(&mut self, c: &mut Cursor<'_>, line: &Line) -> Result<Class> {
+        c.expect("object")?;
+        let name = c.name()?;
+        let parent = if c.eat("from") { Some(c.name()?) } else { None };
+        c.expect("{")?;
+        c.end()?;
+        let mut class = Class { name, parent, fields: Vec::new(), methods: Vec::new() };
+        let mut public = false;
+        let mut override_ = false;
+        while let Some(member) = self.lines.get(self.i).cloned() {
+            self.i += 1;
+            let mut m = Cursor::new(&member.tokens, self.ops);
+            if m.eat("}") {
+                m.end()?;
+                if member.indent != line.indent { return Err("unexpected indentation of object closing brace".into()); }
+                if override_ { return Err("expected a method after @override".into()); }
+                return Ok(class);
+            }
+            if m.eat("public") || m.eat("private") {
+                public = word(member.tokens.first()) == Some("public");
+                m.expect(":")?;
+            } else if m.eat("@") {
+                m.expect("override")?;
+                override_ = true;
+            } else if m.at("function") {
+                let method = self.function(&mut m, &member, public, override_)?;
+                if method.name.starts_with('~') && method.name[1..] != class.name {
+                    return Err("destructor name must match the object".into());
+                }
+                class.methods.push(Rc::new(method));
+                override_ = false;
+            } else {
+                let kind = m.name()?;
+                if !is_type(&kind) { return Err(format!("unknown field type {kind}")); }
+                class.fields.push(Field { name: m.name()?, kind, public });
+            }
+            m.end()?;
+        }
+        Err("object needs a closing brace".into())
+    }
+}
+
+pub fn is_type(s: &str) -> bool {
+    matches!(s, "num" | "str" | "bool" | "vec" | "obj" | "func")
+}

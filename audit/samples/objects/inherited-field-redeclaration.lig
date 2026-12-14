@@ -1,0 +1,9 @@
+object A {
+    public:
+        num hp
+}
+object B from A {
+    public:
+        num hp
+}
+a = B()

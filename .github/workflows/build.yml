@@ -1,0 +1,230 @@
+name: LIG 0.2 build
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install stable --profile minimal
+      - run: timeout 300 cargo +stable build --manifest-path rust/Cargo.toml
+      - name: Run the battle example
+        shell: bash
+        run: |
+          set -euo pipefail
+          actual="$(timeout 15 rust/target/debug/lig examples/battle.lig)"
+          printf '%s\n' "$actual"
+          test "$actual" = $'20\n8\n-7\n3'
+      - name: Exercise language and built-in examples
+        shell: bash
+        run: |
+          set -euo pipefail
+          sample_dir="$(mktemp -d)"
+          cat > "$sample_dir/data.lig" <<'LIG'
+          export scores = [3, 1, 2]
+          export function add(num, num) as (x, y)
+              return x + y
+          LIG
+          cat > "$sample_dir/dev.lig" <<'LIG'
+          import "data.lig"
+          print(fib(0))
+          function fib(num) as (n)
+              return n
+          fib(0) = 42
+          function neg(num) as (n)
+              return -n
+          scores[0] = 4
+          print(sort(scores, "key": neg))
+          print(add("y": 3, "x": 2))
+          print([1 .. 3])
+          print(scores[1 .. 2])
+          print(tostr(2.675, "digits": 2))
+          print(tostr(1234.5, "digits": 2, "sep": ","))
+          print(pad("猫", 3) + "!")
+          print(find("猫犬", "犬"))
+          same = scores
+          print(same == scores)
+          print(veccopy(scores) == scores)
+          print(false and unavailable)
+          print(cantonum("0x1f"))
+          print(tonum("-0x1f"))
+          print(readfile("missing-lig-smoke-file")["reason"])
+          seed(1)
+          print([randint(1, 100), randint(1, 100), randint(1, 100), randint(1, 100), randint(1, 100)])
+          object Base {
+              function ~Base()
+                  print("base")
+          }
+          object Child from Base {
+              function ~Child()
+                  print("child")
+          }
+          function create()
+              return Child()
+          instance = create()
+          LIG
+          actual="$(timeout 15 rust/target/debug/lig "$sample_dir/dev.lig")"
+          printf '%s\n' "$actual"
+          test "$actual" = $'42\n[4, 2, 1]\n5\n[1, 2, 3]\n[1, 2]\n2.67\n1,234.50\n猫 !\n1\ntrue\nfalse\nfalse\ntrue\n-31\nfile not found\n[58, 23, 1, 84, 72]\nchild\nbase'
+          cat > "$sample_dir/private.lig" <<'LIG'
+          object Example {
+              private:
+                  function hidden()
+                      return 1
+          }
+          instance = Example()
+          method = instance.hidden
+          LIG
+          if timeout 15 rust/target/debug/lig "$sample_dir/private.lig" 2>"$sample_dir/error"; then
+            exit 1
+          fi
+          grep -F 'unknown member hidden' "$sample_dir/error"
+      - name: Check exported function identity and binding conflicts
+        shell: bash
+        run: |
+          set -euo pipefail
+          sample_dir="$(mktemp -d)"
+          cat > "$sample_dir/functions.lig" <<'LIG'
+          export function original()
+              return 1
+          export function getfunc()
+              return original
+          function original(num) as (number)
+              return number
+          LIG
+          cat > "$sample_dir/identity.lig" <<'LIG'
+          import "functions.lig"
+          print(getfunc() == original)
+          print(original())
+          LIG
+          test "$(timeout 15 rust/target/debug/lig "$sample_dir/identity.lig")" = $'true\n1'
+          cat > "$sample_dir/private-overload.lig" <<'LIG'
+          import "functions.lig"
+          print(original(5))
+          LIG
+          cat > "$sample_dir/parameter.lig" <<'LIG'
+          function f()
+              return 3
+          function g(num) as (f)
+              return f
+          print(g(8))
+          LIG
+          cat > "$sample_dir/iteration.lig" <<'LIG'
+          operator (num) plus (num) as (a, b)
+              return a + b
+          for plus in [8]
+              print(plus)
+          LIG
+          for case in private-overload parameter iteration; do
+            status=0
+            timeout 15 rust/target/debug/lig "$sample_dir/$case.lig" 2>"$sample_dir/$case.err" || status=$?
+            test "$status" -eq 1
+          done
+          grep -F 'no matching function original' "$sample_dir/private-overload.err"
+          grep -F '"f" is reserved' "$sample_dir/parameter.err"
+          grep -F '"plus" is reserved' "$sample_dir/iteration.err"
+      - name: Check variable slots after shadowing and during recursion
+        shell: bash
+        run: |
+          set -euo pipefail
+          actual="$(timeout 15 rust/target/debug/lig examples/scope-slots.lig)"
+          printf '%s\n' "$actual"
+          test "$actual" = $'10\n11\n10\n11\n10\n10\n10\n0\n1\n2'
+      - name: Exercise experimental ML kernels
+        shell: bash
+        run: |
+          set -euo pipefail
+          sample_dir="$(mktemp -d)"
+          trap 'rm -rf "$sample_dir"' EXIT
+          cp stdlib/ml.lig "$sample_dir/ml.lig"
+          cat > "$sample_dir/kernels.lig" <<'LIG'
+          import "ml.lig"
+          print(dot([1, 2], [3, 4]))
+          print(dot([], []))
+          print(matvec([[1, 2], [3, 4]], [2, 3]))
+          print(exp(0))
+          print(log(1))
+          print(sigmoid(-1000))
+          print(sigmoid(1000))
+          print(tostr(binaryentropy(0.5), "digits": 6))
+          LIG
+          binary=rust/target/debug/lig
+          actual="$(timeout 15 "$binary" "$sample_dir/kernels.lig")"
+          test "$actual" = $'11.0\n0.0\n[8.0, 18.0]\n1.0\n0.0\n0.0\n1.0\n0.693147'
+          actual="$(timeout 15 "$binary" examples/active-learning.lig)"
+          printf '%s\n' "$actual"
+          test "$actual" = $'predictions\nfalse\nfalse\ntrue\ntrue\nquery\n[1.0, 0.0]'
+
+          expect_error() {
+            local expression="$1" diagnostic="$2" status=0
+            printf 'import "ml.lig"\nprint(%s)\n' "$expression" > "$sample_dir/error.lig"
+            timeout 15 "$binary" "$sample_dir/error.lig" 2>"$sample_dir/stderr" || status=$?
+            test "$status" -eq 1
+            grep -F "$diagnostic" "$sample_dir/stderr"
+          }
+
+          expect_error 'dot([1, 2], [3])' 'dimension mismatch'
+          expect_error 'dot([1, "x"], [3, 4])' 'requires numeric values'
+          expect_error 'matvec([[1, 2], [3]], [2, 3])' 'dimension mismatch'
+          expect_error 'matvec([], ["x"])' 'requires numeric values'
+          expect_error 'log(0)' 'requires a positive number'
+          expect_error 'exp(1000)' 'non-finite result'
+      - name: Compile and run standalone LIG executables
+        shell: bash
+        env:
+          RUSTUP_TOOLCHAIN: stable
+        run: |
+          set -euo pipefail
+          sample_dir="$(mktemp -d)"
+          trap 'rm -rf "$sample_dir"' EXIT
+          mkdir -p "$sample_dir/sources/examples" "$sample_dir/sources/stdlib"
+          cp examples/battle.lig examples/active-learning.lig "$sample_dir/sources/examples/"
+          cp stdlib/ml.lig "$sample_dir/sources/stdlib/"
+          lig="$PWD/rust/target/debug/lig"
+
+          for name in battle active-learning; do
+            source="$sample_dir/sources/examples/$name.lig"
+            timeout 15 "$lig" "$source" >"$sample_dir/$name.expected"
+            timeout 90 "$lig" compile "$source" -o "$sample_dir/$name"
+            timeout 15 "$sample_dir/$name" >"$sample_dir/$name.actual"
+            diff -u "$sample_dir/$name.expected" "$sample_dir/$name.actual"
+          done
+
+          cat >"$sample_dir/sources/arguments.lig" <<'LIG'
+          print(args())
+          print(input()["value"])
+          print(readfile("data.txt")["value"])
+          exit(7)
+          LIG
+          timeout 90 "$lig" compile "$sample_dir/sources/arguments.lig" -o "$sample_dir/arguments"
+          if timeout 15 "$lig" compile "$sample_dir/sources/arguments.lig" -o "$sample_dir/battle" 2>"$sample_dir/error"; then
+            exit 1
+          fi
+          grep -F 'output already exists' "$sample_dir/error"
+
+          printf 'print(\n' > "$sample_dir/sources/invalid.lig"
+          if timeout 15 "$lig" compile "$sample_dir/sources/invalid.lig" -o "$sample_dir/invalid" 2>"$sample_dir/error"; then
+            exit 1
+          fi
+          grep -F 'line 1' "$sample_dir/error"
+          test ! -e "$sample_dir/invalid"
+
+          rm -rf "$sample_dir/sources"
+          for name in battle active-learning; do
+            timeout 15 "$sample_dir/$name" >"$sample_dir/$name.actual"
+            diff -u "$sample_dir/$name.expected" "$sample_dir/$name.actual"
+          done
+
+          cd "$sample_dir"
+          printf data >data.txt
+          status=0
+          printf 'hello\n' | timeout 15 ./arguments one two >arguments.actual || status=$?
+          test "$status" -eq 7
+          printf '%s\n' '["one", "two"]' hello data | diff -u - arguments.actual
+      - name: Run the language specification audit
+        run: timeout 180 python3 audit/run.py rust/target/debug/lig audit/cases.json

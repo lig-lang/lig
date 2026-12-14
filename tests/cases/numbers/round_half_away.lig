@@ -1,6 +1,0 @@
-print(tostr(round(2.5)))
-print(tostr(round(-2.5)))
-print(tostr(round(2.4)))
-print(tostr(round(-0.4)))
-print(tostr(floor(-1.5)))
-print(tostr(ceil(-1.5)))

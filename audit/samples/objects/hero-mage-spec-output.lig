@@ -1,0 +1,69 @@
+object Hero {
+
+    function Hero(num) as (initial)
+        hp = initial        
+    private: //この中の変数や関数はプライベートで、このオブジェクトの外からは読み書きできない
+        num abc //オブジェクトの内側からのみ読んだり書いたりできる箱。objの変数は普通の変数(ラベル)とは違う. オブジェクトの箱には集合(num, str, func, bool, obj, vec)を定義する.(別に指定しないのを許容してもよいが, (エラーが増えそうなので)いまのところ定義を必須としている)
+    public: //この中の変数や関数はパブリック。外から読み書きできる（そもそも関数へ書き込む方法はないため、関数は読みだけできる）
+        num hp                        // オブジェクトの外からも読んだり書いたりできる箱。所属する集合をnum str func obj bool vecの中から定義する.
+      
+
+        function damage(num) as (amount)
+             hp -= amount
+}
+
+object Mage from Hero {
+    public:
+        obj aaa
+        @override
+        function damage(num) as (amount)
+            super.damage(amount / 2)  // 同じ Mage に対して Hero の damage を使う。
+//super.なんとか　で親の関数を呼べる。
+}
+
+// 子供はおやのコンストラクタを受け継ぐ
+/*
+イメージとしてはこう
+object Mage {
+    function Mage(num) as (initial)
+        hp = initial             
+
+    private:
+        abc //privateも継承される
+
+    public:
+        num hp                        // 外から読んだり書いたりできる箱。
+        obj aaa
+
+        function damage(num) as (amount)//↓のオーバーライドのせいで、この関数は外からは呼べなくなった。（中からはsuper.damageで呼べる）
+            hp -= amount
+
+        @override
+        function damage(num) as (amount)
+            super.damage(amount / 2)  // ↑の damage() を使う。
+}
+*/
+
+mage = Mage(100)                 // Mage のインスタンスを作り、固有の名前 mage を定義する。
+mage.damage(10)
+print(mage.hp)                    // 95.0
+
+//mage.abc = 3 これはエラー
+
+mage2 = objcopy(mage)             // mageの指し示すインスタンスをコピーした新しいインスタンスを作って、そのポインタをmage2に保存する。
+temp = mage                       // mageにtemp というラベルを付ける。
+temp.hp = 3                       // mageのhpに書き込む
+//temp.hp = "abc" Mageのhpはnum指定なのでstrは入らないのでここでエラー
+
+//インスタンスのパブリック変数は=の左辺にこれる。
+//これは普段のラベル付の変数における=とは異なり、インスタンス内部の値を更新する=となるので区別する。
+//同様に配列や辞書のa[1] b["hp"]も=の左辺にくることができ、これらもラベル付けの=とは異なる意味合いの=である
+//インスタンスのパブリック変数を指定するときは.がつくので区別可能である. これは処理系で利用する
+//配列や辞書も[なにかしら]があるから区別可能.これは処理系で利用する.
+//同時に, 変数における禁止文字として"."を追加する.
+print(mage.hp)                    // 3
+print(mage2.hp)                   // 95.0 objcopyで変数の中の値もコピーされる
+
+mage.aaa = mage2 //mage2のポインタがコピーされる.mage2自体はコピーされない
+mage.aaa.hp = 3 //なので,こうすると,
+print(mage2.hp) //出力は｢3｣となる

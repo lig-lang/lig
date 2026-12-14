@@ -1,3 +1,0 @@
-[] + [] = 1 before 2
-comparison (num) before (num) as (a, b)
-    return a < b

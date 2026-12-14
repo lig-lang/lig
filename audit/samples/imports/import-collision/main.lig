@@ -1,0 +1,2 @@
+import "left.lig", "right.lig"
+print(x)

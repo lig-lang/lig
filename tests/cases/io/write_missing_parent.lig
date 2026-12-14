@@ -1,4 +1,0 @@
-path = "../../case-fixtures/io/no-such-directory/output.txt"
-print(tostr(writefile(path, "x")))
-print(tostr(appendfile(path, "y")))
-print(tostr(exists(path)))

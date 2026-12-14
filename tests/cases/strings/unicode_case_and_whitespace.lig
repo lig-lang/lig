@@ -1,1 +1,0 @@
-print(tostr([upper("Straße"), lower("ΟΣ ΟΣΑ"), trim("\u{3000}\u{00A0}猫\u{202F}"), trim("\u{001C}x\u{001F}") == "\u{001C}x\u{001F}"]))

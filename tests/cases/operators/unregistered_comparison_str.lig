@@ -1,3 +1,0 @@
-[] + [] = "a" before "b"
-comparison (str) before (str) as (a, b)
-    return a < b

@@ -1,0 +1,4 @@
+import "left.lig", "right.lig", "base.lig"
+values[0] = 9
+print(readleft())
+print(readright())

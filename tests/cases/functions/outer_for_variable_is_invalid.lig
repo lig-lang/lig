@@ -1,5 +1,0 @@
-print("before")
-function f()
-    outer item = 2
-for item in []
-    print(tostr(item))

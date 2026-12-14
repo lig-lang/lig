@@ -1,3 +1,0 @@
-parts = split("::猫::::", "::")
-print(tostr(parts))
-print(join(parts, "|"))

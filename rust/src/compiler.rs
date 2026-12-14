@@ -1,0 +1,84 @@
+mod emit;
+
+use crate::{runtime, syntax::Result};
+use std::{
+    env, fs, io,
+    path::{Path, PathBuf},
+    process::Command,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+const RUNTIME_SOURCES: &[(&str, &str)] = &[
+    ("syntax.rs", include_str!("syntax.rs")),
+    ("runtime.rs", include_str!("runtime.rs")),
+    ("runtime/names.rs", include_str!("runtime/names.rs")),
+    ("runtime/builtins.rs", include_str!("runtime/builtins.rs")),
+    ("runtime/builtins/ml.rs", include_str!("runtime/builtins/ml.rs")),
+    ("runtime/builtins/width.rs", include_str!("runtime/builtins/width.rs")),
+];
+
+pub fn compile(source: &Path, output: &Path) -> Result<()> {
+    let output = env::current_dir().map_err(|err| err.to_string())?.join(output);
+    if fs::symlink_metadata(&output).is_ok() {
+        return Err(format!("output already exists: {}", output.display()));
+    }
+
+    let generated = runtime::compile_modules(source, emit::programs)?;
+    let parent = output.parent().ok_or("invalid output path")?;
+    let scratch = BuildDirectory::create(parent).map_err(|err| {
+        format!("cannot create build directory in {}: {err}", parent.display())
+    })?;
+    let root = &scratch.0;
+    for (path, contents) in RUNTIME_SOURCES {
+        let path = root.join(path);
+        fs::create_dir_all(path.parent().unwrap_or(root))
+            .and_then(|()| fs::write(&path, contents))
+            .map_err(|err| format!("cannot write runtime source {}: {err}", path.display()))?;
+    }
+    fs::write(root.join("main.rs"), generated).map_err(|err| err.to_string())?;
+
+    let executable = root.join(format!("program{}", env::consts::EXE_SUFFIX));
+    let rustc = env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    let result = Command::new(&rustc)
+        .current_dir(root)
+        .args(["--edition=2024", "--crate-name", "lig_compiled", "-C", "opt-level=2", "main.rs", "-o"])
+        .arg(&executable)
+        .output().map_err(|err| format!("cannot run Rust compiler {rustc:?}: {err}"))?;
+    if !result.status.success() {
+        let diagnostics = String::from_utf8_lossy(&result.stderr);
+        return Err(format!("Rust compilation failed ({}):\n{}", result.status, diagnostics.trim_end()));
+    }
+
+    // Build beside the destination and publish only a finished executable.
+    // The hard link fails if another process has already created the output.
+    fs::hard_link(&executable, &output)
+        .map_err(|err| format!("cannot create {}: {err}", output.display()))
+}
+
+pub fn default_output(source: &Path) -> Result<PathBuf> {
+    let stem = source.file_stem().ok_or("invalid source path")?;
+    let mut filename = stem.to_os_string();
+    filename.push(env::consts::EXE_SUFFIX);
+    Ok(source.with_file_name(filename))
+}
+
+struct BuildDirectory(PathBuf);
+
+impl BuildDirectory {
+    fn create(parent: &Path) -> io::Result<Self> {
+        let timestamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
+        for attempt in 0..32 {
+            let path = parent.join(format!(".lig-build-{}-{timestamp}-{attempt}", std::process::id()));
+            match fs::create_dir(&path) {
+                Ok(()) => return Ok(Self(path)),
+                Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(err) => return Err(err),
+            }
+        }
+        Err(io::Error::new(io::ErrorKind::AlreadyExists, "no available build-directory name"))
+    }
+}
+
+impl Drop for BuildDirectory {
+    fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+}

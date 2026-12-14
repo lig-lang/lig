@@ -1,2 +1,0 @@
-for index:letter in "é猫"
-    print(tostr(index) + "=" + letter)

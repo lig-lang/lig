@@ -1,6 +1,0 @@
-f(1) = "one"
-function f(num) as (n)
-    return "other"
-print(f(1))
-print(f(1.0))
-print(f(1.5))

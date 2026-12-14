@@ -1,2 +1,0 @@
-import ../../case-fixtures/import/io_path.lig
-print(read_from_case())

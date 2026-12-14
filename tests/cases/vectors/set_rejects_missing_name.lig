@@ -1,2 +1,0 @@
-print("before")
-print(tostr(set(["x": 1], "y", 2)))

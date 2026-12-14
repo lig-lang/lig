@@ -1,3 +1,0 @@
-0 ! = 10
-export operator (num) ! as (n)
-    return n + 1

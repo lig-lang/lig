@@ -1,4 +1,0 @@
-print("before")
-for item in []
-    for item in []
-        print("inside")

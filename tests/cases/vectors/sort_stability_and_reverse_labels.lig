@@ -1,4 +1,0 @@
-v = ["first": 2.0, "smaller": 1, "second": 2]
-print(tostr(sort(v)))
-print(tostr(reverse(v)))
-print(tostr(v))

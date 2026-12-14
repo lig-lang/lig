@@ -1,3 +1,0 @@
-key = "name"
-a = [key: 4, "tail": 5]
-print(tostr([a == ["name": 4], a == ["name": 4, "tail": 6], a == ["name": 4, "tail": 5]]))

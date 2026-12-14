@@ -1,2 +1,0 @@
-print("before")
-print(set("ab", 0, ""))

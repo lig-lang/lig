@@ -1,0 +1,2 @@
+import "calc.lig"
+print(2 plus 3)

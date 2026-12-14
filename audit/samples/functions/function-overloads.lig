@@ -1,0 +1,8 @@
+function twice(num) as (value) //引数の型を先に並べ、呼び名を as の後ろに書く。
+    return value * 2
+
+function twice(str) as (value)
+    return value + value
+
+print(twice(3))                    // 6
+print(twice("ha"))                 // haha

@@ -1,0 +1,4 @@
+function f(num) as (n)
+    return n
+function f(num) as (n)
+    return n

@@ -1,4 +1,0 @@
-print(tostr(1e-400))
-print(tostr(1e-300 * 1e-300))
-print(tostr(5e-324))
-print(tostr(5e-324 / 2))

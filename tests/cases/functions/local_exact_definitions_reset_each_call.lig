@@ -1,5 +1,0 @@
-function build(str) as (answer)
-    local(0) = answer
-    return local(0)
-print(build("first"))
-print(build("second"))

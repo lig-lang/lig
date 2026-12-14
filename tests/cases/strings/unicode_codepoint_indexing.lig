@@ -1,2 +1,0 @@
-s = "A\u{1F63A}e\u{0301}"
-print(tostr([count(s), s[1], s[-1], s[1 .. -2]]))

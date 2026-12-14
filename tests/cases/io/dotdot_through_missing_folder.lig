@@ -1,5 +1,0 @@
-path = "../../case-fixtures/io/missing/../path_walk_data.txt"
-print(tostr(readfile(path)))
-print(tostr(readlines(path)))
-print(tostr(exists(path)))
-print(tostr(readfile("../../case-fixtures/io/path_walk_data.txt")))

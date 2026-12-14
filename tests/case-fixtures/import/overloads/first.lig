@@ -1,5 +1,0 @@
-export function select(str) as (s)
-    return "first str"
-select(0) = "import exact"
-export function select(num) as (n)
-    return "first num"

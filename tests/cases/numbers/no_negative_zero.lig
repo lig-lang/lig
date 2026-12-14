@@ -1,5 +1,0 @@
-print(tostr(-0))
-print(tostr(-0.0))
-print(tostr(- 0.0))
-print(tostr(-1.0 * 0))
-print(tostr(6 % -3))

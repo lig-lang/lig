@@ -1,7 +1,0 @@
-v = ["x": 1, 2]
-saved = v
-v = set(v, "x", 7)
-v = set(v, -1, 8)
-v = append(v, 9)
-print(tostr(saved))
-print(tostr(v))

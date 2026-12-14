@@ -1,6 +1,0 @@
-first = input("first> ")
-print("<" + first["value"] + ">")
-last = input()
-print("<" + last["value"] + ">")
-end = input()
-print(end["reason"])

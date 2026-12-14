@@ -1,2 +1,0 @@
-print("before")
-print(tostr(sort(["1", 1])))

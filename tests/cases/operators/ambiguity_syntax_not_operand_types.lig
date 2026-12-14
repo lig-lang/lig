@@ -1,6 +1,0 @@
-operator (vec) ! as (v)
-    return v
-operator (num) ! (num) as (a, b)
-    return a + b
-print("before")
-print(tostr(1 ! - 2))

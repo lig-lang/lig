@@ -1,0 +1,9 @@
+function step(num) as (n)
+    return n + 1
+
+i = 0
+s = 0
+loop i < 50000
+    s = s + step(i)
+    i = i + 1
+print(s)

@@ -1,5 +1,0 @@
-left = ["": 7, 8]
-right = [7, "": 8]
-print(tostr(left == right))
-print(tostr(left != right))
-print(tostr(["": 7] == [7]))

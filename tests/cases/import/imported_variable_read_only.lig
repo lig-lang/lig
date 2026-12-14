@@ -1,4 +1,0 @@
-import ../../case-fixtures/import/live.lig
-function update()
-    outer amount = 99
-print("before")
