@@ -1,0 +1,515 @@
+[
+  {
+    "name": "assignment",
+    "program": "x = 3\n//これ以降 x と書かれた部分はすべて3になる\nprint(x) //print(3)ということ\na = x + 2 //a = 3 + 2 ということ\nprint(\"x\") //これはstrの \"x\" であり, xとは異なる.ため,｢x｣が出力される.",
+    "out": "3\nx\n"
+  },
+  {
+    "name": "value types",
+    "program": "object People{\nfunction People(num) as (x) //コンストラクタはprivateともpublicとも違うので,一番外側で定義する.\n    hp = x //↑の関係で, hpを事前に参照することになるが, ｢実際に処理が行われたときにxが定義されていなければエラーとなる｣だけなので問題ない　この行はインスタンスの箱を更新する\nprivate:\npublic:\n    num hp\n}\npeople1 = People(100) //Peopleを設計図に初期値100のインスタンスが作られる.そのポインタがpeople1に保存される **これがオブジェクトの定義文**\npeople1.hp = 30 //people1のポインタの指す先のインスタンスのhpが30に変わる.\n//ラベル付けにあたる変数\nnumber = 42                       // num。整数と実数を扱う。\ntext = \"hello\"                    // str\nready = true                      // bool。値は true と false。\n\n//ポインタ変数\noutput = print                    // func。ポインタ変数.関数も値として扱う。funcはベクトルの識別番号(ポインタ)を保存する\nscores = [10, 20, 30]             // vec。ポインタ変数.順序のある並び。vecはベクトルの識別番号(ポインタ)を保存する\nprofile = [\"name\": \"Koji\", \"hp\": 100]  // vec。名前付きのまとまり。\nmage1 = people1 //obj. ポインタ変数.objも値として扱う.関数･配列と同じように識別番号(ポインタ)を保存する\noutput(number)\noutput(text)\noutput(ready)\noutput(scores[1])\noutput(profile[\"hp\"])\noutput(mage1.hp)",
+    "out": "42\nhello\ntrue\n20\n100\n30\n",
+    "adapted": true
+  },
+  {
+    "name": "undefined at execution",
+    "program": "//unknownが定義されていないとすると\nprint(unknown) //この時点でエラー\nunknown = 3 //このように, 後で定義されていてもエラーとなる.",
+    "out": "",
+    "status": 1,
+    "diagnostic": "not defined"
+  },
+  {
+    "name": "undefined in skipped body",
+    "program": "//unknownが定義されていないとすると\nif false\n    print(unknown) //実行されないのでエラーにならない.",
+    "out": ""
+  },
+  {
+    "name": "vector sharing and new key",
+    "program": "record = []\na = [1, 2, 3] //[1,2,3]のベクトルのポインタがaに保存される **これが配列の定義文**\na[1] = 3 //aのポインタの指すベクトルの1+1=2番目を3に変える 配列は0オリジン。\np = a //aに保存されたポインタの値をpに移す\np[2] = 3 //pのポインタの指すベクトル(aの指すベクトルと同じ)の3番目を3に変える\nrecord[\"new\"] = 3 //範囲外の整数添字は Error、未知の文字列キーは追加\nprint(a)\nprint(p == a)\nprint(record[\"new\"])",
+    "out": "[1, 3, 3]\ntrue\n3\n",
+    "adapted": true
+  },
+  {
+    "name": "numeric index out of bounds",
+    "program": "a = [1]\na[1] = 3",
+    "out": "",
+    "status": 1,
+    "diagnostic": "index out of range"
+  },
+  {
+    "name": "constructor and field",
+    "program": "object People{\nfunction People(num) as (x) //コンストラクタはprivateともpublicとも違うので,一番外側で定義する.\n    hp = x //↑の関係で, hpを事前に参照することになるが, ｢実際に処理が行われたときにxが定義されていなければエラーとなる｣だけなので問題ない　この行はインスタンスの箱を更新する\nprivate:\npublic:\n    num hp\n}\npeople1 = People(100) //Peopleを設計図に初期値100のインスタンスが作られる.そのポインタがpeople1に保存される **これがオブジェクトの定義文**\npeople1.hp = 30 //people1のポインタの指す先のインスタンスのhpが30に変わる.\nprint(people1.hp)",
+    "out": "30\n"
+  },
+  {
+    "name": "function alias",
+    "program": "function f() //**これが関数の定義文**\n    print(\"Hello, world!\")\nf() //f二保存されたポインタの指し示す処理(print(\"Hello, world!\"))が呼ばれる.\na = f //fに保存されたポインタの値をaに移す\na() //aのポインタの指すベクトル(fの指すベクトルと同じ)を呼び出す\nprint(a == f)",
+    "out": "Hello, world!\nHello, world!\ntrue\n"
+  },
+  {
+    "name": "function reads file scope",
+    "program": "rate = 2\n\nfunction doubled(num) as (price)\n    return price * rate  \nprint(doubled(8))",
+    "out": "16\n"
+  },
+  {
+    "name": "file cannot see local",
+    "program": "function f()\n    rate = 3\nf()\nprint(rate)",
+    "out": "",
+    "status": 1,
+    "diagnostic": "not defined",
+    "adapted": true
+  },
+  {
+    "name": "local shadow",
+    "program": "function f()\n    a = 3\n    print(a)\n\na = 4 //このaは値3のaと別物としてカウントされる.そのため, 値3のaは影響を受けず, また関数fの中ではその内部の変数(値3のa)が優先されるので...\nf() //これの出力結果は3である.\nprint(a)",
+    "out": "3\n4\n"
+  },
+  {
+    "name": "shadow RHS 5",
+    "program": "rate = 4\nfunction f()\n    rate = 5 //これは別にできる. (エラーとはならない)\n    print(rate) //出力は5. このように,rateと書けば内側のrateが優先されるので, この関数内で値4のrateを参照するすべは｢rate = 5｣のせいでなくなる.\nf()\nprint(rate)",
+    "out": "5\n4\n",
+    "adapted": true
+  },
+  {
+    "name": "shadow RHS 8",
+    "program": "rate = 4\nfunction f()\n    rate = rate + rate //これも別にできる. rate(内側) = rate(外側) + rate(外側)\n    print(rate) //出力は8 print(rate(内側))\nf()\nprint(rate)",
+    "out": "8\n4\n",
+    "adapted": true
+  },
+  {
+    "name": "if has no scope",
+    "program": "x = 3\nif x < 4\n    y = 5\nprint(y)",
+    "out": "5\n"
+  },
+  {
+    "name": "variable-function collision",
+    "program": "function f()\n    return 3\nf = 2",
+    "out": "",
+    "status": 1,
+    "diagnostic": "reserved"
+  },
+  {
+    "name": "variable-operator collision",
+    "program": "operator (num) plus (num) as (a, b)\n    return a + b\nplus = 2",
+    "out": "",
+    "status": 1,
+    "diagnostic": "reserved"
+  },
+  {
+    "name": "parameter-function collision",
+    "program": "function f()\n    return 3\nfunction g(num) as (f)\n    return f\nprint(g(8))",
+    "out": "",
+    "status": 1,
+    "diagnostic": null,
+    "probe": true
+  },
+  {
+    "name": "iteration variable-operator collision",
+    "program": "operator (num) plus (num) as (a, b)\n    return a + b\nfor plus in [8]\n    print(plus)",
+    "out": "",
+    "status": 1,
+    "diagnostic": null,
+    "probe": true
+  },
+  {
+    "name": "function overloads",
+    "program": "function twice(num) as (value) //引数の型を先に並べ、呼び名を as の後ろに書く。\n    return value * 2\n\nfunction twice(str) as (value)\n    return value + value\n\nprint(twice(3))                    // 6\nprint(twice(\"ha\"))                 // haha\n",
+    "out": "6\nhaha\n"
+  },
+  {
+    "name": "Fibonacci and func value",
+    "program": "function fib(num) as (n)\n    return fib(n - 1) + fib(n - 2)\n\n//関数は一値の特別な値を定義することができる.ただし必ず本体の後ろに書き, 前に書くとエラー。他のファイルに書くことはできない\nfib(0) = 0                        \nfib(1) = 1                        \n\nfunction apply(func, num) as (action, input)\n    return action(input)\n\nevaluate = fib\ntools = [\"run\": evaluate]\nprint(apply(tools[\"run\"], 6))      // 8",
+    "out": "8\n"
+  },
+  {
+    "name": "one-value forward call",
+    "program": "print(fib(0))\nfunction fib(num) as (n)\n    return fib(n - 1) + fib(n - 2)\n\n//関数は一値の特別な値を定義することができる.ただし必ず本体の後ろに書き, 前に書くとエラー。他のファイルに書くことはできない\nfib(0) = 0                        \nfib(1) = 1                        \n\nfunction apply(func, num) as (action, input)\n    return action(input)\n\nevaluate = fib\ntools = [\"run\": evaluate]\nprint(apply(tools[\"run\"], 6))      // 8",
+    "out": "0\n8\n"
+  },
+  {
+    "name": "one-value written before declaration",
+    "program": "f(1) = 2\nfunction f(num) as (n)\n    return n",
+    "out": "",
+    "status": 1,
+    "diagnostic": "must follow"
+  },
+  {
+    "name": "one-value must be literal",
+    "program": "function f(num) as (n)\n    return n\nf(1 + 1) = 2",
+    "out": "",
+    "status": 1,
+    "diagnostic": "require literals"
+  },
+  {
+    "name": "one-value duplicate by numeric equality",
+    "program": "function f(num) as (n)\n    return n\nf(1) = 2\nf(1.0) = 3",
+    "out": "",
+    "status": 1,
+    "diagnostic": "duplicate one-value"
+  },
+  {
+    "name": "nested function declaration",
+    "program": "function f()\n    function g()\n        return 1\n    return g()",
+    "out": "",
+    "status": 1,
+    "diagnostic": null
+  },
+  {
+    "name": "returnless function is not a value",
+    "program": "function f()\n    print(1)\na = f()",
+    "out": "1\n",
+    "status": 1,
+    "diagnostic": "produced no value"
+  },
+  {
+    "name": "return constructed object",
+    "program": "object People{\nfunction People(num) as (x) //コンストラクタはprivateともpublicとも違うので,一番外側で定義する.\n    hp = x //↑の関係で, hpを事前に参照することになるが, ｢実際に処理が行われたときにxが定義されていなければエラーとなる｣だけなので問題ない　この行はインスタンスの箱を更新する\nprivate:\npublic:\n    num hp\n}\npeople1 = People(100) //Peopleを設計図に初期値100のインスタンスが作られる.そのポインタがpeople1に保存される **これがオブジェクトの定義文**\npeople1.hp = 30 //people1のポインタの指す先のインスタンスのhpが30に変わる.\nfunction make()\n    return People(24)\nprint(make().hp)",
+    "out": "24\n"
+  },
+  {
+    "name": "operators and comparisons",
+    "program": "operator (num) plus (num) as (left, right)\n    return left + right\n\n// 同じ名前でも(置き方が同じなら)引数の型を変えて定義すること(オーバーロード)は可能。\noperator (str) plus (str) as (left, right)\n    return left + right\n\n// 同じ名前に前置きや後置きを兼ねさせられない。よってこれはエラー\n//operator plus (str) as (right)\n//    return right\n\n// 比較は comparison で定義し、実際に使うときは連鎖して書ける。\ncomparison (num) lt (num) as (left, right)\n    return left < right\n\nprint(2 plus 3)                   // 5\nprint(\"a\" plus \"b\")               // ab\nprint(1 lt 2 lt 3)                // true\n\n// 関数の fib(0) = 0 に当たる形(一値の定義)は演算子にはない。\n// →特定の入力に対する演算を定めたいときは、演算子の本体に if を書く。",
+    "out": "5\nab\ntrue\n"
+  },
+  {
+    "name": "forward operator",
+    "program": "print(2 plus 3)\noperator (num) plus (num) as (left, right)\n    return left + right\n\n// 同じ名前でも(置き方が同じなら)引数の型を変えて定義すること(オーバーロード)は可能。\noperator (str) plus (str) as (left, right)\n    return left + right\n\n// 同じ名前に前置きや後置きを兼ねさせられない。よってこれはエラー\n//operator plus (str) as (right)\n//    return right\n\n// 比較は comparison で定義し、実際に使うときは連鎖して書ける。\ncomparison (num) lt (num) as (left, right)\n    return left < right\n\nprint(2 plus 3)                   // 5\nprint(\"a\" plus \"b\")               // ab\nprint(1 lt 2 lt 3)                // true\n\n// 関数の fib(0) = 0 に当たる形(一値の定義)は演算子にはない。\n// →特定の入力に対する演算を定めたいときは、演算子の本体に if を書く。",
+    "out": "5\n5\nab\ntrue\n"
+  },
+  {
+    "name": "same operator with two placements",
+    "program": "operator (num) plus (num) as (left, right)\n    return left + right\noperator plus (num) as (right)\n    return right",
+    "out": "",
+    "status": 1,
+    "diagnostic": "more than one placement"
+  },
+  {
+    "name": "comparison must return bool",
+    "program": "comparison (num) opp (num) as (a, b)\n    return 1\nprint(1 opp 2)",
+    "out": "",
+    "status": 1,
+    "diagnostic": "expected bool"
+  },
+  {
+    "name": "precedence",
+    "program": "print(2 ^ 3 ^ 2)\nprint((2 + 3) ^ 2)\nprint(2 + 3 * 4)\nprint(not 1 > 0 or true and false)",
+    "out": "512\n25\n14\nfalse\n"
+  },
+  {
+    "name": "comparison evaluation order and short circuit",
+    "program": "function effect(num) as (n)\n    print(n)\n    return n\nprint(effect(1) < effect(2) < effect(3))\nprint(false and unknown)\nprint(true or unknown)",
+    "out": "1\n2\n3\ntrue\nfalse\ntrue\n"
+  },
+  {
+    "name": "forward class",
+    "program": "print(People(22).hp)\nobject People{\nfunction People(num) as (x) //コンストラクタはprivateともpublicとも違うので,一番外側で定義する.\n    hp = x //↑の関係で, hpを事前に参照することになるが, ｢実際に処理が行われたときにxが定義されていなければエラーとなる｣だけなので問題ない　この行はインスタンスの箱を更新する\nprivate:\npublic:\n    num hp\n}\npeople1 = People(100) //Peopleを設計図に初期値100のインスタンスが作られる.そのポインタがpeople1に保存される **これがオブジェクトの定義文**\npeople1.hp = 30 //people1のポインタの指す先のインスタンスのhpが30に変わる.",
+    "out": "22\n"
+  },
+  {
+    "name": "loop",
+    "program": "remaining = 2\nif remaining > 0 and not false\n    loop remaining > 0\n        remaining = remaining - 1\n\nprint(remaining)                  // 0",
+    "out": "0\n"
+  },
+  {
+    "name": "for shadow",
+    "program": "item = 99\nfor item in [1, 2, 3] //この文はエラーではない。　forのある関数（外側の階層）内で定義されている変数と同名の変数も、定義できる。\n                       //ただし、同じ階層の変数が優先されるため, 外側の変数は参照する手段がなくなる\n    print(item) //これは外側の変数ではなくforで巡回している要素を示すitemを参照する\n\nprint(item) //このitemはforの中のitemとは別物なので、出力は99",
+    "out": "1\n2\n3\n99\n"
+  },
+  {
+    "name": "for scope",
+    "program": "for i in [1, 2, 3]\n    print(i)                   // 1、2、3を順に出力。\n//print(i)                       // forの外側に置かれたこの文はエラー。for の i はブロックの中だけ。\ni = 3  //forのiはforの中でのみ有効なので、このiとforのiは関係ない\nprint(i) //こっちのprint(i)は有効。↑で｢i = 3｣と定義されているから",
+    "out": "1\n2\n3\n3\n"
+  },
+  {
+    "name": "for variable read-only",
+    "program": "for item in [1, 2, 3]\n    item = 3",
+    "out": "",
+    "status": 1,
+    "diagnostic": "read-only",
+    "adapted": true
+  },
+  {
+    "name": "for snapshot",
+    "program": "a = [1, 2]\nfor item in a\n    a[1] = 9\n    a[\"new\"] = 10\n    print(item)\nprint(a[1])",
+    "out": "1\n2\n9\n"
+  },
+  {
+    "name": "if requires bool",
+    "program": "if 0\n    print(1)",
+    "out": "",
+    "status": 1,
+    "diagnostic": "expected bool",
+    "adapted": true
+  },
+  {
+    "name": "loop requires bool",
+    "program": "loop 0\n    print(1)",
+    "out": "",
+    "status": 1,
+    "diagnostic": "expected bool"
+  },
+  {
+    "name": "Hero Mage spec output",
+    "program": "object Hero {\n\n    function Hero(num) as (initial)\n        hp = initial        \n    private: //この中の変数や関数はプライベートで、このオブジェクトの外からは読み書きできない\n        num abc //オブジェクトの内側からのみ読んだり書いたりできる箱。objの変数は普通の変数(ラベル)とは違う. オブジェクトの箱には集合(num, str, func, bool, obj, vec)を定義する.(別に指定しないのを許容してもよいが, (エラーが増えそうなので)いまのところ定義を必須としている)\n    public: //この中の変数や関数はパブリック。外から読み書きできる（そもそも関数へ書き込む方法はないため、関数は読みだけできる）\n        num hp                        // オブジェクトの外からも読んだり書いたりできる箱。所属する集合をnum str func obj bool vecの中から定義する.\n      \n\n        function damage(num) as (amount)\n             hp -= amount\n}\n\nobject Mage from Hero {\n    public:\n        obj aaa\n        @override\n        function damage(num) as (amount)\n            super.damage(amount / 2)  // 同じ Mage に対して Hero の damage を使う。\n//super.なんとか　で親の関数を呼べる。\n}\n\n// 子供はおやのコンストラクタを受け継ぐ\n/*\nイメージとしてはこう\nobject Mage {\n    function Mage(num) as (initial)\n        hp = initial             \n\n    private:\n        abc //privateも継承される\n\n    public:\n        num hp                        // 外から読んだり書いたりできる箱。\n        obj aaa\n\n        function damage(num) as (amount)//↓のオーバーライドのせいで、この関数は外からは呼べなくなった。（中からはsuper.damageで呼べる）\n            hp -= amount\n\n        @override\n        function damage(num) as (amount)\n            super.damage(amount / 2)  // ↑の damage() を使う。\n}\n*/\n\nmage = Mage(100)                 // Mage のインスタンスを作り、固有の名前 mage を定義する。\nmage.damage(10)\nprint(mage.hp)                    // 95\n\n//mage.abc = 3 これはエラー\n\nmage2 = objcopy(mage)             // mageの指し示すインスタンスをコピーした新しいインスタンスを作って、そのポインタをmage2に保存する。\ntemp = mage                       // mageにtemp というラベルを付ける。\ntemp.hp = 3                       // mageのhpに書き込む\n//temp.hp = \"abc\" Mageのhpはnum指定なのでstrは入らないのでここでエラー\n\n//インスタンスのパブリック変数は=の左辺にこれる。\n//これは普段のラベル付の変数における=とは異なり、インスタンス内部の値を更新する=となるので区別する。\n//同様に配列や辞書のa[1] b[\"hp\"]も=の左辺にくることができ、これらもラベル付けの=とは異なる意味合いの=である\n//インスタンスのパブリック変数を指定するときは.がつくので区別可能である. これは処理系で利用する\n//配列や辞書も[なにかしら]があるから区別可能.これは処理系で利用する.\n//同時に, 変数における禁止文字として\".\"を追加する.\nprint(mage.hp)                    // 3\nprint(mage2.hp)                   // 95 objcopyで変数の中の値もコピーされる\n\nmage.aaa = mage2 //mage2のポインタがコピーされる.mage2自体はコピーされない\nmage.aaa.hp = 3 //なので,こうすると,\nprint(mage2.hp) //出力は｢3｣となる ",
+    "out": "95\n3\n95\n3\n",
+    "adapted": true
+  },
+  {
+    "name": "private field",
+    "program": "object Hero {\n\n    function Hero(num) as (initial)\n        hp = initial        \n    private: //この中の変数や関数はプライベートで、このオブジェクトの外からは読み書きできない\n        num abc //オブジェクトの内側からのみ読んだり書いたりできる箱。objの変数は普通の変数(ラベル)とは違う. オブジェクトの箱には集合(num, str, func, bool, obj, vec)を定義する.(別に指定しないのを許容してもよいが, (エラーが増えそうなので)いまのところ定義を必須としている)\n    public: //この中の変数や関数はパブリック。外から読み書きできる（そもそも関数へ書き込む方法はないため、関数は読みだけできる）\n        num hp                        // オブジェクトの外からも読んだり書いたりできる箱。所属する集合をnum str func obj bool vecの中から定義する.\n      \n\n        function damage(num) as (amount)\n             hp -= amount\n}\n\nobject Mage from Hero {\n    public:\n        obj aaa\n        @override\n        function damage(num) as (amount)\n            super.damage(amount / 2)  // 同じ Mage に対して Hero の damage を使う。\n//super.なんとか　で親の関数を呼べる。\n}\n\n// 子供はおやのコンストラクタを受け継ぐ\n/*\nイメージとしてはこう\nobject Mage {\n    function Mage(num) as (initial)\n        hp = initial             \n\n    private:\n        abc //privateも継承される\n\n    public:\n        num hp                        // 外から読んだり書いたりできる箱。\n        obj aaa\n\n        function damage(num) as (amount)//↓のオーバーライドのせいで、この関数は外からは呼べなくなった。（中からはsuper.damageで呼べる）\n            hp -= amount\n\n        @override\n        function damage(num) as (amount)\n            super.damage(amount / 2)  // ↑の damage() を使う。\n}\n*/\n\nmage = Mage(100)                 // Mage のインスタンスを作り、固有の名前 mage を定義する。\nmage.damage(10)\nprint(mage.hp)                    // 95\n\n//mage.abc = 3 これはエラー\n\nmage2 = objcopy(mage)             // mageの指し示すインスタンスをコピーした新しいインスタンスを作って、そのポインタをmage2に保存する。\ntemp = mage                       // mageにtemp というラベルを付ける。\ntemp.hp = 3                       // mageのhpに書き込む\n//temp.hp = \"abc\" Mageのhpはnum指定なのでstrは入らないのでここでエラー\n\n//インスタンスのパブリック変数は=の左辺にこれる。\n//これは普段のラベル付の変数における=とは異なり、インスタンス内部の値を更新する=となるので区別する。\n//同様に配列や辞書のa[1] b[\"hp\"]も=の左辺にくることができ、これらもラベル付けの=とは異なる意味合いの=である\n//インスタンスのパブリック変数を指定するときは.がつくので区別可能である. これは処理系で利用する\n//配列や辞書も[なにかしら]があるから区別可能.これは処理系で利用する.\n//同時に, 変数における禁止文字として\".\"を追加する.\nprint(mage.hp)                    // 3\nprint(mage2.hp)                   // 95 objcopyで変数の中の値もコピーされる\n\nmage.aaa = mage2 //mage2のポインタがコピーされる.mage2自体はコピーされない\nmage.aaa.hp = 3 //なので,こうすると,\nprint(mage2.hp) //出力は｢3｣となる \nmage.abc = 3",
+    "out": "95.0\n3\n95.0\n3\n",
+    "status": 1,
+    "diagnostic": "private"
+  },
+  {
+    "name": "typed field",
+    "program": "object People{\nfunction People(num) as (x) //コンストラクタはprivateともpublicとも違うので,一番外側で定義する.\n    hp = x //↑の関係で, hpを事前に参照することになるが, ｢実際に処理が行われたときにxが定義されていなければエラーとなる｣だけなので問題ない　この行はインスタンスの箱を更新する\nprivate:\npublic:\n    num hp\n}\npeople1 = People(100) //Peopleを設計図に初期値100のインスタンスが作られる.そのポインタがpeople1に保存される **これがオブジェクトの定義文**\npeople1.hp = 30 //people1のポインタの指す先のインスタンスのhpが30に変わる.\npeople1.hp = \"abc\"",
+    "out": "",
+    "status": 1,
+    "diagnostic": "expects num"
+  },
+  {
+    "name": "uninitialized field",
+    "program": "object Hero {\n\n    function Hero(num) as (initial)\n        hp = initial        \n    private: //この中の変数や関数はプライベートで、このオブジェクトの外からは読み書きできない\n        num abc //オブジェクトの内側からのみ読んだり書いたりできる箱。objの変数は普通の変数(ラベル)とは違う. オブジェクトの箱には集合(num, str, func, bool, obj, vec)を定義する.(別に指定しないのを許容してもよいが, (エラーが増えそうなので)いまのところ定義を必須としている)\n    public: //この中の変数や関数はパブリック。外から読み書きできる（そもそも関数へ書き込む方法はないため、関数は読みだけできる）\n        num hp                        // オブジェクトの外からも読んだり書いたりできる箱。所属する集合をnum str func obj bool vecの中から定義する.\n      \n\n        function damage(num) as (amount)\n             hp -= amount\n}\n\nobject Mage from Hero {\n    public:\n        obj aaa\n        @override\n        function damage(num) as (amount)\n            super.damage(amount / 2)  // 同じ Mage に対して Hero の damage を使う。\n//super.なんとか　で親の関数を呼べる。\n}\n\n// 子供はおやのコンストラクタを受け継ぐ\n/*\nイメージとしてはこう\nobject Mage {\n    function Mage(num) as (initial)\n        hp = initial             \n\n    private:\n        abc //privateも継承される\n\n    public:\n        num hp                        // 外から読んだり書いたりできる箱。\n        obj aaa\n\n        function damage(num) as (amount)//↓のオーバーライドのせいで、この関数は外からは呼べなくなった。（中からはsuper.damageで呼べる）\n            hp -= amount\n\n        @override\n        function damage(num) as (amount)\n            super.damage(amount / 2)  // ↑の damage() を使う。\n}\n*/\n\nmage = Mage(100)                 // Mage のインスタンスを作り、固有の名前 mage を定義する。\nmage.damage(10)\nprint(mage.hp)                    // 95\n\n//mage.abc = 3 これはエラー\n\nmage2 = objcopy(mage)             // mageの指し示すインスタンスをコピーした新しいインスタンスを作って、そのポインタをmage2に保存する。\ntemp = mage                       // mageにtemp というラベルを付ける。\ntemp.hp = 3                       // mageのhpに書き込む\n//temp.hp = \"abc\" Mageのhpはnum指定なのでstrは入らないのでここでエラー\n\n//インスタンスのパブリック変数は=の左辺にこれる。\n//これは普段のラベル付の変数における=とは異なり、インスタンス内部の値を更新する=となるので区別する。\n//同様に配列や辞書のa[1] b[\"hp\"]も=の左辺にくることができ、これらもラベル付けの=とは異なる意味合いの=である\n//インスタンスのパブリック変数を指定するときは.がつくので区別可能である. これは処理系で利用する\n//配列や辞書も[なにかしら]があるから区別可能.これは処理系で利用する.\n//同時に, 変数における禁止文字として\".\"を追加する.\nprint(mage.hp)                    // 3\nprint(mage2.hp)                   // 95 objcopyで変数の中の値もコピーされる\n\nmage.aaa = mage2 //mage2のポインタがコピーされる.mage2自体はコピーされない\nmage.aaa.hp = 3 //なので,こうすると,\nprint(mage2.hp) //出力は｢3｣となる \nprint(mage2.aaa)",
+    "out": "95.0\n3\n95.0\n3\n",
+    "status": 1,
+    "diagnostic": "uninitialized"
+  },
+  {
+    "name": "field-argument collision",
+    "program": "object Thing {\n    public:\n        num hp\n        function f(num) as (hp)\n            return hp\n}\na = Thing()",
+    "out": "",
+    "status": 1,
+    "diagnostic": "conflicts"
+  },
+  {
+    "name": "inherited field redeclaration",
+    "program": "object A {\n    public:\n        num hp\n}\nobject B from A {\n    public:\n        num hp\n}\na = B()",
+    "out": "",
+    "status": 1,
+    "diagnostic": "duplicate field"
+  },
+  {
+    "name": "destructors child then parent",
+    "program": "object A {\n    function ~A()\n        print(\"A\")\n}\nobject B from A {\n    function ~B()\n        print(\"B\")\n}\nanimal = B()\nprint(\"alive\")",
+    "out": "alive\nB\nA\n"
+  },
+  {
+    "name": "bound public method value",
+    "program": "object Thing {\n    public:\n        function f()\n            return 10\n}\nt = Thing()\nmethod = t.f\nprint(method())",
+    "out": "10\n"
+  },
+  {
+    "name": "override needs matching parent",
+    "program": "object Thing {\n    public:\n        @override\n        function f()\n            return 1\n}\nt = Thing()",
+    "out": "",
+    "status": 1,
+    "diagnostic": "invalid @override"
+  },
+  {
+    "name": "undefined stops before next statement",
+    "program": "//missingを定義していないとすると...\nprint(missing)                    // プログラムの誤りなので Error で停止。\nprint(\"after\")                    // この行は実行されない。",
+    "out": "",
+    "status": 1,
+    "diagnostic": "not defined",
+    "errorPattern": "\\(line 2\\)"
+  },
+  {
+    "name": "duplicate reports both positions",
+    "program": "function f(num) as (n)\n    return n\nfunction f(num) as (n)\n    return n",
+    "out": "",
+    "status": 1,
+    "diagnostic": "duplicate",
+    "errorPattern": "lines 1 and 3"
+  },
+  {
+    "name": "file success",
+    "program": "result = readfile(\"scores.txt\")\nif result[\"ok\"]\n    print(result[\"value\"])\nelse\n    print(\"could not read: \" + result[\"reason\"])",
+    "out": "hello\n",
+    "files": {
+      "scores.txt": "hello"
+    }
+  },
+  {
+    "name": "file failure",
+    "program": "result = readfile(\"scores.txt\")\nif result[\"ok\"]\n    print(result[\"value\"])\nelse\n    print(\"could not read: \" + result[\"reason\"])",
+    "out": "could not read: file not found\n"
+  },
+  {
+    "name": "import public",
+    "program": "// test3.lig\nimport \"test1.lig\", \"test2.lig\"\nprint(a) //2\n//print(b) //これはエラー 参照できない",
+    "out": "2\n",
+    "files": {
+      "test1.lig": "// test1.lig\nexport a = 2",
+      "test2.lig": "// test2.lig\nb = 3"
+    }
+  },
+  {
+    "name": "import private",
+    "program": "// test3.lig\nimport \"test1.lig\", \"test2.lig\"\nprint(a) //2\nprint(b)",
+    "out": "2\n",
+    "status": 1,
+    "diagnostic": "not defined",
+    "files": {
+      "test1.lig": "// test1.lig\nexport a = 2",
+      "test2.lig": "// test2.lig\nb = 3"
+    }
+  },
+  {
+    "name": "import shadow",
+    "program": "//main.lig\nimport \"rates.lig\"\nrate = 3\n// Errorではない. 前提として｢別ファイルの変数は読めるが書き込めない｣のだが,そもそも↓の原則のおかげで書き込むすべがない\n//｢別ファイルの変数と被った場合, 別の変数として新たに定義され, 別ファイルの変数は使えなくなる.(そのファイル内で定義された変数が優先されるため)｣\n//そのため,↓の出力は3 rate.ligのrateは参照されない\nprint(rate)",
+    "out": "3\n",
+    "files": {
+      "rates.lig": "// rates.lig\nexport rate = 2"
+    }
+  },
+  {
+    "name": "import origin once and shared mutation",
+    "program": "import \"left.lig\", \"right.lig\", \"base.lig\"\nvalues[0] = 9\nprint(readleft())\nprint(readright())",
+    "out": "base\n9\n9\n",
+    "files": {
+      "left.lig": "import \"base.lig\"\nexport function readleft()\n    return values[0]",
+      "right.lig": "import \"base.lig\"\nexport function readright()\n    return values[0]",
+      "base.lig": "print(\"base\")\nexport values = [0]"
+    }
+  },
+  {
+    "name": "function reads its defining file",
+    "program": "import \"base file.lig\"\nrate = 3\nprint(readrate())\nprint(rate)",
+    "out": "2\n3\n",
+    "files": {
+      "base file.lig": "rate = 2\nexport function readrate()\n    return rate"
+    }
+  },
+  {
+    "name": "import cycle",
+    "program": "import \"other.lig\"",
+    "out": "",
+    "status": 1,
+    "diagnostic": "import cycle",
+    "files": {
+      "other.lig": "import \"main.lig\""
+    }
+  },
+  {
+    "name": "import collision",
+    "program": "import \"left.lig\", \"right.lig\"\nprint(x)",
+    "out": "",
+    "status": 1,
+    "diagnostic": "exported by more than one",
+    "files": {
+      "left.lig": "export x = 1",
+      "right.lig": "export x = 2"
+    }
+  },
+  {
+    "name": "one-value across imports",
+    "program": "import \"base.lig\"\nf(1) = 9",
+    "out": "",
+    "status": 1,
+    "diagnostic": "must follow",
+    "files": {
+      "base.lig": "export function f(num) as (n)\n    return n"
+    }
+  },
+  {
+    "name": "operator import",
+    "program": "import \"calc.lig\"\nprint(2 plus 3)",
+    "out": "5\n",
+    "files": {
+      "calc.lig": "export operator (num) plus (num) as (a, b)\n    return a + b"
+    }
+  },
+  {
+    "name": "vector copy keeps inner reference",
+    "program": "a = [[1], 2]\nb = veccopy(a)\nb[0][0] = 9\nb[1] = 8\nprint(a)\nprint(b)\nprint(a[0] == b[0])\nprint(a == b)",
+    "out": "[[9], 2]\n[[9], 8]\ntrue\nfalse\n",
+    "adapted": true
+  },
+  {
+    "name": "object copy keeps nested reference",
+    "program": "object Hero {\n\n    function Hero(num) as (initial)\n        hp = initial        \n    private: //この中の変数や関数はプライベートで、このオブジェクトの外からは読み書きできない\n        num abc //オブジェクトの内側からのみ読んだり書いたりできる箱。objの変数は普通の変数(ラベル)とは違う. オブジェクトの箱には集合(num, str, func, bool, obj, vec)を定義する.(別に指定しないのを許容してもよいが, (エラーが増えそうなので)いまのところ定義を必須としている)\n    public: //この中の変数や関数はパブリック。外から読み書きできる（そもそも関数へ書き込む方法はないため、関数は読みだけできる）\n        num hp                        // オブジェクトの外からも読んだり書いたりできる箱。所属する集合をnum str func obj bool vecの中から定義する.\n      \n\n        function damage(num) as (amount)\n             hp -= amount\n}\n\nobject Mage from Hero {\n    public:\n        obj aaa\n        @override\n        function damage(num) as (amount)\n            super.damage(amount / 2)  // 同じ Mage に対して Hero の damage を使う。\n//super.なんとか　で親の関数を呼べる。\n}\n\n// 子供はおやのコンストラクタを受け継ぐ\n/*\nイメージとしてはこう\nobject Mage {\n    function Mage(num) as (initial)\n        hp = initial             \n\n    private:\n        abc //privateも継承される\n\n    public:\n        num hp                        // 外から読んだり書いたりできる箱。\n        obj aaa\n\n        function damage(num) as (amount)//↓のオーバーライドのせいで、この関数は外からは呼べなくなった。（中からはsuper.damageで呼べる）\n            hp -= amount\n\n        @override\n        function damage(num) as (amount)\n            super.damage(amount / 2)  // ↑の damage() を使う。\n}\n*/\n\nmage = Mage(100)                 // Mage のインスタンスを作り、固有の名前 mage を定義する。\nmage.damage(10)\nprint(mage.hp)                    // 95\n\n//mage.abc = 3 これはエラー\n\nmage2 = objcopy(mage)             // mageの指し示すインスタンスをコピーした新しいインスタンスを作って、そのポインタをmage2に保存する。\ntemp = mage                       // mageにtemp というラベルを付ける。\ntemp.hp = 3                       // mageのhpに書き込む\n//temp.hp = \"abc\" Mageのhpはnum指定なのでstrは入らないのでここでエラー\n\n//インスタンスのパブリック変数は=の左辺にこれる。\n//これは普段のラベル付の変数における=とは異なり、インスタンス内部の値を更新する=となるので区別する。\n//同様に配列や辞書のa[1] b[\"hp\"]も=の左辺にくることができ、これらもラベル付けの=とは異なる意味合いの=である\n//インスタンスのパブリック変数を指定するときは.がつくので区別可能である. これは処理系で利用する\n//配列や辞書も[なにかしら]があるから区別可能.これは処理系で利用する.\n//同時に, 変数における禁止文字として\".\"を追加する.\nprint(mage.hp)                    // 3\nprint(mage2.hp)                   // 95 objcopyで変数の中の値もコピーされる\n\nmage.aaa = mage2 //mage2のポインタがコピーされる.mage2自体はコピーされない\nmage.aaa.hp = 3 //なので,こうすると,\nprint(mage2.hp) //出力は｢3｣となる \nnewmage = objcopy(mage)\nprint(newmage.aaa == mage.aaa)\nnewmage.aaa.hp = 7\nprint(mage.aaa.hp)\nprint(newmage == mage)",
+    "out": "95.0\n3\n95.0\n3\ntrue\n7\nfalse\n"
+  },
+  {
+    "name": "integer overflow",
+    "program": "print(9223372036854775807 + 1)",
+    "out": "",
+    "status": 1,
+    "diagnostic": "integer out of range"
+  },
+  {
+    "name": "non-finite result",
+    "program": "print(1e308 * 10)",
+    "out": "",
+    "status": 1,
+    "diagnostic": "non-finite"
+  },
+  {
+    "name": "integer minimum and reference equality",
+    "program": "print(-9223372036854775808)\nprint(1 == 1.0)\nprint([1] == [1])\nx = []\nprint(x == x)",
+    "out": "-9223372036854775808\ntrue\nfalse\ntrue\n"
+  },
+  {
+    "name": "escapes",
+    "program": "print(\"\\u{732b}\\t\\\"\\u{1f680}\\\\\")",
+    "out": "猫\t\"🚀\\\n"
+  },
+  {
+    "name": "invalid Unicode escape",
+    "program": "print(\"\\u{d800}\")",
+    "out": "",
+    "status": 1,
+    "diagnostic": "invalid Unicode"
+  },
+  {
+    "name": "print all basic types",
+    "program": "object People{\nfunction People(num) as (x) //コンストラクタはprivateともpublicとも違うので,一番外側で定義する.\n    hp = x //↑の関係で, hpを事前に参照することになるが, ｢実際に処理が行われたときにxが定義されていなければエラーとなる｣だけなので問題ない　この行はインスタンスの箱を更新する\nprivate:\npublic:\n    num hp\n}\npeople1 = People(100) //Peopleを設計図に初期値100のインスタンスが作られる.そのポインタがpeople1に保存される **これがオブジェクトの定義文**\npeople1.hp = 30 //people1のポインタの指す先のインスタンスのhpが30に変わる.\nprint(true)\nprint([1, \"two\"])\nprint(print)\nprint(people1)",
+    "out": "true\n[1, \"two\"]\n<function print>\n<People>\n"
+  },
+  {
+    "name": "string builtins",
+    "program": "print(contains(\"猫犬\", \"猫\"))\nprint(find(\"猫犬\", \"犬\"))\nprint(replace(\"cat cat\", \"cat\", \"dog\"))\nprint(join(split(\"a,,b,\", \",\"), \"/\"))\nprint(upper(\"ß\"))\nprint(lower(\"ΟΣ\"))\nprint(trim(\"　 x　\"))\nprint(startswith(\"abc\", \"a\"))\nprint(endswith(\"abc\", \"c\"))\nprint(pad(\"猫\", 3, \"align\": \"right\") + \"!\")",
+    "out": "true\n1\ndog dog\na//b/\nSS\nος\nx\ntrue\ntrue\n 猫!\n"
+  },
+  {
+    "name": "conversion builtins",
+    "program": "print(tonum(\"-0x1f\"))\nprint(cantonum(\"1__0\"))\nprint(cantostr([print]))\nprint(tostr(2.675, \"digits\": 2))\nprint(tostr(1234.5, \"digits\": 2, \"sep\": \",\"))\nprint(tostr(0.00001))",
+    "out": "-31\nfalse\nfalse\n2.67\n1,234.50\n1e-5\n"
+  },
+  {
+    "name": "number and vector builtins",
+    "program": "print(abs(-5))\nprint(floor(-2.5))\nprint(ceil(-2.5))\nprint(round(-2.5))\nprint(sqrt(4))\nprint(count(\"猫犬\"))\nprint(sum([1, 3, 5]))\nprint(min(\"cba\"))\nprint(max([1, 3, 5]))\nprint(sort([3, 1, 2]))\nprint(reverse(\"猫犬\"))\nprint(append(set([1], -1, 2), 3))",
+    "out": "5\n-3\n-2\n-3\n2.0\n2\n9\na\n5\n[1, 2, 3]\n犬猫\n[2, 3]\n"
+  },
+  {
+    "name": "I/O and CLI builtins",
+    "program": "print(exists(\"data.txt\"))\nprint(readlines(\"data.txt\")[\"value\"])\nprint(writefile(\"log.txt\", \"a\")[\"ok\"])\nprint(appendfile(\"log.txt\", \"b\")[\"ok\"])\nprint(readfile(\"log.txt\")[\"value\"])\nprint(input(\"> \")[\"value\"])\nput(\"out\")\nwarn(\"err\")\nprint(args())\nexit(7)",
+    "out": "true\n[\"one\", \"two\"]\ntrue\ntrue\nab\n> input\nout[\"x\", \"y\"]\n",
+    "files": {
+      "data.txt": "﻿one\r\ntwo\r\n"
+    },
+    "stdin": "input\r\n",
+    "args": [
+      "x",
+      "y"
+    ],
+    "status": 7,
+    "stderr": "err\n"
+  },
+  {
+    "name": "deterministic random",
+    "program": "seed(1)\nprint([randint(1, 100), randint(1, 100), randint(1, 100), randint(1, 100), randint(1, 100)])\nseed(1)\nprint(random())",
+    "out": "[58, 23, 1, 84, 72]\n0.7029218331588505\n"
+  },
+  {
+    "name": "ranges and named arguments",
+    "program": "function diff(num, num) as (x, y)\n    return x - y\nprint(diff(\"y\": 3, \"x\": 9))\nprint([(1 + 1) .. 4, [9, 10] ...])\nprint(\"abc\"[0 .. -1])",
+    "out": "6\n[2, 3, 4, 9, 10]\nabc\n"
+  },
+  {
+    "name": "exit and destructor",
+    "program": "object A {\n    function ~A()\n        print(\"A\")\n}\nx = A()\nexit(0)",
+    "out": "A\n",
+    "probe": true
+  }
+]

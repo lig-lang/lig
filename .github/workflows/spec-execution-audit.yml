@@ -1,0 +1,14 @@
+name: LIG 0.2 specification execution audit
+on:
+  push:
+    branches: [chatgpt/v0.2-spec-execution-check]
+permissions:
+  contents: read
+jobs:
+  spec:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install stable --profile minimal
+      - run: timeout 300 cargo +stable build --manifest-path rust/Cargo.toml
+      - run: python3 audit/run.py rust/target/debug/lig audit/cases.json
