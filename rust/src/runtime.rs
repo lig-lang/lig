@@ -248,7 +248,6 @@ impl Vm {
         let module = &self.modules[module];
         if module.functions.contains_key(name)
             || module.program.classes.iter().any(|(class, _)| class.name == name)
-            || BUILTINS.contains(&name)
             || syntax::is_type(name)
         {
             return Err(format!("{name:?} is reserved by another definition"));
@@ -542,6 +541,9 @@ impl Vm {
                     return Err(format!("iteration variable {name} is read-only"));
                 }
                 self.check_variable_name(frame.module, &name)?;
+                if BUILTINS.contains(&name.as_str()) {
+                    return Err(format!("{name:?} is reserved by a built-in function"));
+                }
                 frame.local.as_mut().unwrap_or(&mut self.modules[frame.module].globals).insert(name, value);
             }
             Location::Field(id, name) => {
