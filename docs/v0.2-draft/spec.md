@@ -266,9 +266,17 @@ Error: "missing" is not define
 ### ファイルを読めなかったときに入出力関数が返す値
 ```lig
 // 外部要因の失敗は値として受け取り、その後の処理を続けられる。
-result = ["ok": false, "reason": "file not found"]
-if not result["ok"]
-    print(result["reason"])       // file not found
+//io系関数は成功したら以下のようなベクトルを返す.
+//["ok": true, "result": "Hello, world!"]
+//失敗したら, 以下のようなベクトルを返す.
+//["ok": false, "reason": "file not found"]
+
+//よって下のように書ける
+result = readfile("scores.txt")
+if result["ok"]
+    print(result["value"])
+else
+    print("could not read: " + result["reason"])
 ```
 
 ## 9. ファイル分割と名前の衝突
@@ -279,17 +287,38 @@ export rate = 2
 ```
 
 ```lig
-// main.lig
+// main1.lig
 import rates.lig
 print(rate)                       // 2
 ```
 
 ```lig
-// 別の main.lig
+//main2.lig
 import rates.lig
-rate = 3                          // Error。読み込んだ rate と衝突する。
+rate = 3                          // Errorではない. ファイル直下の変数と関数の中の変数の関係のように, ｢別ファイルの変数は読めるが書き込めない｣
+//また↓のように,｢別ファイルの変数と被った場合, 別の変数として新たに定義され, 別ファイルの変数は使えなくなる.(そのファイル内で定義された変数が優先されるため)｣
+print(rate) //出力は3 rate.ligのrateは参照されない
+```
+```lig
+//もう一度書くと,
+//定義された階層とは ｢定義された関数･ファイル･forの直下｣のことだとする.
+//そもそも, ligでは(objの変数は特殊なので一旦脇においておくと)変数は=で代入されるたびに,新しく定義されるイメージである.
+rate = 3
+rate = 4 //値3のrateは一度削除されて, 新しく値4のrateが定義されるイメージ
+//これを呼んで, ｢ラベルの変数｣である
+//定義された階層のなかでは(わざわざ書くまでもない規則だが)(他の言語同様)重ねて定義できるが, 上書きされる
+rate = 3
+rate = 4 //rateを新しく定義できるが, 値3のrateはこの時点でもういない
+//定義された階層の中にある階層の中では読めるが書けない
+//というよりも, 新しい変数として定義され, それによって外側の変数を参照する手段がなくなる.
+rate = 4
+    function f()
+        rate = 5 //これは別にできる
+        print(rate) //出力は5. このように,rateと書けば内側のrateが優先されるので, この関数内で値4のrateを参照するすべは｢rate = 5｣のせいでなくなった.
 
-// 同じファイル内で別の定義の名前が重なった場合も Error。
+```
+
+```lig
 // 引数の型が異なる関数・演算子のオーバーロードは第4・5節を参照。
 // どのファイルから来たかや import 順で優先順位は付けない。
 ```
