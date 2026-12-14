@@ -14,6 +14,7 @@ jobs:
       - uses: actions/checkout@v5
       - run: rustup toolchain install stable --profile minimal
       - run: timeout 300 cargo build --release --manifest-path rust/Cargo.toml
+      - run: timeout 300 cargo test --manifest-path rust/Cargo.toml compiler::dot_loop::tests
       - run: timeout 180 python3 audit/run.py rust/target/release/lig audit/cases.json
       - name: Check vector operators and compiler fallbacks
         shell: bash
