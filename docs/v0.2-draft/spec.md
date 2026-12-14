@@ -186,24 +186,29 @@ object Mage from Hero {
 /*
 イメージとしてはこう
 object Mage {
+    private:
+        abc
+
     public:
         hp                        // 外から読んだり書いたりできる箱。
 
-    function Mage(num) as (initial)
-        hp = initial             
+        function Mage(num) as (initial)
+            hp = initial             
 
-    function damage(num) as (amount)//↓のオーバーライドのせいで、この関数は外からは呼べなくなった。（中からはsuper.damageで呼べる）
-        hp -= amount
+        function damage(num) as (amount)//↓のオーバーライドのせいで、この関数は外からは呼べなくなった。（中からはsuper.damageで呼べる）
+            hp -= amount
 
-    @override
-    function damage(num) as (amount)
-        super.damage(amount / 2)  // ↑の damage() を使う。
+        @override
+        function damage(num) as (amount)
+            super.damage(amount / 2)  // ↑の damage() を使う。
 }
 */
 
 mage := Mage(100)                 // Mage のインスタンスを作り、固有の名前 mage を定義する。
 mage.damage(10)
 print(mage.hp)                    // 95
+
+//mage.abc = 3 これはエラー
 
 mage2 := objcopy(mage)             // mageのインスタンスをコピーした新しいインスタンスを作って、mage2 と名付ける。
 temp = mage                       // mageにtemp というラベルを付ける。
