@@ -1,6 +1,6 @@
 use crate::{
     runtime::CompiledModule,
-    syntax::{Class, Expr, Field, Function, Kind, Program, Stmt, Symbol, Token},
+    syntax::{Class, DotBound, DotLoop, Expr, Field, Function, Kind, Program, Stmt, Symbol, Token},
 };
 use std::fmt::{self, Write};
 
@@ -153,6 +153,34 @@ impl Emitter<'_> {
     }
 
     fn stmt(&mut self, statement: &Stmt) -> fmt::Result {
+        if let Some(dot) = super::dot_loop::recognize(statement) {
+            return self.dot_loop(statement.line, &dot);
+        }
+        self.ordinary_stmt(statement)
+    }
+
+    fn dot_loop(&mut self, line: usize, dot: &DotLoop) -> fmt::Result {
+        write!(self.out, "Stmt {{ line: {line}, kind: Kind::DotLoop(DotLoop {{ target: ")?;
+        self.symbol(&dot.target)?;
+        self.out.push_str(", left: ");
+        self.symbol(&dot.left)?;
+        self.out.push_str(", right: ");
+        self.symbol(&dot.right)?;
+        self.out.push_str(", bound: ");
+        match &dot.bound {
+            DotBound::LastIndex(last) => write!(self.out, "DotBound::LastIndex({last}i64)")?,
+            DotBound::LeftLength(count) => {
+                self.out.push_str("DotBound::LeftLength(");
+                self.symbol(count)?;
+                self.out.write_char(')')?;
+            }
+        }
+        self.out.push_str(", fallback: Box::new(");
+        self.ordinary_stmt(&dot.fallback)?;
+        self.out.write_str(") }) }")
+    }
+
+    fn ordinary_stmt(&mut self, statement: &Stmt) -> fmt::Result {
         write!(self.out, "Stmt {{ line: {}, kind: Kind::", statement.line)?;
         match &statement.kind {
             Kind::Set(target, op, value, export) => {
@@ -194,6 +222,7 @@ impl Emitter<'_> {
                 self.out.push_str(", ");
                 self.list(body, Self::stmt)?;
             }
+            Kind::DotLoop(_) => return Err(fmt::Error),
         }
         self.out.write_str(") }")
     }

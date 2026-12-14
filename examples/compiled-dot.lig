@@ -1,0 +1,9 @@
+a = [0 .. 511]
+b = [1 .. 512]
+total = 0
+
+for repetition in [1 .. 2000]
+    for i in [0 .. count(a) - 1]
+        total = total + a[i] * b[i]
+
+print(total)

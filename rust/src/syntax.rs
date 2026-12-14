@@ -224,6 +224,21 @@ pub struct Class {
 }
 
 #[derive(Clone)]
+pub enum DotBound {
+    LastIndex(i64),
+    LeftLength(Symbol),
+}
+
+#[derive(Clone)]
+pub struct DotLoop {
+    pub target: Symbol,
+    pub left: Symbol,
+    pub right: Symbol,
+    pub bound: DotBound,
+    pub fallback: Box<Stmt>,
+}
+
+#[derive(Clone)]
 pub enum Kind {
     Set(Expr, String, Expr, bool),
     Expression(Expr),
@@ -231,6 +246,7 @@ pub enum Kind {
     If(Expr, Vec<Stmt>, Vec<Stmt>),
     Loop(Expr, Vec<Stmt>),
     For(Symbol, Expr, Vec<Stmt>),
+    DotLoop(DotLoop),
 }
 
 #[derive(Clone)]

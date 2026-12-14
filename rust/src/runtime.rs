@@ -1,4 +1,5 @@
 mod builtins;
+mod dot_loop;
 mod names;
 
 use crate::syntax::{self, Class, Expr, Function, Kind, Ops, Program, Result, Stmt, Symbol, Token};
@@ -15,6 +16,7 @@ use std::{
 type ModuleId = usize;
 type ClassId = (ModuleId, usize);
 type Entries = Vec<(Option<String>, Value)>;
+const MAX_RANGE_LEN: usize = 10_000_000;
 type Overload = (Rc<Function>, bool);
 
 #[derive(Clone, PartialEq)]
@@ -361,6 +363,7 @@ impl Vm {
                     self.check_loop_names(module, no)?;
                 }
                 Kind::Loop(_, body) => self.check_loop_names(module, body)?,
+                Kind::DotLoop(dot) => self.check_loop_names(module, std::slice::from_ref(dot.fallback.as_ref()))?,
                 _ => {}
             }
         }
@@ -578,6 +581,9 @@ impl Vm {
                     if let Flow::Return(value) = self.block(frame, body)? { return Ok(Flow::Return(value)); }
                 }
             }
+            Kind::DotLoop(dot) => {
+                if !self.try_dot_loop(frame, dot) { return self.statement(frame, &dot.fallback); }
+            }
             Kind::For(name, expression, body) => {
                 let values: Vec<Value> = match self.value(frame, expression)? {
                     Value::Vec(id) => self.vectors[id].iter().map(|(_, value)| value.clone()).collect(),
@@ -673,7 +679,7 @@ impl Vm {
                 (None, Expr::Range(first, last)) => {
                     let (first, last) = self.bounds(frame, first, last)?;
                     let count = (i128::from(last) - i128::from(first) + 1).max(0);
-                    let count = usize::try_from(count).ok().filter(|n| *n <= 10_000_000).ok_or("range is too large")?;
+                    let count = usize::try_from(count).ok().filter(|n| *n <= MAX_RANGE_LEN).ok_or("range is too large")?;
                     data.try_reserve(count).map_err(|_| "range is too large")?;
                     data.extend((first..=last).map(|n| (None, Value::Int(n))));
                 }
@@ -992,7 +998,7 @@ const BUILTINS: &[&str] = &[
     "round", "abs", "sqrt", "exit", "readlines", "exists", "contains", "find", "replace",
     "split", "join", "upper", "lower", "trim", "startswith", "endswith", "pad", "min",
     "max", "sum", "sort", "reverse", "random", "randint", "seed", "set", "append",
-    "mlexp", "mllog", "mldot", "mlmatvec",
+    "mlexp", "mllog", "mldot", "mlmatvec", "mladd", "mlsub", "mlscale", "mlhadamard",
 ];
 
 fn literal_token(token: &Token) -> Result<Value> {

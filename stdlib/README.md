@@ -17,3 +17,25 @@
 ```sh
 cargo run --release --manifest-path rust/Cargo.toml -- examples/active-learning.lig
 ```
+
+## ベクトル演算子
+
+`vector.lig` を import すると、次の演算子を使える。
+
+| 式 | 動作 |
+| --- | --- |
+| `a + b` | 要素ごとの加算。 |
+| `a - b` | 要素ごとの差。 |
+| `a * k` / `k * a` | ベクトルのスカラー倍。 |
+| `a hadamard b` | 要素ごとの積。 |
+
+両辺がベクトルの演算では要素数をそろえる。数値要素を格納順で計算し、結果は倍精度実数を要素とする新しいベクトルになる。内積と行列ベクトル積は `ml.lig` の `dot` と `matvec` を使う。
+
+```lig
+import "../stdlib/vector.lig"
+
+weights = [0.5, 1.0]
+gradient = [0.5, -0.5]
+weights = weights - 0.5 * gradient
+print(weights) // [0.25, 1.25]
+```

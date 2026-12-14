@@ -53,6 +53,13 @@ impl Names {
                 Kind::If(cond, yes, no) => { self.expression(cond); self.block(yes); self.block(no); }
                 Kind::Loop(cond, body) => { self.expression(cond); self.block(body); }
                 Kind::For(name, values, body) => { self.symbol(name); self.expression(values); self.block(body); }
+                Kind::DotLoop(dot) => {
+                    self.symbol(&mut dot.target);
+                    self.symbol(&mut dot.left);
+                    self.symbol(&mut dot.right);
+                    if let syntax::DotBound::LeftLength(count) = &mut dot.bound { self.symbol(count); }
+                    self.block(std::slice::from_mut(dot.fallback.as_mut()));
+                }
                 Kind::Return(None) => {}
             }
         }

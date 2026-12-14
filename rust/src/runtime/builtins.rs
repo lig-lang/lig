@@ -161,7 +161,7 @@ impl Vm {
             ("randint", [Value::Int(a), Value::Int(b)]) if a <= b => {
                 Ok(Value::Int(self.rng.integer(*a, *b)))
             }
-            ("mlexp" | "mllog" | "mldot" | "mlmatvec", values) => self.ml_builtin(name, values),
+            ("mlexp" | "mllog" | "mldot" | "mlmatvec" | "mladd" | "mlsub" | "mlscale" | "mlhadamard", values) => self.ml_builtin(name, values),
             _ => self.basic_builtin(name, values),
         }
     }

@@ -29,6 +29,36 @@ impl Vm {
                 }
                 Ok(self.vector(result))
             }
+            ("mladd" | "mlsub" | "mlhadamard", [Value::Vec(left), Value::Vec(right)]) => {
+                let left = &self.vectors[*left];
+                let right = &self.vectors[*right];
+                let op = match name {
+                    "mladd" => "+",
+                    "mlsub" => "-",
+                    _ => "hadamard",
+                };
+                if left.len() != right.len() {
+                    return Err(format!("{op} dimension mismatch: {} and {}", left.len(), right.len()));
+                }
+                let result = left.iter().zip(right).map(|((_, a), (_, b))| {
+                    let a = number(a, op)?;
+                    let b = number(b, op)?;
+                    let value = match op {
+                        "+" => a + b,
+                        "-" => a - b,
+                        _ => a * b,
+                    };
+                    Ok((None, finite(value)?))
+                }).collect::<Result<Entries>>()?;
+                Ok(self.vector(result))
+            }
+            ("mlscale", [Value::Vec(values), factor]) => {
+                let factor = number(factor, "*")?;
+                let result = self.vectors[*values].iter().map(|(_, value)| {
+                    Ok((None, finite(number(value, "*")? * factor)?))
+                }).collect::<Result<Entries>>()?;
+                Ok(self.vector(result))
+            }
             _ => Err(format!("invalid arguments to {name}")),
         }
     }

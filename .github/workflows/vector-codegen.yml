@@ -1,0 +1,105 @@
+name: Verify vector operators and compiled dot loops
+on:
+  push:
+    branches: [chatgpt/v0.2-vector-codegen]
+permissions:
+  contents: read
+jobs:
+  numeric:
+    runs-on: ubuntu-latest
+    env:
+      RUSTUP_TOOLCHAIN: stable
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: "2"
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install stable --profile minimal
+      - run: timeout 300 cargo build --release --manifest-path rust/Cargo.toml
+      - run: timeout 180 python3 audit/run.py rust/target/release/lig audit/cases.json
+      - name: Check vector operators and compiler fallbacks
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          lig="$PWD/rust/target/release/lig"
+          cat >"$work/operators.lig" <<'LIG'
+          import "vector.lig"
+          a = [2, 4]
+          b = [1, 3]
+          print(a + b)
+          print(a - b)
+          print(a * 0.5)
+          print(0.5 * a)
+          print(a hadamard b)
+          print(a)
+          LIG
+          cp stdlib/vector.lig "$work/vector.lig"
+          cat >"$work/expected" <<'RESULT'
+          [3.0, 7.0]
+          [1.0, 1.0]
+          [1.0, 2.0]
+          [1.0, 2.0]
+          [2.0, 12.0]
+          [2, 4]
+          RESULT
+          timeout 15 "$lig" "$work/operators.lig" | diff -u "$work/expected" -
+          timeout 90 "$lig" compile "$work/operators.lig" -o "$work/operators"
+          timeout 15 "$work/operators" | diff -u "$work/expected" -
+          printf 'import "vector.lig"\nprint([1] + [2, 3])\n' >"$work/mismatch.lig"
+          status=0
+          timeout 15 "$lig" "$work/mismatch.lig" 2>"$work/error" || status=$?
+          test "$status" -eq 1
+          grep -F 'dimension mismatch' "$work/error"
+
+          cat >"$work/guards.lig" <<'LIG'
+          a = [-1e16, 1.0]
+          b = [1, 1]
+          total = 1e16
+          for i in [0 .. 1]
+              total = total + a[i] * b[i]
+          print(total)
+          a = []
+          for i in [0 .. count(a) - 1]
+              absent = absent + a[i] * missing[i]
+          a = ["ab"]
+          b = [2]
+          text = ""
+          for i in [0 .. count(a) - 1]
+              text = text + a[i] * b[i]
+          print(text)
+          LIG
+          timeout 90 "$lig" compile "$work/guards.lig" -o "$work/guards"
+          test "$(timeout 15 "$work/guards")" = $'1.0\nabab'
+          cat >"$work/override.lig" <<'LIG'
+          function count(vec) as (values)
+              return 1
+          a = [2, 3]
+          b = [5, 7]
+          total = 1
+          for i in [0 .. count(a) - 1]
+              total = total + a[i] * b[i]
+          print(total)
+          LIG
+          timeout 90 "$lig" compile "$work/override.lig" -o "$work/override"
+          test "$(timeout 15 "$work/override")" = 11
+          cat >"$work/overflow.lig" <<'LIG'
+          a = [9223372036854775807]
+          b = [2]
+          total = 0
+          for i in [0 .. count(a) - 1]
+              total = total + a[i] * b[i]
+          print(total)
+          LIG
+          timeout 90 "$lig" compile "$work/overflow.lig" -o "$work/overflow"
+          for mode in direct compiled; do
+            status=0
+            if test "$mode" = direct; then
+              timeout 15 "$lig" "$work/overflow.lig" 2>"$work/error" || status=$?
+            else
+              timeout 15 "$work/overflow" 2>"$work/error" || status=$?
+            fi
+            test "$status" -eq 1
+            grep -F '(line 5): integer out of range' "$work/error"
+          done
+      - name: Compare compiled and direct dot loop timings
+        run: timeout 120 python3 audit/bench/dot_codegen.py rust/target/release/lig

@@ -1,0 +1,14 @@
+export operator (vec) + (vec) as (left, right)
+    return mladd(left, right)
+
+export operator (vec) - (vec) as (left, right)
+    return mlsub(left, right)
+
+export operator (vec) * (num) as (values, factor)
+    return mlscale(values, factor)
+
+export operator (num) * (vec) as (factor, values)
+    return mlscale(values, factor)
+
+export operator (vec) hadamard (vec) as (left, right)
+    return mlhadamard(left, right)

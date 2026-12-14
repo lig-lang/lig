@@ -1,3 +1,4 @@
+mod dot_loop;
 mod emit;
 
 use crate::{runtime, syntax::Result};
@@ -11,6 +12,7 @@ use std::{
 const RUNTIME_SOURCES: &[(&str, &str)] = &[
     ("syntax.rs", include_str!("syntax.rs")),
     ("runtime.rs", include_str!("runtime.rs")),
+    ("runtime/dot_loop.rs", include_str!("runtime/dot_loop.rs")),
     ("runtime/names.rs", include_str!("runtime/names.rs")),
     ("runtime/builtins.rs", include_str!("runtime/builtins.rs")),
     ("runtime/builtins/ml.rs", include_str!("runtime/builtins/ml.rs")),
