@@ -7,7 +7,8 @@ from tempfile import TemporaryDirectory
 from time import perf_counter
 
 
-HERE = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parents[2]
+HERE = ROOT / "examples" / "iris"
 DATA = HERE / "iris.csv"
 
 

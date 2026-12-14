@@ -8,10 +8,9 @@
 cargo build --release --manifest-path rust/Cargo.toml
 rust/target/release/lig examples/iris/classify.lig
 python3 examples/iris/classify.py
-python3 examples/iris/compare.py rust/target/release/lig
 ```
 
-`compare.py` は、CPython、LIG の直接実行、LIG のコンパイル版で出力が一致することを確かめ、実行時間の中央値を出す。コンパイル時間は別に表示する。
+３方式の出力と実行時間を比べる手順は [アヤメ分類のベンチマーク](../../audit/bench/README.md#アヤメの３クラス分類) を参照。
 
 混同行列は、行が正解、列が予測。どちらも setosa、versicolor、virginica の順。
 
