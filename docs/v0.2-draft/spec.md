@@ -91,11 +91,13 @@ print(twice("ha"))                 // haha
 ```
 
 ```lig
-fib(0) = 0                        // 入力が 0 のときの答え。
-fib(1) = 1                        // 入力が 1 のときの答え。
+
 
 function fib(num) as (n)
     return fib(n - 1) + fib(n - 2)
+
+fib(0) = 0                        // 入力が 0 のときの答え。必ず本体の後に書く
+fib(1) = 1                        // 入力が 1 のときの答え。本体の後に書く
 
 function apply(func, num) as (action, input)
     return action(input)
@@ -139,10 +141,22 @@ if remaining > 0 and not false
 print(remaining)                  // 0
 
 item = 99
-for item in [1, 2, 3]
-    print(item)                   // 1、2、3を順に出力。
-print(item)                       // 99。for の item はブロックの中だけ。
+for item in [1, 2, 3] //この文はエラーではない。　forのある関数（外側の階層）内で定義されている変数と同名の変数も、定義できる。
+                       //ただし、外側の変数は参照する手段がなくなる
+    print(item) //外側の変数は見ることができる
+//    item = 3 この文はエラー　外側の変数は書き込みはできない。
 
+print(item) //このitemはforの中のitemとは別物なので、出力は99
+
+for i in [1, 2, 3]
+    print(i)                   // 1、2、3を順に出力。
+//print(i)                       // この文はエラー。for の i はブロックの中だけ。
+i = 3  //forのiはforの中でのみ有効なので、このiとforのiは関係ない
+print(i) //こっちのprint(i)は有効。↑で定義されているから
+
+
+if true //これはok
+if 0 //これは許可されていない
 // if、while、and、or、not の条件や入力は bool。
 // 数値を真偽値として読む規則は設けない。
 ```
