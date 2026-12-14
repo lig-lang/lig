@@ -17,12 +17,15 @@ count = count + 1
 ## 2. 値とベクトル
 
 ```lig
+//ラベル付けにあたる変数の話
+//箱にあたる変数の話はobject固有のものなので, objのセクションに書いてある
 number = 42                       // num。整数と実数を扱う。
 text = "hello"                    // str
 ready = true                      // bool。値は true と false。
 output = print                    // func。関数も値として扱う。
 scores = [10, 20, 30]             // vec。順序のある並び。
 profile = ["name": "Koji", "hp": 100]  // vec。名前付きのまとまり。
+mage1 = mage //obj. objも値として扱う.関数と同じように識別番号を指す感じ
 
 first = scores[1]                 // 10
 hp = profile["hp"]                // 100
@@ -43,8 +46,10 @@ print(profile["hp"])              // 80
 ```
 
 ```lig
-// 未定義の名前は参照した時点で Error。sym は設けない。
-print(unknown)
+// 未定義の名前は参照した時点で Error。
+// sym は設けない。
+print(unknown) //この時点でエラー
+unknown = 3 //このように, 後で定義されていてもエラーとなる.
 ```
 
 ```lig
@@ -166,9 +171,9 @@ if 0 //これは許可されていない
 ```lig
 object Hero {
     private: //この中の変数や関数はプライベートで、このオブジェクトの外からは読み書きできない
-        abc
+        num abc
     public: //この中の変数や関数はパブリック。外から読み書きできる（そもそも関数へ書き込む方法はないため、関数は読みだけできる）
-        hp                        // 外から読んだり書いたりできる箱。
+        num hp                        // 外から読んだり書いたりできる箱。objの変数は普通の変数(ラベル)とは違うため(詳細は↓), 所属する集合をnum str func obj bool vecの中から定義する.
 
         function Hero(num) as (initial)
              hp = initial              
@@ -178,20 +183,22 @@ object Hero {
 }
 
 object Mage from Hero {
-    @override
-    function damage(num) as (amount)
-        super.damage(amount / 2)  // 同じ Mage に対して Hero の damage を使う。
+    public:
+        obj aaa
+        @override
+        function damage(num) as (amount)
+            super.damage(amount / 2)  // 同じ Mage に対して Hero の damage を使う。
 //super.なんとか　で親の関数を呼べる。
 }
 /*
 イメージとしてはこう
 object Mage {
     private:
-        abc
+        abc //privateも継承される
 
     public:
-        hp                        // 外から読んだり書いたりできる箱。
-
+        num hp                        // 外から読んだり書いたりできる箱。
+        obj aaa
         function Mage(num) as (initial)
             hp = initial             
 
@@ -213,13 +220,20 @@ print(mage.hp)                    // 95
 mage2 := objcopy(mage)             // mageのインスタンスをコピーした新しいインスタンスを作って、mage2 と名付ける。
 temp = mage                       // mageにtemp というラベルを付ける。
 temp.hp = 3                       // mageのhpに書き込む
+//temp.hp = "abc" Mageのhpはnum指定なのでstrは入らないのでここでエラー
 //インスタンスのパブリック変数は=の左辺にこれる。
 //これは普段のラベル付の=とは異なり、値を更新する=となるので区別する。
 //同様に配列や辞書のa[1] b["hp"]も=の左辺にくることができ、これらもラベル付けの=とは異なる意味合いの=である
 //インスタンスのパブリック変数を指定するときは.がつくので区別可能だと思う
 //配列や辞書も[なにかしら]があるから区別可能
 print(mage.hp)                    // 3
-print(mage2.hp)                   // 95
+print(mage2.hp)                   // 95 objcopyで変数の中の値もコピーされる
+
+mage.aaa = mage2 //mage2の識別子がコピーされる.mage2自体はコピーされない
+mage.aaa.hp = 3 //なので,こうすると,
+print(mage2.hp) //出力は｢3｣となる 
+
+//デストラクタは｢それが作られた階層(関数･forなど)が終了するとき｣(=オブジェクトがなくなるとき)に継承の逆順で呼ばれる.
 
 // := は新しいオブジェクトの固有名を定義するときだけ使う。
 // 一度定義した固有名を := で定義し直すことはできない。
@@ -228,28 +242,29 @@ print(mage2.hp)                   // 95
 // private: で外から直接触れない箱を宣言する。
 ```
 
-```lig
-// private の箱を継承先から見られるか、@override の必須条件。
-// 箱やベクトルに別のインスタンスが入る場合に objcopy がどこまで複製するか。
-// 検討中：デストラクタ ~Hero をいつ呼ぶか。
-```
-
 ## 8. 失敗
 
+### エラーとエラーメッセージ
 ```lig
+//missingを定義していないとすると...
 print(missing)                    // プログラムの誤りなので Error で停止。
 print("after")                    // この行は実行されない。
 ```
 
+エラーメッセージは↓のようになる
 ```text
-Error: 内容 (line 1)
+Error: "missing" is not define
+(line 1) print(missing)
 ```
 
 ```lig
 // 上のように停止するときの終了コードは 1。
-// 細かい文言と、誤りが複数ある場合の検出順序は処理系に委ねる。
+// 細かい文言と、誤りが複数ある場合の検出順序は未定。あまりこだわらずに, 分かる範囲で出力する感じ
+```
 
-// 次はファイルを読めなかったときに入出力関数が返す値の形。
+
+### ファイルを読めなかったときに入出力関数が返す値
+```lig
 // 外部要因の失敗は値として受け取り、その後の処理を続けられる。
 result = ["ok": false, "reason": "file not found"]
 if not result["ok"]
