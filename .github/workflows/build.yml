@@ -18,3 +18,50 @@ jobs:
           actual="$(timeout 15 rust/target/debug/lig examples/battle.lig)"
           printf '%s\n' "$actual"
           test "$actual" = $'20\n8\n-7\n3'
+      - name: Exercise language and built-in examples
+        shell: bash
+        run: |
+          set -euo pipefail
+          sample_dir="$(mktemp -d)"
+          cat > "$sample_dir/data.lig" <<'LIG'
+          export scores = [3, 1, 2]
+          export function add(num, num) as (x, y)
+              return x + y
+          LIG
+          cat > "$sample_dir/dev.lig" <<'LIG'
+          import "data.lig"
+          print(fib(0))
+          function fib(num) as (n)
+              return n
+          fib(0) = 42
+          function neg(num) as (n)
+              return -n
+          scores[0] = 4
+          print(sort(scores, "key": neg))
+          print(add("y": 3, "x": 2))
+          print([1 .. 3])
+          print(scores[1 .. 2])
+          print(tostr(2.675, "digits": 2))
+          print(tostr(1234.5, "digits": 2, "sep": ","))
+          print(pad("猫", 3) + "!")
+          print(find("猫犬", "犬"))
+          print(cantonum("0x1f"))
+          print(tonum("-0x1f"))
+          print(readfile("missing-lig-smoke-file")["reason"])
+          seed(1)
+          print([randint(1, 100), randint(1, 100), randint(1, 100), randint(1, 100), randint(1, 100)])
+          object Base {
+              function ~Base()
+                  print("base")
+          }
+          object Child from Base {
+              function ~Child()
+                  print("child")
+          }
+          function create()
+              return Child()
+          instance = create()
+          LIG
+          actual="$(timeout 15 rust/target/debug/lig "$sample_dir/dev.lig")"
+          printf '%s\n' "$actual"
+          test "$actual" = $'42\n[4, 2, 1]\n5\n[1, 2, 3]\n[1, 2]\n2.67\n1,234.50\n猫 !\n1\ntrue\n-31\nfile not found\n[58, 23, 1, 84, 72]\nchild\nbase'

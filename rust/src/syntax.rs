@@ -8,6 +8,7 @@ pub enum Token {
     Str(String),
     Int(i64),
     Real(f64),
+    MinimumMagnitude,
 }
 
 #[derive(Clone)]
@@ -24,24 +25,59 @@ pub fn word(token: Option<&Token>) -> Option<&str> {
     }
 }
 
-fn number(s: &str) -> Result<Token> {
-    let clean = s.replace('_', "");
-    if let Some((radix, digits)) = [("0x", 16), ("0X", 16), ("0b", 2), ("0o", 8)]
-        .iter().find_map(|(prefix, radix)| clean.strip_prefix(*prefix).map(|d| (*radix, d)))
-    {
-        return i64::from_str_radix(digits, radix).map(Token::Int)
-            .map_err(|_| format!("invalid integer {s}"));
+pub fn number(s: &str) -> Result<Token> {
+    fn valid_digits(s: &str, radix: u32) -> bool {
+        let is_digit = |c: char| c.is_ascii() && c.is_digit(radix);
+        let mut previous = false;
+        let mut chars = s.chars().peekable();
+        while let Some(c) = chars.next() {
+            if is_digit(c) {
+                previous = true;
+            } else if c == '_' && previous && chars.peek().is_some_and(|c| is_digit(*c)) {
+                previous = false;
+            } else {
+                return false;
+            }
+        }
+        previous
     }
-    if clean.contains(['.', 'e', 'E']) {
-        let n: f64 = clean.parse().map_err(|_| format!("invalid number {s}"))?;
-        if n.is_finite() { return Ok(Token::Real(n)); }
+
+    let invalid = || format!("invalid number {s:?}");
+    let (sign, unsigned) = match s.as_bytes().first() {
+        Some(b'+') => (1i128, &s[1..]),
+        Some(b'-') => (-1, &s[1..]),
+        _ => (1, s),
+    };
+    if let Some((radix, digits)) = [("0x", 16), ("0X", 16), ("0b", 2), ("0o", 8)]
+        .iter().find_map(|(prefix, radix)| unsigned.strip_prefix(*prefix).map(|d| (*radix, d)))
+    {
+        if !valid_digits(digits, radix) { return Err(invalid()); }
+        let n = i128::from_str_radix(&digits.replace('_', ""), radix).map_err(|_| invalid())?;
+        return i64::try_from(n * sign).map(Token::Int).map_err(|_| invalid());
+    }
+    let (mantissa, exponent) = match unsigned.split_once(['e', 'E']) {
+        Some((m, e)) => (m, Some(e.strip_prefix(['+', '-']).unwrap_or(e))),
+        None => (unsigned, None),
+    };
+    let fraction = mantissa.split_once('.');
+    let valid_mantissa = if let Some((whole, part)) = fraction {
+        valid_digits(whole, 10) && valid_digits(part, 10)
+    } else {
+        valid_digits(mantissa, 10)
+    };
+    if !valid_mantissa || exponent.is_some_and(|e| !valid_digits(e, 10)) { return Err(invalid()); }
+    let clean = s.replace('_', "");
+    if fraction.is_some() || exponent.is_some() {
+        let n: f64 = clean.parse().map_err(|_| invalid())?;
+        if n.is_finite() { return Ok(Token::Real(if n == 0.0 { 0.0 } else { n })); }
     } else if let Ok(n) = clean.parse() {
         return Ok(Token::Int(n));
     }
-    Err(format!("invalid number {s}"))
+    Err(invalid())
 }
 
 pub fn lex(source: &str) -> Result<Vec<Line>> {
+    if source.starts_with('\u{feff}') { return Err("unexpected UTF-8 BOM (line 1)".into()); }
     let mut lines = Vec::new();
     let mut comment = false;
     for (row, line) in source.lines().enumerate() {
@@ -73,8 +109,11 @@ pub fn lex(source: &str) -> Result<Vec<Line>> {
                                 Some('n') => '\n', Some('r') => '\r', Some('t') => '\t',
                                 Some('"') => '"', Some('\\') => '\\',
                                 Some('u') if chars.next_if_eq(&'{').is_some() => {
-                                    let digits: String = std::iter::from_fn(|| chars.next())
-                                        .take_while(|ch| *ch != '}').collect();
+                                    let mut digits = String::new();
+                                    while let Some(digit) = chars.next_if(|ch| ch.is_ascii_hexdigit()) { digits.push(digit); }
+                                    if chars.next_if_eq(&'}').is_none() {
+                                        return Err(format!("unfinished Unicode escape (line {})", row + 1));
+                                    }
                                     u32::from_str_radix(&digits, 16).ok().and_then(char::from_u32)
                                         .ok_or_else(|| format!("invalid Unicode escape (line {})", row + 1))?
                                 }
@@ -82,6 +121,7 @@ pub fn lex(source: &str) -> Result<Vec<Line>> {
                             };
                             value.push(escaped);
                         }
+                        '\r' => return Err(format!("unescaped carriage return (line {})", row + 1)),
                         _ => value.push(next),
                     }
                 }
@@ -99,11 +139,19 @@ pub fn lex(source: &str) -> Result<Vec<Line>> {
                     }
                     s.push(chars.next().unwrap());
                 }
-                number(&s)
+                number(&s).or_else(|error| {
+                    if number(&format!("-{s}")) == Ok(Token::Int(i64::MIN)) { Ok(Token::MinimumMagnitude) }
+                    else { Err(error) }
+                })
+            } else if c == '.' && chars.next_if_eq(&'.').is_some() {
+                let op = if chars.next_if_eq(&'.').is_some() { "..." } else { ".." };
+                Ok(Token::Word(op.into()))
             } else if c.is_ascii_alphabetic() || c == '_' {
                 let mut s = String::from(c);
-                while let Some(next) = chars.next_if(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '?' | '!')) {
-                    s.push(next);
+                while let Some(&next) = chars.peek() {
+                    if !(next.is_ascii_alphanumeric() || matches!(next, '_' | '?' | '!'))
+                        || next == '!' && chars.clone().nth(1) == Some('=') { break; }
+                    s.push(chars.next().unwrap());
                 }
                 Ok(Token::Word(s))
             } else if "()[]{},:.+-*/%^<>=!@&|~?$".contains(c) {
@@ -129,7 +177,9 @@ pub enum Expr {
     Vec(Vec<(Option<Expr>, Expr)>),
     Get(Box<Expr>, Box<Expr>),
     Field(Box<Expr>, String),
-    Call(Box<Expr>, Vec<Expr>),
+    Call(Box<Expr>, Vec<(Option<Expr>, Expr)>),
+    Range(Box<Expr>, Box<Expr>),
+    Expand(Box<Expr>),
     Unary(String, Box<Expr>),
     Binary(String, Box<Expr>, Box<Expr>),
     Compare(Box<Expr>, Vec<(String, Expr)>),
@@ -245,22 +295,20 @@ impl<'a> Cursor<'a> {
                 result
             }
             Token::Word(ref s) if s == "[" => {
-                let mut entries = Vec::new();
-                if !self.eat("]") {
-                    loop {
-                        let first = self.expr(0)?;
-                        entries.push(if self.eat(":") { (Some(first), self.expr(0)?) } else { (None, first) });
-                        if self.eat("]") { break; }
-                        self.expect(",")?;
-                    }
-                }
-                Expr::Vec(entries)
+                Expr::Vec(self.entries("]")?)
             }
             Token::Word(ref s) if s == "true" || s == "false" => Expr::Bool(s == "true"),
             Token::Word(s) if s == "not" || s == "+" || s == "-" || self.ops.prefix.contains(&s) => {
-                let power = if s == "not" { 3 } else { 8 };
-                Expr::Unary(s, Box::new(self.expr(power)?))
+                if s == "-" && self.tokens.get(self.pos) == Some(&Token::MinimumMagnitude)
+                    && word(self.tokens.get(self.pos + 1)) != Some("^") {
+                    self.pos += 1;
+                    Expr::Literal(Token::Int(i64::MIN))
+                } else {
+                    let power = if s == "not" { 3 } else { 8 };
+                    Expr::Unary(s, Box::new(self.expr(power)?))
+                }
             }
+            Token::MinimumMagnitude => return Err("integer out of range".into()),
             Token::Word(s) if s.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_') => Expr::Name(s),
             Token::Word(s) => return Err(format!("unexpected {s:?} in expression")),
             other => Expr::Literal(other),
@@ -270,20 +318,12 @@ impl<'a> Cursor<'a> {
             match op {
                 "(" => {
                     self.pos += 1;
-                    let mut args = Vec::new();
-                    if !self.eat(")") {
-                        loop {
-                            args.push(self.expr(0)?);
-                            if self.eat(")") { break; }
-                            self.expect(",")?;
-                        }
-                    }
-                    left = Expr::Call(Box::new(left), args);
+                    left = Expr::Call(Box::new(left), self.entries(")")?);
                     continue;
                 }
                 "[" => {
                     self.pos += 1;
-                    let index = self.expr(0)?;
+                    let index = self.sequence()?;
                     self.expect("]")?;
                     left = Expr::Get(Box::new(left), Box::new(index));
                     continue;
@@ -315,6 +355,28 @@ impl<'a> Cursor<'a> {
             }
         }
         Ok(left)
+    }
+
+    fn sequence(&mut self) -> Result<Expr> {
+        let first = self.expr(0)?;
+        if self.eat("..") {
+            Ok(Expr::Range(Box::new(first), Box::new(self.expr(0)?)))
+        } else if self.eat("...") {
+            Ok(Expr::Expand(Box::new(first)))
+        } else {
+            Ok(first)
+        }
+    }
+
+    fn entries(&mut self, close: &str) -> Result<Vec<(Option<Expr>, Expr)>> {
+        let mut entries = Vec::new();
+        if self.eat(close) { return Ok(entries); }
+        loop {
+            let first = self.sequence()?;
+            entries.push(if self.eat(":") { (Some(first), self.expr(0)?) } else { (None, first) });
+            if self.eat(close) { return Ok(entries); }
+            self.expect(",")?;
+        }
     }
 
     fn names(&mut self) -> Result<Vec<String>> {
@@ -379,7 +441,9 @@ pub fn parse(lines: &[Line], ops: &Ops) -> Result<Program> {
             match c.peek() {
                 Some("import") => {}
                 Some("function") => {
-                    program.functions.push((p.function(&mut c, &line, true, false)?, export));
+                    let function = p.function(&mut c, &line, true, false)?;
+                    if function.name.starts_with('~') { return Err("destructor must be inside an object".into()); }
+                    program.functions.push((function, export));
                 }
                 Some("operator" | "comparison") => {
                     let (name, _, _) = operator_header(&line.tokens)?.ok_or("expected operator")?;
@@ -397,7 +461,10 @@ pub fn parse(lines: &[Line], ops: &Ops) -> Result<Program> {
                         if op != "=" || *exported || !program.functions.iter().any(|(f, _)| f.name == *name) {
                             return Err("one-value definition must follow its function in this file".into());
                         }
-                        program.special.push((name.clone(), args.clone(), value.clone(), line.number));
+                        let args = args.iter().map(|(key, argument)| {
+                            if key.is_none() { Ok(argument.clone()) } else { Err("one-value definitions take positional arguments") }
+                        }).collect::<std::result::Result<Vec<_>, _>>()?;
+                        program.special.push((name.clone(), args, value.clone(), line.number));
                     } else {
                         program.body.push(stmt);
                     }
@@ -475,8 +542,11 @@ impl Parser<'_> {
 
     fn function(&mut self, c: &mut Cursor<'_>, line: &Line, public: bool, override_: bool) -> Result<Function> {
         c.expect("function")?;
-        let name = c.name()?;
+        let destructor = c.eat("~");
+        let mut name = c.name()?;
+        if destructor { name.insert(0, '~'); }
         let types = c.names()?;
+        if destructor && !types.is_empty() { return Err("destructor must have no arguments".into()); }
         self.function_tail(c, line, name, types, public, override_)
     }
 
@@ -515,7 +585,11 @@ impl Parser<'_> {
                 m.expect("override")?;
                 override_ = true;
             } else if m.at("function") {
-                class.methods.push(self.function(&mut m, &member, public, override_)?);
+                let method = self.function(&mut m, &member, public, override_)?;
+                if method.name.starts_with('~') && method.name[1..] != class.name {
+                    return Err("destructor name must match the object".into());
+                }
+                class.methods.push(method);
                 override_ = false;
             } else {
                 let kind = m.name()?;
