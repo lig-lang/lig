@@ -1,0 +1,22 @@
+print(2 plus 3)
+operator (num) plus (num) as (left, right)
+    return left + right
+
+// 同じ名前でも(置き方が同じなら)引数の型を変えて定義すること(オーバーロード)は可能。
+operator (str) plus (str) as (left, right)
+    return left + right
+
+// 同じ名前に前置きや後置きを兼ねさせられない。よってこれはエラー
+//operator plus (str) as (right)
+//    return right
+
+// 比較は comparison で定義し、実際に使うときは連鎖して書ける。
+comparison (num) lt (num) as (left, right)
+    return left < right
+
+print(2 plus 3)                   // 5
+print("a" plus "b")               // ab
+print(1 lt 2 lt 3)                // true
+
+// 関数の fib(0) = 0 に当たる形(一値の定義)は演算子にはない。
+// →特定の入力に対する演算を定めたいときは、演算子の本体に if を書く。

@@ -1,0 +1,4 @@
+// test3.lig
+import "test1.lig", "test2.lig"
+print(a) //2
+//print(b) //これはエラー 参照できない

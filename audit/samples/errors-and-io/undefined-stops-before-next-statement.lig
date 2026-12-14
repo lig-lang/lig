@@ -1,0 +1,3 @@
+//missingを定義していないとすると...
+print(missing)                    // プログラムの誤りなので Error で停止。
+print("after")                    // この行は実行されない。

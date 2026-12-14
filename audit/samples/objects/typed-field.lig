@@ -1,0 +1,10 @@
+object People{
+function People(num) as (x) //コンストラクタはprivateともpublicとも違うので,一番外側で定義する.
+    hp = x //↑の関係で, hpを事前に参照することになるが, ｢実際に処理が行われたときにxが定義されていなければエラーとなる｣だけなので問題ない　この行はインスタンスの箱を更新する
+private:
+public:
+    num hp
+}
+people1 = People(100) //Peopleを設計図に初期値100のインスタンスが作られる.そのポインタがpeople1に保存される **これがオブジェクトの定義文**
+people1.hp = 30 //people1のポインタの指す先のインスタンスのhpが30に変わる.
+people1.hp = "abc"

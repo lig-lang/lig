@@ -6,16 +6,18 @@ import sys
 import tempfile
 
 binary = pathlib.Path(sys.argv[1]).resolve()
-cases = json.loads(pathlib.Path(sys.argv[2]).read_text(encoding="utf-8"))
+cases_path = pathlib.Path(sys.argv[2]).resolve()
+cases = json.loads(cases_path.read_text(encoding="utf-8"))
+samples = cases_path.parent / "samples"
 failures = probes = 0
 for case in cases:
     with tempfile.TemporaryDirectory() as tmp:
         root = pathlib.Path(tmp)
-        (root / "main.lig").write_text(case["program"] + "\n", encoding="utf-8")
-        for name, contents in case.get("files", {}).items():
-            path = root / name
+        (root / "main.lig").write_bytes((samples / case["source"]).read_bytes())
+        for fixture in case.get("fixtures", []):
+            path = root / fixture["name"]
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(contents, encoding="utf-8", newline="")
+            path.write_bytes((samples / fixture["source"]).read_bytes())
         try:
             result = subprocess.run(
                 [str(binary), str(root / "main.lig"), *case.get("args", [])],

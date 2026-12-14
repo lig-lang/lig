@@ -1,0 +1,13 @@
+function fib(num) as (n)
+    return fib(n - 1) + fib(n - 2)
+
+//関数は一値の特別な値を定義することができる.ただし必ず本体の後ろに書き, 前に書くとエラー。他のファイルに書くことはできない
+fib(0) = 0                        
+fib(1) = 1                        
+
+function apply(func, num) as (action, input)
+    return action(input)
+
+evaluate = fib
+tools = ["run": evaluate]
+print(apply(tools["run"], 6))      // 8

@@ -1,0 +1,5 @@
+function f()
+    return 3
+function g(num) as (f)
+    return f
+print(g(8))

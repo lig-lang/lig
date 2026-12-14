@@ -1,0 +1,2 @@
+export operator (num) plus (num) as (a, b)
+    return a + b

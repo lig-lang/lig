@@ -1,0 +1,6 @@
+function effect(num) as (n)
+    print(n)
+    return n
+print(effect(1) < effect(2) < effect(3))
+print(false and unknown)
+print(true or unknown)

@@ -1,0 +1,5 @@
+result = readfile("scores.txt")
+if result["ok"]
+    print(result["value"])
+else
+    print("could not read: " + result["reason"])

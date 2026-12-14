@@ -1,0 +1,6 @@
+a = [1, 2]
+for item in a
+    a[1] = 9
+    a["new"] = 10
+    print(item)
+print(a[1])

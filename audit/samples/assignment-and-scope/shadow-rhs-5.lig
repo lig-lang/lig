@@ -1,0 +1,6 @@
+rate = 4
+function f()
+    rate = 5 //これは別にできる. (エラーとはならない)
+    print(rate) //出力は5. このように,rateと書けば内側のrateが優先されるので, この関数内で値4のrateを参照するすべは｢rate = 5｣のせいでなくなる.
+f()
+print(rate)
