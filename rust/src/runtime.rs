@@ -360,7 +360,7 @@ impl Vm {
             }
             let object = &self.objects[instance];
             if object.fields.contains_key(name) { return self.read_field(frame, instance, name); }
-            if self.has_method(object.class, name)? {
+            if self.has_method(frame, object.class, name)? {
                 return Ok(Value::Call(Callable::Method(instance, object.class, name.into())));
             }
         }
@@ -372,10 +372,15 @@ impl Vm {
         Err(format!("{name:?} is not defined"))
     }
 
-    fn has_method(&self, mut class: ClassId, name: &str) -> Result<bool> {
+    fn has_method(&self, frame: &Frame, mut class: ClassId, name: &str) -> Result<bool> {
         loop {
             let definition = self.class(class);
-            if definition.methods.iter().any(|m| m.name == name && m.name != definition.name && !m.name.starts_with('~')) { return Ok(true); }
+            if definition.methods.iter().any(|m| {
+                m.name == name && m.name != definition.name && !m.name.starts_with('~')
+                    && (m.public || frame.receiver.is_some_and(|(_, owner)| owner == class))
+            }) {
+                return Ok(true);
+            }
             let Some(parent) = self.parent(class)? else { return Ok(false); };
             class = parent;
         }
@@ -594,9 +599,9 @@ impl Vm {
             Expr::Field(base, name) => {
                 match self.value(frame, base)? {
                     Value::Obj(id) if self.objects[id].fields.contains_key(name) => self.read_field(frame, id, name),
-                    Value::Obj(id) if self.has_method(self.objects[id].class, name)? =>
+                    Value::Obj(id) if self.has_method(frame, self.objects[id].class, name)? =>
                         Ok(Value::Call(Callable::Method(id, self.objects[id].class, name.clone()))),
-                    Value::Call(Callable::Parent(id, parent)) if self.has_method(parent, name)? =>
+                    Value::Call(Callable::Parent(id, parent)) if self.has_method(frame, parent, name)? =>
                         Ok(Value::Call(Callable::Method(id, parent, name.clone()))),
                     _ => Err(format!("unknown member {name}")),
                 }
@@ -644,8 +649,10 @@ impl Vm {
         let module = frame.module;
         if let Some(f) = self.find_function(module, name, &args) { return self.invoke(module, f, args, None); }
         for &dep in &self.modules[module].imports {
-            if self.modules[dep].exports.contains(name) {
-                if let Some(f) = self.find_function(dep, name, &args) { return self.invoke(dep, f, args, None); }
+            if let Some((f, _)) = self.modules[dep].program.functions.iter()
+                .find(|(f, exported)| *exported && f.name == name && matches_args(f, &args))
+            {
+                return self.invoke(dep, Rc::new(f.clone()), args, None);
             }
         }
         Err(format!("no matching definition for {name}"))

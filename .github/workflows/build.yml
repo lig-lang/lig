@@ -45,6 +45,10 @@ jobs:
           print(tostr(1234.5, "digits": 2, "sep": ","))
           print(pad("猫", 3) + "!")
           print(find("猫犬", "犬"))
+          same = scores
+          print(same == scores)
+          print(veccopy(scores) == scores)
+          print(false and unavailable)
           print(cantonum("0x1f"))
           print(tonum("-0x1f"))
           print(readfile("missing-lig-smoke-file")["reason"])
@@ -64,4 +68,17 @@ jobs:
           LIG
           actual="$(timeout 15 rust/target/debug/lig "$sample_dir/dev.lig")"
           printf '%s\n' "$actual"
-          test "$actual" = $'42\n[4, 2, 1]\n5\n[1, 2, 3]\n[1, 2]\n2.67\n1,234.50\n猫 !\n1\ntrue\n-31\nfile not found\n[58, 23, 1, 84, 72]\nchild\nbase'
+          test "$actual" = $'42\n[4, 2, 1]\n5\n[1, 2, 3]\n[1, 2]\n2.67\n1,234.50\n猫 !\n1\ntrue\nfalse\nfalse\ntrue\n-31\nfile not found\n[58, 23, 1, 84, 72]\nchild\nbase'
+          cat > "$sample_dir/private.lig" <<'LIG'
+          object Example {
+              private:
+                  function hidden()
+                      return 1
+          }
+          instance = Example()
+          method = instance.hidden
+          LIG
+          if timeout 15 rust/target/debug/lig "$sample_dir/private.lig" 2>"$sample_dir/error"; then
+            exit 1
+          fi
+          grep -F 'unknown member hidden' "$sample_dir/error"
