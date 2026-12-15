@@ -737,5 +737,18 @@
         "name": "MEMORY.lig"
       }
     ]
+  },
+  {
+    "name": "vector body releases its reserved range when it moves to general storage",
+    "out": "",
+    "status": 1,
+    "diagnostic": "vector body does not fit in its memory range",
+    "source": "memory/vector-body/release.lig",
+    "fixtures": [
+      {
+        "source": "memory/vector-body/release-memory.lig",
+        "name": "MEMORY.lig"
+      }
+    ]
   }
 ]

@@ -161,6 +161,10 @@ impl Arena {
         Ok(true)
     }
 
+    pub fn release(&mut self, start: usize) {
+        self.occupied.remove(&start);
+    }
+
     fn encode(value: &Value) -> Option<(u64, u64)> {
         match value {
             Value::Int(number) => Some((0, *number as u64)),

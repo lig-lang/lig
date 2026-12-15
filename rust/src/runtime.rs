@@ -553,8 +553,9 @@ impl Vm {
     }
 
     fn general_vector_mut(&mut self, id: usize) -> &mut Entries {
-        if matches!(self.vectors[id], Vector::Placed(_)) {
+        if let Vector::Placed(start) = self.vectors[id] {
             self.vectors[id] = Vector::General(self.vector_entries(id).into_owned());
+            self.arena.release(start);
         }
         let Vector::General(entries) = &mut self.vectors[id] else { unreachable!() };
         entries
