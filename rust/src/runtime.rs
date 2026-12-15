@@ -579,18 +579,36 @@ impl Vm {
                 }
             }
             Kind::For(name, expression, body) => {
+                if let Expr::Vec(items) = expression {
+                    if let [(None, Expr::Range(first, last))] = items.as_slice() {
+                        let (first, last) = self.bounds(frame, first, last)?;
+                        range_len(first, last)?;
+                        return self.for_values(frame, name.slot, body, (first..=last).map(Value::Int));
+                    }
+                }
                 let values: Vec<Value> = match self.value(frame, expression)? {
                     Value::Vec(id) => self.vectors[id].iter().map(|(_, value)| value.clone()).collect(),
                     Value::Str(s) => s.chars().map(|ch| Value::Str(ch.to_string())).collect(),
                     _ => return Err("for needs a vec or str".into()),
                 };
-                for value in values {
-                    frame.iteration.push((name.slot, value));
-                    let result = self.block(frame, body);
-                    frame.iteration.pop();
-                    if let Flow::Return(value) = result? { return Ok(Flow::Return(value)); }
-                }
+                return self.for_values(frame, name.slot, body, values);
             }
+        }
+        Ok(Flow::Next)
+    }
+
+    fn for_values(
+        &mut self,
+        frame: &mut Frame,
+        slot: usize,
+        body: &[Stmt],
+        values: impl IntoIterator<Item = Value>,
+    ) -> Result<Flow> {
+        for value in values {
+            frame.iteration.push((slot, value));
+            let result = self.block(frame, body);
+            frame.iteration.pop();
+            if let Flow::Return(value) = result? { return Ok(Flow::Return(value)); }
         }
         Ok(Flow::Next)
     }
@@ -672,8 +690,7 @@ impl Vm {
             match (name, expr) {
                 (None, Expr::Range(first, last)) => {
                     let (first, last) = self.bounds(frame, first, last)?;
-                    let count = (i128::from(last) - i128::from(first) + 1).max(0);
-                    let count = usize::try_from(count).ok().filter(|n| *n <= 10_000_000).ok_or("range is too large")?;
+                    let count = range_len(first, last)?;
                     data.try_reserve(count).map_err(|_| "range is too large")?;
                     data.extend((first..=last).map(|n| (None, Value::Int(n))));
                 }
@@ -1027,6 +1044,12 @@ fn element<'a>(entries: &'a Entries, index: &Index) -> Result<&'a Value> {
 fn normalized(index: i64, length: usize) -> i128 {
     let index = i128::from(index);
     if index < 0 { length as i128 + index } else { index }
+}
+
+fn range_len(first: i64, last: i64) -> Result<usize> {
+    let count = (i128::from(last) - i128::from(first) + 1).max(0);
+    usize::try_from(count).ok().filter(|n| *n <= 10_000_000)
+        .ok_or_else(|| "range is too large".into())
 }
 
 fn normalize_index(index: i64, length: usize) -> Result<usize> {

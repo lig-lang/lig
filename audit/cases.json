@@ -652,5 +652,29 @@
         "name": "origin.lig"
       }
     ]
+  },
+  {
+    "name": "for over a range evaluates bounds once and preserves iteration scope",
+    "out": "0\n1\n2\n3\n4\n9\n9223372036854775807\n-9223372036854775808\n",
+    "source": "control-flow/for-range.lig"
+  },
+  {
+    "name": "for over a range enforces the vector range size limit",
+    "out": "",
+    "status": 1,
+    "diagnostic": "(line 1): range is too large",
+    "source": "control-flow/for-range-too-large.lig"
+  },
+  {
+    "name": "min and max preserve numeric ties and string order",
+    "out": "2.0\n2\né\na\n9007199254740993\n",
+    "source": "builtins/min-max-vector.lig"
+  },
+  {
+    "name": "max rejects mixed numeric and string keys",
+    "out": "",
+    "status": 1,
+    "diagnostic": "ordering keys must be all num or all str",
+    "source": "builtins/min-max-mixed-vector.lig"
   }
 ]

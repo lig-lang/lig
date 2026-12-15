@@ -1,0 +1,20 @@
+function endpoint(vec, num) as (bounds, index)
+    print(index)
+    return bounds[index]
+
+function firstvalue()
+    for value in [-9223372036854775808 .. -9223372036854775807]
+        return value
+    return 0
+
+bounds = [2, 4]
+i = 9
+for i in [endpoint(bounds, 0) .. endpoint(bounds, 1)]
+    print(i)
+    bounds[1] = 0
+print(i)
+for i in [4 .. 2]
+    print("unexpected iteration")
+for i in [9223372036854775807 .. 9223372036854775807]
+    print(i)
+print(firstvalue())
