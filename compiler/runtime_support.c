@@ -605,8 +605,6 @@ static int64_t integer_power(int64_t base, uint64_t exponent) {
     return result;
 }
 
-static Value call_value(Value target, const Vector *args);
-
 static Value repeat_text(const Text *text, int64_t count) {
     if (count < 0)
         fail("invalid repetition count");
@@ -620,12 +618,8 @@ static Value repeat_text(const Text *text, int64_t count) {
 }
 
 Value lig_native_arithmetic(Value left, Value right, int operation) {
-    if (operation == '*') {
-        if (left.tag == CALLABLE && right.tag == VECTOR)
-            return call_value(left, (const Vector *)right.payload);
-        if (left.tag == TEXT && right.tag == INTEGER)
-            return repeat_text((const Text *)left.payload, (int64_t)right.payload);
-    }
+    if (operation == '*' && left.tag == TEXT && right.tag == INTEGER)
+        return repeat_text((const Text *)left.payload, (int64_t)right.payload);
     if (left.tag == INTEGER && right.tag == INTEGER && operation != '/') {
         int64_t a = (int64_t)left.payload;
         int64_t b = (int64_t)right.payload;
@@ -739,7 +733,7 @@ static int bind_arguments(const Signature *signature, const Vector *args, Value 
     return 1;
 }
 
-static Value call_value(Value target, const Vector *args) {
+Value lig_native_call(Value target, Vector *args) {
     if (target.tag != CALLABLE)
         fail("value is not callable");
     const Callable *callable = (const Callable *)target.payload;
@@ -773,11 +767,6 @@ static Value call_value(Value target, const Vector *args) {
 
     Value result = body(bound ? bound : args->items);
     free(bound);
-    return result;
-}
-
-Value lig_native_call(Value target, Vector *args) {
-    Value result = call_value(target, args);
     free(args->items);
     free(args->keys);
     free(args);

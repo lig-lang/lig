@@ -107,12 +107,6 @@ function require_tag(num) as (tag)
 function require_value()
     return "    testq %rdx, %rdx\n    je .Lvoid\n"
 
-function assignment_arithmetic(str, vec) as (op, state)
-    code = arithmetic(op, state)
-    if op == "*"
-        code += require_value()
-    return code
-
 function arithmetic(str, vec) as (op, state)
     operation = "    movl $'" + op + "', %r10d\n    call .Larithmetic\n"
     if op != "+"
@@ -257,10 +251,7 @@ function emit_expression(vec, vec, bool) as (context, expr, need_value)
     code += "    pushq %rdx\n    pushq %rax\n" + emit_expr(context, expr[3])
     code += "    popq %r8\n    popq %r9\n"
     if op == "+" or op == "-" or op == "*" or op == "/" or op == "%" or op == "^"
-        code += arithmetic(op, context[0])
-        if need_value and op == "*"
-            code += require_value()
-        return code
+        return code + arithmetic(op, context[0])
     fail(0, "unknown binary operator " + op)
 
 function emit_for(vec, vec) as (context, stmt)
@@ -287,7 +278,7 @@ function emit_statement(vec, vec) as (context, stmt)
     if kind == "set"
         if stmt[3] == "="
             return emit_expr(context, stmt[4]) + write_name(context, stmt[2])
-        return read_name(context, stmt[2]) + "    pushq %rdx\n    pushq %rax\n" + emit_expr(context, stmt[4]) + "    popq %r8\n    popq %r9\n" + assignment_arithmetic(stmt[3][0], context[0]) + write_name(context, stmt[2])
+        return read_name(context, stmt[2]) + "    pushq %rdx\n    pushq %rax\n" + emit_expr(context, stmt[4]) + "    popq %r8\n    popq %r9\n" + arithmetic(stmt[3][0], context[0]) + write_name(context, stmt[2])
     if kind == "expr_stmt"
         return emit_expression(context, stmt[2], false)
     if kind == "set_index"
@@ -320,7 +311,7 @@ function emit_index_assignment(vec, vec) as (context, stmt)
     if stmt[4] != "="
         code += "    movq 16(%rsp), %r8\n    movq 24(%rsp), %r9\n    call .Lget_vec\n"
         code += "    pushq %rdx\n    pushq %rax\n" + emit_expr(context, stmt[5])
-        code += "    popq %r8\n    popq %r9\n" + assignment_arithmetic(stmt[4][0], context[0])
+        code += "    popq %r8\n    popq %r9\n" + arithmetic(stmt[4][0], context[0])
     else
         code += emit_expr(context, stmt[5])
     code += "    movq %rax, %rcx\n    movq %rdx, %r8\n"
