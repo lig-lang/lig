@@ -88,23 +88,48 @@ function tokenize(str, num) as (text, line)
                 tokens = append(tokens, quoted[0])
                 i = quoted[1]
             else
-                if letter(c) or digit(c)
-                    first = i
-                    i += 1
-                    loop i < size and (letter(text[i]) or digit(text[i]))
-                        i += 1
-                    tokens = append(tokens, text[first .. i - 1])
+                if digit(c)
+                    end = number_end(text, i)
+                    tokens = append(tokens, text[i .. end - 1])
+                    i = end
                 else
-                    if pair == "==" or pair == "!=" or pair == "<=" or pair == ">=" or pair == "+=" or pair == "-=" or pair == "*=" or pair == "/=" or pair == ".."
-                        tokens = append(tokens, pair)
-                        i += 2
-                    else
-                        if contains("()[],:=+-*/%<>", c)
-                            tokens = append(tokens, c)
+                    if letter(c)
+                        first = i
+                        i += 1
+                        loop i < size and (letter(text[i]) or digit(text[i]))
                             i += 1
+                        tokens = append(tokens, text[first .. i - 1])
+                    else
+                        if pair == "==" or pair == "!=" or pair == "<=" or pair == ">=" or pair == "+=" or pair == "-=" or pair == "*=" or pair == "/=" or pair == ".."
+                            tokens = append(tokens, pair)
+                            i += 2
                         else
-                            fail(line, "unsupported source character " + c)
+                            if contains("()[],:=+-*/%^<>", c)
+                                tokens = append(tokens, c)
+                                i += 1
+                            else
+                                fail(line, "unsupported source character " + c)
     return tokens
+
+function number_end(str, num) as (text, first)
+    i = first + 1
+    based = false
+    if i < count(text) and text[first] == "0"
+        based = contains("xXbo", text[i])
+    loop i < count(text)
+        c = text[i]
+        previous = text[i - 1]
+        if digit(c) or letter(c)
+            i += 1
+        else
+            if c == "." and i + 1 < count(text) and digit(text[i + 1])
+                i += 1
+            else
+                if not based and contains("+-", c) and contains("eE", previous)
+                    i += 1
+                else
+                    return i
+    return i
 
 function sourcelines(str) as (source)
     rows = []
@@ -161,15 +186,17 @@ function precedence(str) as (symbol)
         return 4
     if symbol == "*" or symbol == "/" or symbol == "%"
         return 5
+    if symbol == "^"
+        return 7
     return 0
 
-function integer_token(str) as (token)
-    if not digit(token[0])
+function number_token(str) as (token)
+    return token != "" and digit(token[0])
+
+function real_token(str) as (token)
+    if startswith(token, "0x") or startswith(token, "0X") or startswith(token, "0o") or startswith(token, "0b")
         return false
-    for c in token
-        if not digit(c) and c != "_"
-            return false
-    return true
+    return contains(token, ".") or contains(token, "e") or contains(token, "E")
 
 function primary(vec) as (cursor)
     token = take(cursor)
@@ -208,16 +235,18 @@ function primary(vec) as (cursor)
     if token == "not"
         return ["unary", token, expression(cursor, 3)]
     if token == "-" or token == "+"
-        next = peek(cursor)
-        if token == "-" and next != "" and integer_token(next)
-            number = "-" + take(cursor)
-            if not cantonum(number)
-                fail(cursor[2], "integer out of range")
-            return ["int", tostr(tonum(number))]
-        return ["unary", token, atom(cursor)]
-    if integer_token(token)
+        following = peek(cursor)
+        if token == "-" and number_token(following) and not real_token(following) and not cantonum(following)
+            number = "-" + following
+            if cantonum(number) and (cursor[1] + 1 >= count(cursor[0]) or cursor[0][cursor[1] + 1] != "^")
+                take(cursor)
+                return ["int", tostr(tonum(number))]
+        return ["unary", token, expression(cursor, 6)]
+    if number_token(token)
         if not cantonum(token)
-            fail(cursor[2], "integer out of range")
+            fail(cursor[2], "invalid number " + token)
+        if real_token(token)
+            return ["real", token]
         return ["int", tostr(tonum(token))]
     if not identifier(token)
         fail(cursor[2], "expected an expression")
@@ -262,7 +291,10 @@ function expression(vec, num) as (cursor, minimum)
     power = precedence(symbol)
     loop power >= minimum
         take(cursor)
-        right = expression(cursor, power + 1)
+        next_power = power + 1
+        if symbol == "^"
+            next_power = power
+        right = expression(cursor, next_power)
         if power == 3 and precedence(peek(cursor)) == 3
             fail(cursor[2], "comparison chains are not supported yet")
         left = ["binary", symbol, left, right]

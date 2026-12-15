@@ -28,7 +28,7 @@ test "$status" -eq 1
 test ! -s "$work/native"
 grep -q 'integer out of range' "$work/error"
 printf 'PASS integer overflow\n'
-printf 'unsupported = 1.5\n' > "$work/unsupported.lig"
+printf 'unsupported = @\n' > "$work/unsupported.lig"
 status=0
 "$root/compiler/build-native.sh" "$lig" "$work/unsupported.lig" "$work/unsupported" > "$work/native" 2> "$work/error" || status=$?
 test "$status" -eq 1

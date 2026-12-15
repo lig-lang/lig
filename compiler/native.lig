@@ -97,34 +97,20 @@ function require_tag(num) as (tag)
     return "    cmpq $" + tostr(tag) + ", %rdx\n    jne .Ltype\n"
 
 function arithmetic(str, vec) as (op, state)
-    if op == "/"
-        return "    call .Ldivide\n"
-    if op == "%"
-        return "    call .Lremainder\n"
-    code = require_tag(1) + "    cmpq $1, %r9\n    jne .Ltype\n"
-    if op == "+"
-        numeric = label(state)
-        done = label(state)
-        code = "    cmpq $3, %rdx\n    jne " + numeric + "\n    cmpq $3, %r9\n    jne .Ltype\n    call .Lconcat\n    jmp " + done + "\n" + numeric + ":\n" + code
-        return code + "    addq %r8, %rax\n    jo .Loverflow\n" + done + ":\n"
-    if op == "-"
-        code += "    subq %rax, %r8\n    movq %r8, %rax\n"
-    if op == "*"
-        code += "    imulq %r8, %rax\n"
-    return code + "    jo .Loverflow\n"
+    operation = "    movl $'" + op + "', %r10d\n    call .Larithmetic\n"
+    if op != "+"
+        return operation
+    numeric = label(state)
+    done = label(state)
+    return "    cmpq $3, %rdx\n    jne " + numeric + "\n    cmpq $3, %r9\n    jne " + numeric + "\n    call .Lconcat\n    jmp " + done + "\n" + numeric + ":\n" + operation + done + ":\n"
 
-function compare(str, vec) as (op, state)
-    code = ""
-    suffix = ""
+function compare(str) as (op)
+    suffix = "e"
+    ordered = "1"
     if op == "==" or op == "!="
-        suffix = "e"
-        if op == "!="
-            suffix = "ne"
-        scalar = label(state)
-        done = label(state)
-        code = "    cmpq $3, %rdx\n    jne " + scalar + "\n    cmpq $3, %r9\n    jne " + scalar + "\n"
-        code += "    movq %r8, %rdi\n    movq %rax, %rsi\n    call .Lcompare_text\n    testl %eax, %eax\n    jmp " + done + "\n" + scalar + ":\n"
-        return code + "    xorq %r8, %rax\n    xorq %r9, %rdx\n    orq %rdx, %rax\n" + done + ":\n    set" + suffix + " %al\n    movzbq %al, %rax\n    movq $2, %rdx\n"
+        ordered = "0"
+    if op == "!="
+        suffix = "ne"
     if op == "<"
         suffix = "l"
     if op == "<="
@@ -133,12 +119,7 @@ function compare(str, vec) as (op, state)
         suffix = "g"
     if op == ">="
         suffix = "ge"
-    numeric = label(state)
-    done = label(state)
-    code = "    cmpq $3, %rdx\n    jne " + numeric + "\n    cmpq $3, %r9\n    jne .Ltype\n"
-    code += "    movq %r8, %rdi\n    movq %rax, %rsi\n    call .Lcompare_text\n    testl %eax, %eax\n    jmp " + done + "\n" + numeric + ":\n"
-    code += require_tag(1) + "    cmpq $1, %r9\n    jne .Ltype\n    cmpq %rax, %r8\n" + done + ":\n"
-    return code + "    set" + suffix + " %al\n    movzbq %al, %rax\n    movq $2, %rdx\n"
+    return "    movl $" + ordered + ", %r10d\n    call .Lcompare_values\n    testl %eax, %eax\n    set" + suffix + " %al\n    movzbq %al, %rax\n    movq $2, %rdx\n"
 
 function find_function(vec, str) as (functions, name)
     for i in [0 .. count(functions) - 1]
@@ -149,7 +130,7 @@ function find_function(vec, str) as (functions, name)
 function builtin_arity(str) as (name)
     if name == "args"
         return 0
-    if name == "count" or name == "warn" or name == "exit" or name == "floor" or name == "tostr" or name == "readfile" or name == "tonum" or name == "cantonum" or name == "veccopy"
+    if name == "count" or name == "warn" or name == "exit" or name == "floor" or name == "tostr" or name == "readfile" or name == "tonum" or name == "cantonum" or name == "veccopy" or name == "ceil" or name == "round" or name == "abs" or name == "sqrt"
         return 1
     if name == "append" or name == "contains" or name == "startswith" or name == "endswith" or name == "writefile" or name == "split" or name == "join"
         return 2
@@ -212,6 +193,8 @@ function emit_expr(vec, vec) as (context, expr)
         return read_name(context, expr[1])
     if kind == "int"
         return "    movabsq $" + expr[1] + ", %rax\n    movq $1, %rdx\n"
+    if kind == "real"
+        return emit_expr(context, ["str", expr[1]]) + "    call .Ltonum\n"
     if kind == "str"
         state = context[0]
         number = count(state[3])
@@ -257,10 +240,7 @@ function emit_expr(vec, vec) as (context, expr)
         code = emit_expr(context, expr[2])
         if expr[1] == "not"
             return code + require_tag(2) + "    xorq $1, %rax\n"
-        code += require_tag(1)
-        if expr[1] == "-"
-            code += "    negq %rax\n    jo .Loverflow\n"
-        return code
+        return code + "    movl $'" + expr[1] + "', %ecx\n    call .Lnumeric_unary\n"
     op = expr[1]
     code = emit_expr(context, expr[2])
     if op == "and" or op == "or"
@@ -271,9 +251,9 @@ function emit_expr(vec, vec) as (context, expr)
         return code + require_tag(2) + "    testq %rax, %rax\n    " + jump + " " + done + "\n" + emit_expr(context, expr[3]) + require_tag(2) + done + ":\n"
     code += "    pushq %rdx\n    pushq %rax\n" + emit_expr(context, expr[3])
     code += "    popq %r8\n    popq %r9\n"
-    if op == "+" or op == "-" or op == "*" or op == "/" or op == "%"
+    if op == "+" or op == "-" or op == "*" or op == "/" or op == "%" or op == "^"
         return code + arithmetic(op, context[0])
-    return code + compare(op, context[0])
+    return code + compare(op)
 
 function emit_for(vec, vec) as (context, stmt)
     row = tostr(stmt[1])
@@ -369,7 +349,11 @@ function emit_function(vec, vec, num, num) as (state, stmt, moduleid, slot)
             tag = 3
         if type == "vec"
             tag = 4
-        code += require_tag(tag)
+        if type == "num"
+            accepted = label(state)
+            code += "    cmpq $5, %rdx\n    je " + accepted + "\n" + require_tag(1) + accepted + ":\n"
+        else
+            code += require_tag(tag)
         code += savepair(localpos(i, 0), localpos(i, 1))
     return code + emit_block([state, locals, true, [], moduleid], body) + "    xorq %rdx, %rdx\n    leave\n    ret\n"
 

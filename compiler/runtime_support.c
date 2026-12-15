@@ -2,11 +2,13 @@
 #include <errno.h>
 #include <stdint.h>
 #include <stddef.h>
+#include <float.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-enum { INTEGER = 1, BOOLEAN = 2, TEXT = 3, VECTOR = 4 };
+enum { INTEGER = 1, BOOLEAN = 2, TEXT = 3, VECTOR = 4, REAL = 5 };
 
 typedef struct {
     uintptr_t payload;
@@ -378,41 +380,312 @@ Value lig_native_join(const Vector *vector, const Text *separator) {
     return (Value){(uintptr_t)result, TEXT};
 }
 
-static int parse_decimal(const Text *text, uint64_t *value) {
-    size_t i = 0;
-    int negative = text->length && text->bytes[0] == '-';
-    if (negative || (text->length && text->bytes[0] == '+'))
-        ++i;
-    if (i == text->length)
-        return 0;
-    uint64_t limit = (uint64_t)INT64_MAX + negative;
-    uint64_t number = 0;
-    for (; i < text->length; ++i) {
-        unsigned char digit = text->bytes[i];
-        if (digit < '0' || digit > '9')
-            return 0;
-        digit -= '0';
-        if (number > (limit - digit) / 10)
-            return 0;
-        number = number * 10 + digit;
-        if (i + 1 < text->length && text->bytes[i + 1] == '_') {
-            ++i;
-            if (i + 1 == text->length)
+_Static_assert(sizeof(double) == sizeof(uint64_t) && DBL_MANT_DIG == 53, "binary64 layout");
+
+static Value real_value(double number) {
+    if (!isfinite(number))
+        fail("non-finite result");
+    Value value = {0, REAL};
+    if (number != 0.0)
+        memcpy(&value.payload, &number, sizeof(number));
+    return value;
+}
+
+static int is_number(Value value) {
+    return value.tag == INTEGER || value.tag == REAL;
+}
+
+static double as_real(Value value) {
+    if (value.tag == INTEGER)
+        return (double)(int64_t)value.payload;
+    if (value.tag != REAL)
+        fail("operand type mismatch");
+    double number;
+    memcpy(&number, &value.payload, sizeof(number));
+    return number;
+}
+
+static int digit_value(unsigned char byte) {
+    if (byte >= '0' && byte <= '9')
+        return byte - '0';
+    if (byte >= 'a' && byte <= 'f')
+        return byte - 'a' + 10;
+    if (byte >= 'A' && byte <= 'F')
+        return byte - 'A' + 10;
+    return 16;
+}
+
+static int digit_run(const unsigned char **cursor, const unsigned char *end, int base) {
+    const unsigned char *start = *cursor;
+    while (*cursor < end && digit_value(**cursor) < base) {
+        ++*cursor;
+        if (*cursor < end && **cursor == '_') {
+            ++*cursor;
+            if (*cursor == end || digit_value(**cursor) >= base)
                 return 0;
         }
     }
-    *value = negative ? 0 - number : number;
+    return *cursor != start;
+}
+
+static int parse_number(const Text *text, Value *result) {
+    const unsigned char *p = text->bytes;
+    const unsigned char *end = p + text->length;
+    int negative = p < end && *p == '-';
+    if (p < end && (*p == '+' || *p == '-'))
+        ++p;
+    int base = 10;
+    if (end - p >= 2 && *p == '0') {
+        if (p[1] == 'x' || p[1] == 'X')
+            base = 16;
+        else if (p[1] == 'b')
+            base = 2;
+        else if (p[1] == 'o')
+            base = 8;
+        if (base != 10)
+            p += 2;
+    }
+    const unsigned char *digits = p;
+    if (!digit_run(&p, end, base))
+        return 0;
+    int real = 0;
+    if (base == 10 && p < end && *p == '.') {
+        real = 1;
+        ++p;
+        if (!digit_run(&p, end, 10))
+            return 0;
+    }
+    if (base == 10 && p < end && (*p == 'e' || *p == 'E')) {
+        real = 1;
+        ++p;
+        if (p < end && (*p == '+' || *p == '-'))
+            ++p;
+        if (!digit_run(&p, end, 10))
+            return 0;
+    }
+    if (p != end)
+        return 0;
+
+    if (real) {
+        char *clean = allocate(text->length, 1, 1);
+        size_t written = 0;
+        for (size_t i = 0; i < text->length; ++i)
+            if (text->bytes[i] != '_')
+                clean[written++] = text->bytes[i];
+        clean[written] = 0;
+        double value = strtod(clean, NULL);
+        free(clean);
+        if (!isfinite(value))
+            return 0;
+        *result = real_value(value);
+        return 1;
+    }
+
+    uint64_t limit = (uint64_t)INT64_MAX + negative;
+    uint64_t number = 0;
+    for (p = digits; p < end; ++p) {
+        if (*p == '_')
+            continue;
+        unsigned digit = digit_value(*p);
+        if (number > (limit - digit) / base)
+            return 0;
+        number = number * base + digit;
+    }
+    *result = (Value){negative ? 0 - number : number, INTEGER};
     return 1;
 }
 
 Value lig_native_cantonum(const Text *text) {
-    uint64_t value;
-    return (Value){parse_decimal(text, &value), BOOLEAN};
+    Value result;
+    return (Value){parse_number(text, &result), BOOLEAN};
 }
 
 Value lig_native_tonum(const Text *text) {
-    uint64_t value;
-    if (!parse_decimal(text, &value))
+    Value result;
+    if (!parse_number(text, &result))
         fail("invalid number");
-    return (Value){value, INTEGER};
+    return result;
+}
+
+static int64_t integer_product(int64_t left, int64_t right) {
+    int64_t result;
+    if (__builtin_mul_overflow(left, right, &result))
+        fail("integer out of range");
+    return result;
+}
+
+static int64_t integer_power(int64_t base, uint64_t exponent) {
+    int64_t result = 1;
+    while (exponent) {
+        if (exponent & 1)
+            result = integer_product(result, base);
+        exponent >>= 1;
+        if (exponent)
+            base = integer_product(base, base);
+    }
+    return result;
+}
+
+Value lig_native_arithmetic(Value left, Value right, int operation) {
+    if (left.tag == INTEGER && right.tag == INTEGER && operation != '/') {
+        int64_t a = (int64_t)left.payload;
+        int64_t b = (int64_t)right.payload;
+        int64_t n;
+        switch (operation) {
+        case '+':
+            if (__builtin_add_overflow(a, b, &n))
+                fail("integer out of range");
+            return (Value){(uint64_t)n, INTEGER};
+        case '-':
+            if (__builtin_sub_overflow(a, b, &n))
+                fail("integer out of range");
+            return (Value){(uint64_t)n, INTEGER};
+        case '*':
+            return (Value){(uint64_t)integer_product(a, b), INTEGER};
+        case '%':
+            if (b == 0)
+                fail("division by zero");
+            n = b == -1 ? 0 : a % b;
+            if (n != 0 && ((n < 0) != (b < 0)))
+                n += b;
+            return (Value){(uint64_t)n, INTEGER};
+        case '^':
+            if (b >= 0)
+                return (Value){(uint64_t)integer_power(a, b), INTEGER};
+            break;
+        }
+    }
+
+    double a = as_real(left);
+    double b = as_real(right);
+    if ((operation == '/' || operation == '%') && b == 0)
+        fail("division by zero");
+    switch (operation) {
+    case '+': return real_value(a + b);
+    case '-': return real_value(a - b);
+    case '*': return real_value(a * b);
+    case '/': return real_value(a / b);
+    case '^': return real_value(pow(a, b));
+    case '%': {
+        double n = fmod(a, b);
+        return real_value(n != 0 && ((n < 0) != (b < 0)) ? n + b : n);
+    }
+    default: fail("invalid numeric operator");
+    }
+}
+
+Value lig_native_numeric_unary(Value value, int operation) {
+    if (!is_number(value))
+        fail("operand type mismatch");
+    if (operation == '+')
+        return value;
+    if (value.tag == INTEGER && operation != 's') {
+        int64_t number = (int64_t)value.payload;
+        if (operation != '-' && operation != 'a')
+            return value;
+        if (operation == 'a' && number >= 0)
+            return value;
+        if (number == INT64_MIN)
+            fail("integer out of range");
+        return (Value){(uint64_t)-number, INTEGER};
+    }
+    double number = as_real(value);
+    switch (operation) {
+    case '-': return real_value(-number);
+    case 'a': return real_value(fabs(number));
+    case 's': return real_value(sqrt(number));
+    case 'f': number = floor(number); break;
+    case 'c': number = ceil(number); break;
+    case 'r': number = round(number); break;
+    default: fail("invalid numeric operator");
+    }
+    if (number < -0x1p63 || number >= 0x1p63)
+        fail("integer out of range");
+    return (Value){(uint64_t)(int64_t)number, INTEGER};
+}
+
+static int compare_mixed(int64_t integer, double real) {
+    if (real >= 0x1p63)
+        return -1;
+    if (real < -0x1p63)
+        return 1;
+    int64_t whole = (int64_t)real;
+    if (integer != whole)
+        return (integer > whole) - (integer < whole);
+    double fraction = real - (double)whole;
+    return (fraction < 0) - (fraction > 0);
+}
+
+int lig_native_compare(Value left, Value right, int ordered) {
+    if (left.tag == INTEGER && right.tag == INTEGER)
+        return ((int64_t)left.payload > (int64_t)right.payload) -
+               ((int64_t)left.payload < (int64_t)right.payload);
+    if (is_number(left) && is_number(right)) {
+        if (left.tag == INTEGER)
+            return compare_mixed((int64_t)left.payload, as_real(right));
+        if (right.tag == INTEGER)
+            return -compare_mixed((int64_t)right.payload, as_real(left));
+        double a = as_real(left), b = as_real(right);
+        return (a > b) - (a < b);
+    }
+    if (left.tag == TEXT && right.tag == TEXT) {
+        const Text *a = (const Text *)left.payload, *b = (const Text *)right.payload;
+        size_t length = a->length < b->length ? a->length : b->length;
+        int result = memcmp(a->bytes, b->bytes, length);
+        return result ? result : (a->length > b->length) - (a->length < b->length);
+    }
+    if (ordered)
+        fail("operand type mismatch");
+    return left.tag != right.tag || left.payload != right.payload;
+}
+
+Value lig_native_format_real(Value value) {
+    double number = as_real(value);
+    char scientific[32];
+    for (int precision = 0; precision < DBL_DECIMAL_DIG; ++precision) {
+        snprintf(scientific, sizeof(scientific), "%.*e", precision, number);
+        if (strtod(scientific, NULL) == number)
+            break;
+    }
+
+    char *marker = strchr(scientific, 'e');
+    int exponent = (int)strtol(marker + 1, NULL, 10);
+    *marker = 0;
+    char formatted[40];
+    double magnitude = fabs(number);
+    if (magnitude != 0 && (magnitude < 1e-4 || magnitude >= 1e16)) {
+        int length = snprintf(formatted, sizeof(formatted), "%se%d", scientific, exponent);
+        return text_value(formatted, length);
+    }
+
+    char digits[DBL_DECIMAL_DIG + 1];
+    size_t count = 0;
+    const char *mantissa = scientific;
+    char *out = formatted;
+    if (*mantissa == '-')
+        *out++ = *mantissa++;
+    while (*mantissa) {
+        if (*mantissa != '.')
+            digits[count++] = *mantissa;
+        ++mantissa;
+    }
+    int point = exponent + 1;
+    if (point <= 0) {
+        *out++ = '0';
+        *out++ = '.';
+        for (int i = point; i < 0; ++i)
+            *out++ = '0';
+    }
+    for (size_t i = 0; i < count; ++i) {
+        if (point > 0 && i == (size_t)point)
+            *out++ = '.';
+        *out++ = digits[i];
+    }
+    if (point > 0 && count <= (size_t)point) {
+        for (size_t i = count; i < (size_t)point; ++i)
+            *out++ = '0';
+        *out++ = '.';
+        *out++ = '0';
+    }
+    return text_value(formatted, out - formatted);
 }

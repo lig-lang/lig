@@ -13,10 +13,9 @@
     xorl %eax, %eax
     jmp printf@PLT
 .Lprint_real:
-    movq %rax, %xmm0
-    leaq .Lreal(%rip), %rdi
-    movl $1, %eax
-    jmp printf@PLT
+    subq $8, %rsp
+    call .Lformat_real
+    addq $8, %rsp
 .Lprint_string:
     subq $8, %rsp
     movq (%rax), %rdx
@@ -67,32 +66,6 @@
     popq %r13
     popq %r12
     popq %rbx
-    leave
-    ret
-.Lcompare_text:
-    pushq %rbp
-    movq %rsp, %rbp
-    pushq %r12
-    pushq %r13
-    movq (%rdi), %r12
-    movq (%rsi), %r13
-    movq %r12, %rdx
-    cmpq %r13, %rdx
-    cmovaq %r13, %rdx
-    addq $8, %rdi
-    addq $8, %rsi
-    call memcmp@PLT
-    testl %eax, %eax
-    jne .Lcompare_text_done
-    cmpq %r13, %r12
-    seta %al
-    setb %cl
-    movzbl %al, %eax
-    movzbl %cl, %ecx
-    subl %ecx, %eax
-.Lcompare_text_done:
-    popq %r13
-    popq %r12
     leave
     ret
 .Lcontains:
@@ -190,6 +163,8 @@
     leave
     ret
 .Ltostr:
+    cmpq $5, %rdx
+    je .Lformat_real
     cmpq $3, %rdx
     je .Ltostr_done
     cmpq $2, %rdx
@@ -219,6 +194,10 @@
     ret
 .Lwarn:
     subq $8, %rsp
+    cmpq $5, %rdx
+    jne .Lwarn_scalar
+    call .Lformat_real
+.Lwarn_scalar:
     movq stderr(%rip), %rcx
     cmpq $3, %rdx
     je .Lwarn_string
@@ -264,93 +243,43 @@
     subq $8, %rsp
     leaq .Lexit_text(%rip), %rdi
     jmp .Lerror
-.Ldivide:
-    cmpq $5, %rdx
-    je .Ldivide_real_right
-    cmpq $1, %rdx
-    jne .Lhelper_type
-    cvtsi2sdq %rax, %xmm1
-    jmp .Ldivide_left
-.Ldivide_real_right:
-    movq %rax, %xmm1
-.Ldivide_left:
-    cmpq $5, %r9
-    je .Ldivide_real_left
-    cmpq $1, %r9
-    jne .Lhelper_type
-    cvtsi2sdq %r8, %xmm0
-    jmp .Ldivide_numeric
-.Ldivide_real_left:
-    movq %r8, %xmm0
-.Ldivide_numeric:
-    pxor %xmm2, %xmm2
-    ucomisd %xmm2, %xmm1
-    je .Lzero_divisor
-    divsd %xmm1, %xmm0
-    movq %xmm0, %rax
-    movq %rax, %rcx
-    shrq $52, %rcx
-    andl $0x7ff, %ecx
-    cmpl $0x7ff, %ecx
-    je .Lnonfinite
-    ucomisd %xmm2, %xmm0
-    movl $0, %ecx
-    cmoveq %rcx, %rax
-    movq $5, %rdx
-    ret
-.Lremainder:
-    cmpq $1, %rdx
-    jne .Lhelper_type
-    cmpq $1, %r9
-    jne .Lhelper_type
-    testq %rax, %rax
-    je .Lzero_divisor
-    cmpq $-1, %rax
-    je .Lremainder_zero
-    movq %rax, %rcx
-    movq %r8, %rax
-    cqto
-    idivq %rcx
-    movq %rdx, %rax
-    testq %rax, %rax
-    je .Lremainder_done
-    xorq %rcx, %rdx
-    jns .Lremainder_done
-    addq %rcx, %rax
-    jmp .Lremainder_done
-.Lremainder_zero:
-    xorl %eax, %eax
-.Lremainder_done:
-    movq $1, %rdx
-    ret
+.Larithmetic:
+    movq %rdx, %rcx
+    movq %rax, %rdx
+    movq %r8, %rdi
+    movq %r9, %rsi
+    movl %r10d, %r8d
+    jmp lig_native_arithmetic@PLT
+.Lcompare_values:
+    movq %rdx, %rcx
+    movq %rax, %rdx
+    movq %r8, %rdi
+    movq %r9, %rsi
+    movl %r10d, %r8d
+    jmp lig_native_compare@PLT
 .Lfloor:
-    cmpq $1, %rdx
-    je .Lfloor_done
-    cmpq $5, %rdx
-    jne .Lhelper_type
-    movq %rax, %xmm0
-    subq $8, %rsp
-    call floor@PLT
-    cvttsd2siq %xmm0, %rax
-    movabsq $0x8000000000000000, %rcx
-    cmpq %rcx, %rax
-    jne .Lfloor_integer
-    cvtsi2sdq %rcx, %xmm1
-    ucomisd %xmm1, %xmm0
-    jne .Loverflow
-.Lfloor_integer:
-    addq $8, %rsp
-    movq $1, %rdx
-.Lfloor_done:
-    ret
-.Lzero_divisor:
-    subq $8, %rsp
-    leaq .Ldivisor_text(%rip), %rdi
-    jmp .Lerror
-.Lnonfinite:
-    subq $8, %rsp
-    leaq .Lnonfinite_text(%rip), %rdi
-    jmp .Lerror
+    movl $'f', %ecx
+    jmp .Lnumeric_unary
+.Lceil:
+    movl $'c', %ecx
+    jmp .Lnumeric_unary
+.Lround:
+    movl $'r', %ecx
+    jmp .Lnumeric_unary
+.Labs:
+    movl $'a', %ecx
+    jmp .Lnumeric_unary
+.Lsqrt:
+    movl $'s', %ecx
+.Lnumeric_unary:
+    movq %rax, %rdi
+    movq %rdx, %rsi
+    movl %ecx, %edx
+    jmp lig_native_numeric_unary@PLT
+.Lformat_real:
+    movq %rax, %rdi
+    movq %rdx, %rsi
+    jmp lig_native_format_real@PLT
 
 .Lveccopy:
     cmpq $4, %rdx
@@ -548,9 +477,6 @@
 .Ltype:
     leaq .Ltype_text(%rip), %rdi
     jmp .Lerror
-.Loverflow:
-    leaq .Loverflow_text(%rip), %rdi
-    jmp .Lerror
 .Lundefined:
     leaq .Lundefined_text(%rip), %rdi
     jmp .Lerror
@@ -580,7 +506,6 @@
     .byte 0
 .Linteger: .asciz "%ld\n"
 .Linteger_value: .asciz "%ld"
-.Lreal: .asciz "%.17g\n"
 .p2align 3
 .Lfalse_string: .quad 5
 .Lfalse_text: .asciz "false"
@@ -588,7 +513,6 @@
 .Ltrue_string: .quad 4
 .Ltrue_text: .asciz "true"
 .Ltype_text: .asciz "Error: operand type mismatch\n"
-.Loverflow_text: .asciz "Error: integer out of range\n"
 .Lundefined_text: .asciz "Error: name is not defined\n"
 .Lnot_callable_text: .asciz "Error: value is not callable\n"
 .Lreadonly_text: .asciz "Error: iteration variable is read-only\n"
@@ -598,8 +522,6 @@
 .Lalloc_text: .asciz "Error: memory allocation failed\n"
 .Lindex_text: .asciz "Error: index out of range\n"
 .Lexit_text: .asciz "Error: exit status must be between 0 and 255\n"
-.Ldivisor_text: .asciz "Error: division by zero\n"
-.Lnonfinite_text: .asciz "Error: non-finite result\n"
 .bss
 .p2align 3
 .Largument_count: .zero 8
