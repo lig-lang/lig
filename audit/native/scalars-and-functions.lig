@@ -1,0 +1,25 @@
+outer = 2
+function factorial(num) as (value)
+    if value == 0
+        return 1
+    return value * factorial(value - 1)
+
+function update(num) as (value)
+    print(outer)
+    outer = value
+    print(outer)
+    return outer
+
+function noisy()
+    print(999)
+    return 0
+
+print(factorial(6))
+print(update(4))
+print(outer)
+print(false and noisy() == 0)
+print(true or noisy() == 0)
+print(2 == true)
+print(2 != true)
+print(-9223372036854775808)
+print(-(3 * 4))

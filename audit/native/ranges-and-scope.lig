@@ -1,0 +1,25 @@
+function edge(num) as (value)
+    print(value)
+    return value
+
+function first()
+    for i in [2 .. 3]
+        return i
+    return 0
+
+amount = 0
+i = 9
+for i in [edge(1) .. edge(2)]
+    for i in [3 .. 4]
+        amount += i
+    print(i)
+print(amount)
+print(i)
+for i in [4 .. 2]
+    print(999)
+for i in [9223372036854775807 .. 9223372036854775807]
+    print(i)
+print(first())
+loop amount > 10
+    amount -= 1
+print(amount)

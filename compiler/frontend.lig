@@ -1,0 +1,260 @@
+export function fail(num, str) as (line, reason)
+    warn("Error: line " + tostr(line) + ": " + reason)
+    exit(1)
+
+function digit(str) as (c)
+    return c != "" and contains("0123456789", c)
+
+function letter(str) as (c)
+    return c != "" and contains("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_", c)
+
+export function identifier(str) as (name)
+    if name == "" or not letter(name[0])
+        return false
+    for c in name
+        if not letter(c) and not digit(c)
+            return false
+    return true
+
+function tokenize(str, num) as (text, line)
+    tokens = []
+    i = 0
+    size = count(text)
+    loop i < size
+        c = text[i]
+        next = ""
+        if i + 1 < size
+            next = text[i + 1]
+        pair = c + next
+        if pair == "//"
+            return tokens
+        if c == " " or c == "\t" or c == "\r"
+            i += 1
+        else
+            if letter(c) or digit(c)
+                first = i
+                i += 1
+                loop i < size and (letter(text[i]) or digit(text[i]))
+                    i += 1
+                tokens = append(tokens, text[first .. i - 1])
+            else
+                if pair == "==" or pair == "!=" or pair == "<=" or pair == ">=" or pair == "+=" or pair == "-=" or pair == "*=" or pair == ".."
+                    tokens = append(tokens, pair)
+                    i += 2
+                else
+                    if contains("()[],=+-*<>", c)
+                        tokens = append(tokens, c)
+                        i += 1
+                    else
+                        fail(line, "unsupported source character " + c)
+    return tokens
+
+function sourcelines(str) as (source)
+    rows = []
+    number = 0
+    for text in split(source, "\n")
+        number += 1
+        indent = 0
+        i = 0
+        loop i < count(text) and (text[i] == " " or text[i] == "\t")
+            if text[i] == "\t"
+                indent += 4
+            else
+                indent += 1
+            i += 1
+        tokens = tokenize(text, number)
+        if count(tokens) > 0
+            rows = append(rows, [number, indent, tokens])
+    return rows
+
+function peek(vec) as (cursor)
+    if cursor[1] >= count(cursor[0])
+        return ""
+    return cursor[0][cursor[1]]
+
+function take(vec) as (cursor)
+    token = peek(cursor)
+    if token == ""
+        fail(cursor[2], "unexpected end of line")
+    cursor[1] += 1
+    return token
+
+function expect(vec, str) as (cursor, token)
+    if take(cursor) != token
+        fail(cursor[2], "expected " + token)
+
+function name_token(vec) as (cursor)
+    token = take(cursor)
+    if not identifier(token)
+        fail(cursor[2], "expected a name")
+    return token
+
+function done(vec) as (cursor)
+    if peek(cursor) != ""
+        fail(cursor[2], "unexpected token " + peek(cursor))
+
+function precedence(str) as (symbol)
+    if symbol == "or"
+        return 1
+    if symbol == "and"
+        return 2
+    if symbol == "==" or symbol == "!=" or symbol == "<" or symbol == ">" or symbol == "<=" or symbol == ">="
+        return 3
+    if symbol == "+" or symbol == "-"
+        return 4
+    if symbol == "*"
+        return 5
+    return 0
+
+function integer_token(str) as (token)
+    if not digit(token[0])
+        return false
+    for c in token
+        if not digit(c) and c != "_"
+            return false
+    return true
+
+function atom(vec) as (cursor)
+    token = take(cursor)
+    if token == "("
+        value = expression(cursor, 1)
+        expect(cursor, ")")
+        return value
+    if token == "true" or token == "false"
+        return ["bool", token]
+    if token == "-" or token == "+" or token == "not"
+        next = peek(cursor)
+        if token == "-" and next != "" and integer_token(next)
+            number = "-" + take(cursor)
+            if not cantonum(number)
+                fail(cursor[2], "integer out of range")
+            return ["int", tostr(tonum(number))]
+        return ["unary", token, atom(cursor)]
+    if integer_token(token)
+        if not cantonum(token)
+            fail(cursor[2], "integer out of range")
+        return ["int", tostr(tonum(token))]
+    if not identifier(token)
+        fail(cursor[2], "expected an expression")
+    if peek(cursor) == "("
+        take(cursor)
+        callargs = []
+        if peek(cursor) != ")"
+            callargs = append(callargs, expression(cursor, 1))
+            loop peek(cursor) == ","
+                take(cursor)
+                callargs = append(callargs, expression(cursor, 1))
+        expect(cursor, ")")
+        return ["call", token, callargs]
+    return ["name", token]
+
+function expression(vec, num) as (cursor, minimum)
+    left = atom(cursor)
+    symbol = peek(cursor)
+    power = precedence(symbol)
+    loop power >= minimum
+        take(cursor)
+        right = expression(cursor, power + 1)
+        if power == 3 and precedence(peek(cursor)) == 3
+            fail(cursor[2], "comparison chains are not supported yet")
+        left = ["binary", symbol, left, right]
+        symbol = peek(cursor)
+        power = precedence(symbol)
+    return left
+
+function parameters(vec) as (cursor)
+    expect(cursor, "(")
+    types = 0
+    if peek(cursor) != ")"
+        expect(cursor, "num")
+        types += 1
+        loop peek(cursor) == ","
+            take(cursor)
+            expect(cursor, "num")
+            types += 1
+    expect(cursor, ")")
+    names = []
+    if types > 0
+        expect(cursor, "as")
+        expect(cursor, "(")
+        names = append(names, name_token(cursor))
+        loop peek(cursor) == ","
+            take(cursor)
+            names = append(names, name_token(cursor))
+        expect(cursor, ")")
+    if types != count(names)
+        fail(cursor[2], "parameter count does not match the signature")
+    return names
+
+function nested(vec, num) as (parser, parent)
+    if parser[1] >= count(parser[0])
+        fail(parser[0][parser[1] - 1][0], "expected an indented block")
+    row = parser[0][parser[1]]
+    if row[1] <= parent
+        fail(row[0], "expected an indented block")
+    return block(parser, row[1])
+
+function statement(vec, num, vec) as (cursor, indent, parser)
+    first = take(cursor)
+    row = cursor[2]
+    if first == "if" or first == "loop"
+        condition = expression(cursor, 1)
+        done(cursor)
+        yes = nested(parser, indent)
+        no = []
+        if first == "if" and parser[1] < count(parser[0])
+            next = parser[0][parser[1]]
+            if next[1] == indent and next[2][0] == "else"
+                if count(next[2]) != 1
+                    fail(next[0], "expected else on a line by itself")
+                parser[1] += 1
+                no = nested(parser, indent)
+        return [first, row, condition, yes, no]
+    if first == "for"
+        name = name_token(cursor)
+        expect(cursor, "in")
+        expect(cursor, "[")
+        low = expression(cursor, 1)
+        expect(cursor, "..")
+        high = expression(cursor, 1)
+        expect(cursor, "]")
+        done(cursor)
+        return ["for", row, name, low, high, nested(parser, indent)]
+    if first == "function"
+        if indent != 0
+            fail(row, "functions must be defined at file scope")
+        name = name_token(cursor)
+        names = parameters(cursor)
+        done(cursor)
+        return ["function", row, name, names, nested(parser, indent)]
+    if first == "return"
+        value = expression(cursor, 1)
+        done(cursor)
+        return ["return", row, value]
+    if first == "print"
+        expect(cursor, "(")
+        value = expression(cursor, 1)
+        expect(cursor, ")")
+        done(cursor)
+        return ["print", row, value]
+    if identifier(first) and (peek(cursor) == "=" or peek(cursor) == "+=" or peek(cursor) == "-=" or peek(cursor) == "*=")
+        op = take(cursor)
+        value = expression(cursor, 1)
+        done(cursor)
+        return ["set", row, first, op, value]
+    fail(row, "unsupported statement starting with " + first)
+
+function block(vec, num) as (parser, indent)
+    statements = []
+    loop parser[1] < count(parser[0])
+        row = parser[0][parser[1]]
+        if row[1] < indent
+            return statements
+        if row[1] != indent
+            fail(row[0], "unexpected indentation")
+        parser[1] += 1
+        statements = append(statements, statement([row[2], 0, row[0]], indent, parser))
+    return statements
+
+export function parse(str) as (source)
+    return block([sourcelines(source), 0], 0)

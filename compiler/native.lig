@@ -1,0 +1,269 @@
+import "frontend.lig"
+
+function indexof(vec, str) as (items, name)
+    for i in [0 .. count(items) - 1]
+        if items[i] == name
+            return i
+    return -1
+
+function addname(vec, str) as (items, name)
+    if indexof(items, name) == -1
+        return append(items, name)
+    return items
+
+function bindings(vec, vec, bool) as (body, names, scratch)
+    for stmt in body
+        kind = stmt[0]
+        if kind == "set" and not scratch
+            names = addname(names, stmt[2])
+        if kind == "if" or kind == "loop"
+            names = bindings(stmt[3], names, scratch)
+            names = bindings(stmt[4], names, scratch)
+        if kind == "for"
+            if scratch
+                names = addname(names, "$index" + tostr(stmt[1]))
+                names = addname(names, "$end" + tostr(stmt[1]))
+            names = bindings(stmt[5], names, scratch)
+    return names
+
+function label(vec) as (state)
+    state[2] += 1
+    return ".Ljump" + tostr(state[2])
+
+function localpos(num, num) as (slot, wordindex)
+    return tostr(-16 * (slot + 1) + 8 * wordindex) + "(%rbp)"
+
+function globalpos(num, num) as (slot, wordindex)
+    return ".Lglobal" + tostr(slot) + "+" + tostr(wordindex * 8) + "(%rip)"
+
+function loadpair(str, str) as (payload, tag)
+    return "    movq " + payload + ", %rax\n    movq " + tag + ", %rdx\n"
+
+function savepair(str, str) as (payload, tag)
+    return "    movq %rax, " + payload + "\n    movq %rdx, " + tag + "\n"
+
+function iteration_slot(vec, str) as (context, name)
+    iterations = context[3]
+    i = count(iterations) - 1
+    loop i >= 0
+        if iterations[i][0] == name
+            return iterations[i][1]
+        i -= 1
+    return -1
+
+function read_name(vec, str) as (context, name)
+    loopslot = iteration_slot(context, name)
+    if loopslot >= 0
+        return loadpair(localpos(loopslot, 0), localpos(loopslot, 1))
+    local = indexof(context[1], name)
+    global = indexof(context[0][0], name)
+    code = ""
+    if local >= 0
+        code = loadpair(localpos(local, 0), localpos(local, 1))
+        if global >= 0
+            loaded = label(context[0])
+            code += "    testq %rdx, %rdx\n    jne " + loaded + "\n"
+            code += loadpair(globalpos(global, 0), globalpos(global, 1)) + loaded + ":\n"
+    else
+        if global >= 0
+            code = loadpair(globalpos(global, 0), globalpos(global, 1))
+        else
+            return "    jmp .Lundefined\n"
+    return code + "    testq %rdx, %rdx\n    je .Lundefined\n"
+
+function write_name(vec, str) as (context, name)
+    if iteration_slot(context, name) >= 0
+        return "    jmp .Lreadonly\n"
+    if context[2]
+        slot = indexof(context[1], name)
+        return savepair(localpos(slot, 0), localpos(slot, 1))
+    slot = indexof(context[0][0], name)
+    return savepair(globalpos(slot, 0), globalpos(slot, 1))
+
+function require_tag(num) as (tag)
+    return "    cmpq $" + tostr(tag) + ", %rdx\n    jne .Ltype\n"
+
+function arithmetic(str) as (op)
+    code = require_tag(1) + "    cmpq $1, %r9\n    jne .Ltype\n"
+    if op == "+"
+        code += "    addq %r8, %rax\n"
+    if op == "-"
+        code += "    subq %rax, %r8\n    movq %r8, %rax\n"
+    if op == "*"
+        code += "    imulq %r8, %rax\n"
+    return code + "    jo .Loverflow\n"
+
+function compare(str) as (op)
+    code = ""
+    suffix = ""
+    if op == "==" or op == "!="
+        suffix = "e"
+        if op == "!="
+            suffix = "ne"
+        // Compute inequality from the XOR of payloads and type tags.
+        return "    xorq %r8, %rax\n    xorq %r9, %rdx\n    orq %rdx, %rax\n    set" + suffix + " %al\n    movzbq %al, %rax\n    movq $2, %rdx\n"
+    if op == "<"
+        suffix = "l"
+    if op == "<="
+        suffix = "le"
+    if op == ">"
+        suffix = "g"
+    if op == ">="
+        suffix = "ge"
+    code = require_tag(1) + "    cmpq $1, %r9\n    jne .Ltype\n    cmpq %rax, %r8\n"
+    return code + "    set" + suffix + " %al\n    movzbq %al, %rax\n    movq $2, %rdx\n"
+
+function find_function(vec, str) as (functions, name)
+    for i in [0 .. count(functions) - 1]
+        if functions[i][2] == name
+            return i
+    return -1
+
+function emit_call(vec, str, vec) as (context, name, args)
+    slot = find_function(context[0][1], name)
+    if slot < 0
+        return "    jmp .Lundefined\n"
+    code = ""
+    for argument in args
+        code += emit_expr(context, argument) + "    pushq %rdx\n    pushq %rax\n"
+    if count(args) != count(context[0][1][slot][3])
+        return code + "    jmp .Larity\n"
+    code += "    movq %rsp, %rdi\n    call .Lfunction" + tostr(slot) + "\n"
+    if count(args) > 0
+        code += "    addq $" + tostr(16 * count(args)) + ", %rsp\n"
+    return code + "    testq %rdx, %rdx\n    je .Lvoid\n"
+
+function emit_expr(vec, vec) as (context, expr)
+    kind = expr[0]
+    if kind == "name"
+        return read_name(context, expr[1])
+    if kind == "int"
+        return "    movabsq $" + expr[1] + ", %rax\n    movq $1, %rdx\n"
+    if kind == "bool"
+        if expr[1] == "true"
+            return "    movq $1, %rax\n    movq $2, %rdx\n"
+        return "    xorq %rax, %rax\n    movq $2, %rdx\n"
+    if kind == "call"
+        return emit_call(context, expr[1], expr[2])
+    if kind == "unary"
+        code = emit_expr(context, expr[2])
+        if expr[1] == "not"
+            return code + require_tag(2) + "    xorq $1, %rax\n"
+        code += require_tag(1)
+        if expr[1] == "-"
+            code += "    negq %rax\n    jo .Loverflow\n"
+        return code
+    op = expr[1]
+    code = emit_expr(context, expr[2])
+    if op == "and" or op == "or"
+        done = label(context[0])
+        jump = "je"
+        if op == "or"
+            jump = "jne"
+        return code + require_tag(2) + "    testq %rax, %rax\n    " + jump + " " + done + "\n" + emit_expr(context, expr[3]) + require_tag(2) + done + ":\n"
+    code += "    pushq %rdx\n    pushq %rax\n" + emit_expr(context, expr[3])
+    code += "    popq %r8\n    popq %r9\n"
+    if op == "+" or op == "-" or op == "*"
+        return code + arithmetic(op)
+    return code + compare(op)
+
+function emit_for(vec, vec) as (context, stmt)
+    row = tostr(stmt[1])
+    counter = indexof(context[1], "$index" + row)
+    finish = indexof(context[1], "$end" + row)
+    position = localpos(counter, 0)
+    last = localpos(finish, 0)
+    repeat = label(context[0])
+    done = label(context[0])
+    code = emit_expr(context, stmt[3]) + savepair(position, localpos(counter, 1))
+    code += emit_expr(context, stmt[4]) + require_tag(1) + "    movq %rax, " + last + "\n"
+    code += "    cmpq $1, " + localpos(counter, 1) + "\n    jne .Ltype\n"
+    code += "    cmpq " + position + ", %rax\n    jl " + done + "\n"
+    code += "    subq " + position + ", %rax\n    cmpq $9999999, %rax\n    ja .Lrange\n"
+    code += repeat + ":\n"
+    inner = [context[0], context[1], context[2], append(context[3], [stmt[2], counter])]
+    code += emit_block(inner, stmt[5])
+    code += "    movq " + position + ", %rax\n    cmpq " + last + ", %rax\n    je " + done + "\n"
+    return code + "    incq " + position + "\n    jmp " + repeat + "\n" + done + ":\n"
+
+function emit_statement(vec, vec) as (context, stmt)
+    kind = stmt[0]
+    if kind == "function"
+        return ""
+    if kind == "set"
+        if stmt[3] == "="
+            return emit_expr(context, stmt[4]) + write_name(context, stmt[2])
+        return read_name(context, stmt[2]) + "    pushq %rdx\n    pushq %rax\n" + emit_expr(context, stmt[4]) + "    popq %r8\n    popq %r9\n" + arithmetic(stmt[3][0]) + write_name(context, stmt[2])
+    if kind == "print"
+        return emit_expr(context, stmt[2]) + "    call .Lprint\n"
+    if kind == "return"
+        if not context[2]
+            return emit_expr(context, stmt[2]) + "    jmp .Lreturn\n"
+        return emit_expr(context, stmt[2]) + "    leave\n    ret\n"
+    if kind == "for"
+        return emit_for(context, stmt)
+    begin = label(context[0])
+    next = label(context[0])
+    done = label(context[0])
+    code = begin + ":\n" + emit_expr(context, stmt[2]) + require_tag(2)
+    code += "    testq %rax, %rax\n    je " + next + "\n" + emit_block(context, stmt[3])
+    if kind == "loop"
+        return code + "    jmp " + begin + "\n" + next + ":\n"
+    return code + "    jmp " + done + "\n" + next + ":\n" + emit_block(context, stmt[4]) + done + ":\n"
+
+function emit_block(vec, vec) as (context, body)
+    code = ""
+    for stmt in body
+        code += emit_statement(context, stmt)
+    return code
+
+function prologue(num) as (slots)
+    code = "    pushq %rbp\n    movq %rsp, %rbp\n"
+    if slots > 0
+        code += "    movq %rdi, %r10\n    subq $" + tostr(16 * slots) + ", %rsp\n"
+        code += "    movq %rsp, %rdi\n    movq $" + tostr(2 * slots) + ", %rcx\n    xorq %rax, %rax\n    rep stosq\n"
+    return code
+
+function emit_function(vec, vec, num) as (state, stmt, slot)
+    body = stmt[4]
+    params = stmt[3]
+    locals = bindings(body, bindings(body, params, false), true)
+    code = ".Lfunction" + tostr(slot) + ":\n" + prologue(count(locals))
+    for i in [0 .. count(params) - 1]
+        offset = 16 * (count(params) - 1 - i)
+        code += loadpair(tostr(offset) + "(%r10)", tostr(offset + 8) + "(%r10)")
+        code += require_tag(1) + savepair(localpos(i, 0), localpos(i, 1))
+    return code + emit_block([state, locals, true, []], body) + "    xorq %rdx, %rdx\n    leave\n    ret\n"
+
+function compile_program(vec) as (body)
+    globals = bindings(body, [], false)
+    functions = []
+    for stmt in body
+        if stmt[0] == "function"
+            if find_function(functions, stmt[2]) >= 0
+                fail(stmt[1], "overloads are not supported yet")
+            functions = append(functions, stmt)
+    state = [globals, functions, 0]
+    locals = bindings(body, [], true)
+    code = ".text\n.globl main\nmain:\n" + prologue(count(locals))
+    code += emit_block([state, locals, false, []], body) + "    xorl %eax, %eax\n    leave\n    ret\n"
+    for i in [0 .. count(functions) - 1]
+        code += emit_function(state, functions[i], i)
+    code += ".bss\n.p2align 4\n"
+    for i in [0 .. count(globals) - 1]
+        code += ".Lglobal" + tostr(i) + ": .zero 16\n"
+    return code
+
+function checkio(vec) as (result)
+    if not result["ok"]
+        fail(0, result["reason"])
+
+arguments = args()
+if count(arguments) != 3
+    fail(0, "usage: native.lig source.lig destination.s runtime.s")
+source = readfile(arguments[0])
+checkio(source)
+runtime = readfile(arguments[2])
+checkio(runtime)
+assembly = compile_program(parse(source["value"])) + runtime["value"]
+checkio(writefile(arguments[1], assembly))
