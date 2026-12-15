@@ -57,9 +57,6 @@ impl Placement {
     pub fn exists_in(&self, program: &Program) -> bool {
         declarations(&program.body, self)
             || program.functions.iter().any(|(f, _)| self.in_function(f))
-            || program.classes.iter().any(|(class, _)| {
-                class.methods.iter().any(|method| self.in_function(method))
-            })
     }
 
     fn in_function(&self, function: &Function) -> bool {
