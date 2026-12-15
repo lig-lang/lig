@@ -9,7 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { INTEGER = 1, BOOLEAN = 2, TEXT = 3, VECTOR = 4, REAL = 5 };
+enum { INTEGER = 1, BOOLEAN = 2, TEXT = 3, VECTOR = 4, REAL = 5, CALLABLE = 7 };
 
 typedef struct {
     uintptr_t payload;
@@ -27,6 +27,31 @@ typedef struct {
     const Text **keys;
     size_t capacity;
 } Vector;
+
+typedef Value (*NativeBody)(const Value *arguments);
+
+typedef struct {
+    const Text *name;
+    uint64_t tag;
+} Parameter;
+
+typedef struct {
+    NativeBody body;
+    size_t arity;
+    const Parameter *parameters;
+} Signature;
+
+typedef struct Callable {
+    const struct Callable *identity;
+    size_t count;
+    NativeBody builtin;
+    const struct Callable *fallback;
+    const Text *name;
+    Signature signatures[];
+} Callable;
+
+_Static_assert(offsetof(Callable, signatures) == 40, "assembly callable layout");
+_Static_assert(sizeof(Signature) == 24 && sizeof(Parameter) == 16, "assembly signature layout");
 
 _Static_assert(sizeof(Value) == 16, "assembly value layout");
 _Static_assert(offsetof(Vector, items) == 8, "assembly vector layout");
@@ -633,6 +658,79 @@ static int compare_mixed(int64_t integer, double real) {
     return (fraction < 0) - (fraction > 0);
 }
 
+static int matches_parameter(uint64_t expected, Value value) {
+    return value.tag == expected || (expected == INTEGER && value.tag == REAL);
+}
+
+static int bind_arguments(const Signature *signature, const Vector *args, Value *bound) {
+    memset(bound, 0, args->length * sizeof(*bound));
+    for (size_t i = 0; i < args->length; ++i) {
+        size_t slot = i;
+        const Text *key = entry_key(args, i);
+        if (key) {
+            for (slot = 0; slot < signature->arity; ++slot) {
+                const Text *name = signature->parameters[slot].name;
+                if (name->length == key->length && memcmp(name->bytes, key->bytes, key->length) == 0)
+                    break;
+            }
+        }
+        if (slot == signature->arity || bound[slot].tag ||
+            !matches_parameter(signature->parameters[slot].tag, args->items[i]))
+            return 0;
+        bound[slot] = args->items[i];
+    }
+    return 1;
+}
+
+Value lig_native_call(Value target, Vector *args) {
+    if (target.tag != CALLABLE)
+        fail("value is not callable");
+    const Callable *callable = (const Callable *)target.payload;
+    int named = 0;
+    for (size_t i = 0; i < args->length; ++i) {
+        if (entry_key(args, i))
+            named = 1;
+        else if (named)
+            fail("positional arguments must precede named arguments");
+    }
+
+    NativeBody body = NULL;
+    Value *bound = NULL;
+    if (callable->builtin) {
+        if (named || callable->count != args->length)
+            fail("no matching function signature");
+        body = callable->builtin;
+    } else {
+        bound = allocate(args->length ? args->length : 1, sizeof(Value), 0);
+        for (const Callable *group = callable; group && !body; group = group->fallback)
+            for (size_t i = 0; i < group->count; ++i) {
+                const Signature *signature = &group->signatures[i];
+                if (signature->arity == args->length && bind_arguments(signature, args, bound)) {
+                    body = signature->body;
+                    break;
+                }
+            }
+    }
+    if (!body)
+        fail("no matching function signature");
+
+    Value result = body(bound ? bound : args->items);
+    free(bound);
+    free(args->items);
+    free(args->keys);
+    free(args);
+    return result;
+}
+
+Value lig_native_callable_text(const Callable *callable) {
+    const Text *name = callable->name;
+    Text *display = new_text(name->length + 11);
+    memcpy(display->bytes, "<function ", 10);
+    memcpy(display->bytes + 10, name->bytes, name->length);
+    display->bytes[name->length + 10] = '>';
+    return (Value){(uintptr_t)display, TEXT};
+}
+
 int lig_native_compare(Value left, Value right, int ordered) {
     if (left.tag == INTEGER && right.tag == INTEGER)
         return ((int64_t)left.payload > (int64_t)right.payload) -
@@ -653,6 +751,10 @@ int lig_native_compare(Value left, Value right, int ordered) {
     }
     if (ordered)
         fail("operand type mismatch");
+    if (left.tag == CALLABLE && right.tag == CALLABLE) {
+        const Callable *a = (const Callable *)left.payload, *b = (const Callable *)right.payload;
+        return a->identity != b->identity;
+    }
     return left.tag != right.tag || left.payload != right.payload;
 }
 

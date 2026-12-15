@@ -215,32 +215,7 @@ function primary(vec) as (cursor)
     if token == "true" or token == "false"
         return ["bool", token]
     if token == "["
-        values = []
-        general = false
-        loop peek(cursor) != "]"
-            value = expression(cursor, 1)
-            if peek(cursor) == ".."
-                take(cursor)
-                values = append(values, ["range", value, expression(cursor, 1)])
-                general = true
-            else
-                if peek(cursor) == "..."
-                    take(cursor)
-                    values = append(values, ["spread", value])
-                    general = true
-                else
-                    if peek(cursor) == ":"
-                        take(cursor)
-                        values = append(values, ["key", value, expression(cursor, 1)])
-                        general = true
-                    else
-                        values = append(values, ["item", value])
-            if peek(cursor) != ","
-                expect(cursor, "]")
-                return vector_expression(values, general)
-            take(cursor)
-        expect(cursor, "]")
-        return vector_expression(values, general)
+        return vector_expression(read_entries(cursor, "]"))
     if token == "not"
         return ["unary", token, expression(cursor, 3)]
     if token == "-" or token == "+"
@@ -259,39 +234,57 @@ function primary(vec) as (cursor)
         return ["int", tostr(tonum(token))]
     if not identifier(token)
         fail(cursor[2], "expected an expression")
-    if peek(cursor) == "("
-        take(cursor)
-        callargs = []
-        if peek(cursor) != ")"
-            callargs = append(callargs, expression(cursor, 1))
-            loop peek(cursor) == ","
-                take(cursor)
-                callargs = append(callargs, expression(cursor, 1))
-        expect(cursor, ")")
-        return ["call", token, callargs]
     return ["name", token]
 
-function vector_expression(vec, bool) as (entries, general)
-    if general
-        return ["general_vec", entries]
+function read_entries(vec, str) as (cursor, closing)
+    entries = []
+    if peek(cursor) == closing
+        take(cursor)
+        return entries
+    loop true
+        value = expression(cursor, 1)
+        if peek(cursor) == ".."
+            take(cursor)
+            entries = append(entries, ["range", value, expression(cursor, 1)])
+        else
+            if peek(cursor) == "..."
+                take(cursor)
+                entries = append(entries, ["spread", value])
+            else
+                if peek(cursor) == ":"
+                    take(cursor)
+                    entries = append(entries, ["key", value, expression(cursor, 1)])
+                else
+                    entries = append(entries, ["item", value])
+        if peek(cursor) == closing
+            take(cursor)
+            return entries
+        expect(cursor, ",")
+
+function vector_expression(vec) as (entries)
     values = []
     for entry in entries
+        if entry[0] != "item"
+            return ["general_vec", entries]
         values = append(values, entry[1])
     return ["vec", values]
 
 function atom(vec) as (cursor)
     value = primary(cursor)
-    loop peek(cursor) == "["
-        take(cursor)
-        index = expression(cursor, 1)
-        if peek(cursor) == ".."
-            take(cursor)
-            last = expression(cursor, 1)
-            expect(cursor, "]")
-            value = ["slice", value, index, last]
+    loop peek(cursor) == "[" or peek(cursor) == "("
+        opening = take(cursor)
+        if opening == "("
+            value = ["call", value, read_entries(cursor, ")")]
         else
-            expect(cursor, "]")
-            value = ["get", value, index]
+            index = expression(cursor, 1)
+            if peek(cursor) == ".."
+                take(cursor)
+                last = expression(cursor, 1)
+                expect(cursor, "]")
+                value = ["slice", value, index, last]
+            else
+                expect(cursor, "]")
+                value = ["get", value, index]
     return value
 
 function expression(vec, num) as (cursor, minimum)
@@ -340,7 +333,7 @@ function parameters(vec) as (cursor)
 
 function parameter_type(vec) as (cursor)
     name = take(cursor)
-    if name != "num" and name != "bool" and name != "str" and name != "vec"
+    if name != "num" and name != "bool" and name != "str" and name != "vec" and name != "func"
         fail(cursor[2], "unsupported parameter type " + name)
     return name
 
@@ -404,12 +397,6 @@ function statement(vec, num, vec) as (cursor, indent, parser)
         value = expression(cursor, 1)
         done(cursor)
         return ["return", row, value]
-    if first == "print"
-        expect(cursor, "(")
-        value = expression(cursor, 1)
-        expect(cursor, ")")
-        done(cursor)
-        return ["print", row, value]
     if identifier(first) and (peek(cursor) == "=" or peek(cursor) == "+=" or peek(cursor) == "-=" or peek(cursor) == "*=" or peek(cursor) == "/=")
         op = take(cursor)
         value = expression(cursor, 1)

@@ -1,5 +1,50 @@
 .text
+.macro lig_builtin name, arity
+.Lbuiltin_\name:
+    .if \arity == 2
+        movq (%rdi), %r8
+        movq 8(%rdi), %r9
+        addq $16, %rdi
+    .endif
+    .if \arity >= 1
+        movq (%rdi), %rax
+        movq 8(%rdi), %rdx
+    .endif
+    jmp .L\name
+.endm
+lig_builtin args, 0
+lig_builtin count, 1
+lig_builtin warn, 1
+lig_builtin exit, 1
+lig_builtin floor, 1
+lig_builtin tostr, 1
+lig_builtin readfile, 1
+lig_builtin tonum, 1
+lig_builtin cantonum, 1
+lig_builtin veccopy, 1
+lig_builtin ceil, 1
+lig_builtin round, 1
+lig_builtin abs, 1
+lig_builtin sqrt, 1
+lig_builtin append, 2
+lig_builtin contains, 2
+lig_builtin startswith, 2
+lig_builtin endswith, 2
+lig_builtin writefile, 2
+lig_builtin split, 2
+lig_builtin join, 2
+.Lbuiltin_print:
+    movq (%rdi), %rax
+    movq 8(%rdi), %rdx
+    subq $8, %rsp
+    call .Lprint
+    addq $8, %rsp
+    xorl %eax, %eax
+    xorl %edx, %edx
+    ret
 .Lprint:
+    cmpq $7, %rdx
+    je .Lprint_callable
     cmpq $2, %rdx
     je .Lprint_bool
     cmpq $3, %rdx
@@ -12,6 +57,12 @@
     leaq .Linteger(%rip), %rdi
     xorl %eax, %eax
     jmp printf@PLT
+.Lprint_callable:
+    subq $8, %rsp
+    movq %rax, %rdi
+    call lig_native_callable_text@PLT
+    addq $8, %rsp
+    jmp .Lprint_string
 .Lprint_real:
     subq $8, %rsp
     call .Lformat_real
@@ -194,6 +245,12 @@
     ret
 .Lwarn:
     subq $8, %rsp
+    cmpq $7, %rdx
+    jne .Lwarn_numeric
+    movq %rax, %rdi
+    call lig_native_callable_text@PLT
+    jmp .Lwarn_scalar
+.Lwarn_numeric:
     cmpq $5, %rdx
     jne .Lwarn_scalar
     call .Lformat_real
@@ -472,14 +529,8 @@
 .Lundefined:
     leaq .Lundefined_text(%rip), %rdi
     jmp .Lerror
-.Lnot_callable:
-    leaq .Lnot_callable_text(%rip), %rdi
-    jmp .Lerror
 .Lreadonly:
     leaq .Lreadonly_text(%rip), %rdi
-    jmp .Lerror
-.Larity:
-    leaq .Larity_text(%rip), %rdi
     jmp .Lerror
 .Lvoid:
     leaq .Lvoid_text(%rip), %rdi
@@ -506,9 +557,7 @@
 .Ltrue_text: .asciz "true"
 .Ltype_text: .asciz "Error: operand type mismatch\n"
 .Lundefined_text: .asciz "Error: name is not defined\n"
-.Lnot_callable_text: .asciz "Error: value is not callable\n"
 .Lreadonly_text: .asciz "Error: iteration variable is read-only\n"
-.Larity_text: .asciz "Error: no matching function signature\n"
 .Lvoid_text: .asciz "Error: expression produced no value\n"
 .Lreturn_text: .asciz "Error: return outside a function\n"
 .Lalloc_text: .asciz "Error: memory allocation failed\n"
