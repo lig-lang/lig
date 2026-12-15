@@ -1,8 +1,9 @@
 mod builtins;
+pub(crate) mod memory;
 mod names;
 
 use crate::syntax::{self, Class, Expr, Function, Kind, Ops, Program, Result, Stmt, Symbol, Token};
-use names::{Bindings, Names};
+use names::{Bindings, Names, Slots};
 use std::{
     cmp::Ordering,
     collections::{HashMap, HashSet},
@@ -69,12 +70,12 @@ pub(crate) struct CompiledModule {
 struct Module {
     path: PathBuf,
     dependencies: Vec<ModuleId>,
-    imported_names: Vec<Option<ModuleId>>,
+    imported_names: Slots<ModuleId>,
     exports: HashSet<String>,
     globals: Bindings,
     program: Program,
     operators: Vec<(String, String, bool)>,
-    functions: Vec<Vec<Overload>>,
+    functions: Slots<Vec<Overload>>,
     special: HashMap<usize, Vec<(Vec<Value>, Value)>>,
 }
 
@@ -84,7 +85,7 @@ impl Module {
     }
 
     fn imported_from(&self, slot: usize) -> Option<ModuleId> {
-        self.imported_names.get(slot).copied().flatten()
+        self.imported_names.get(slot).copied()
     }
 }
 
@@ -136,15 +137,18 @@ struct Vm {
 
 pub fn run(path: &Path, args: Vec<String>) -> Result<()> {
     let path = path.to_path_buf();
-    run_on_stack(args, move |vm| vm.load(&path).map(|_| ()))
+    run_on_stack(args, move |vm| vm.load_entry(&path).map(|_| ()))
 }
 
-pub(crate) fn compile_modules(path: &Path, render: fn(&[CompiledModule]) -> String) -> Result<String> {
+pub(crate) fn compile_modules(
+    path: &Path,
+    render: fn(&[CompiledModule], &[memory::Placement]) -> String,
+) -> Result<String> {
     let path = path.to_path_buf();
     // Use the same stack and validation for the compiler and interpreter.
     on_stack(move || {
         let mut vm = Vm::default();
-        let entry = vm.load(&path)?;
+        let (entry, placements) = vm.load_entry(&path)?;
         vm.prepare()?;
         let root = vm.modules[entry].path.parent().unwrap_or(Path::new(".")).to_path_buf();
         let modules: Vec<_> = vm.modules.into_iter().map(|module| {
@@ -155,13 +159,18 @@ pub(crate) fn compile_modules(path: &Path, render: fn(&[CompiledModule]) -> Stri
             };
             CompiledModule { path, dependencies: module.dependencies, program: module.program }
         }).collect();
-        Ok(render(&modules))
+        Ok(render(&modules, &placements))
     })
 }
 
 #[allow(dead_code)]
-pub(crate) fn run_compiled(args: Vec<String>, programs: fn() -> Vec<CompiledModule>) -> Result<()> {
+pub(crate) fn run_compiled(
+    args: Vec<String>,
+    programs: fn() -> Vec<CompiledModule>,
+    slots: &'static [(&'static str, usize)],
+) -> Result<()> {
     run_on_stack(args, move |vm| {
+        for &(name, slot) in slots { vm.names.reserve(name, slot)?; }
         for module in programs() {
             vm.register_module(module.path, module.dependencies, module.program, Vec::new())?;
         }
@@ -195,6 +204,30 @@ fn run_on_stack(
 }
 
 impl Vm {
+    fn load_entry(&mut self, path: &Path) -> Result<(ModuleId, Vec<memory::Placement>)> {
+        let path = fs::canonicalize(path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
+        let config = path.parent().unwrap_or(Path::new(".")).join("MEMORY.lig");
+        let placements = memory::read(&config)?;
+        let diagnostic = |placement: &memory::Placement, error: String| {
+            format!("{} (line {}): {error}", config.display(), placement.memory_line)
+        };
+        for placement in &placements {
+            self.names.reserve(&placement.name, placement.address)
+                .map_err(|error| diagnostic(placement, error))?;
+        }
+        let entry = self.load(&path)?;
+        for placement in &placements {
+            let module = self.seen.get(&placement.file).map(|&id| &self.modules[id]);
+            if !module.is_some_and(|module| placement.exists_in(&module.program)) {
+                return Err(diagnostic(placement, format!(
+                    "no definition of {:?} at {}:{}",
+                    placement.name, placement.file.display(), placement.source_line,
+                )));
+            }
+        }
+        Ok((entry, placements))
+    }
+
     fn load(&mut self, path: &Path) -> Result<ModuleId> {
         let path = fs::canonicalize(path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
         if let Some(&i) = self.seen.get(&path) { return Ok(i); }
@@ -246,12 +279,11 @@ impl Vm {
         let annotate = |e: String| format!("{}: {e}", path.display());
         self.names.prepare(&mut program);
         let mut exports = HashSet::new();
-        let mut functions: Vec<Vec<Overload>> = Vec::new();
+        let mut functions: Slots<Vec<Overload>> = Slots::default();
         let mut definitions = HashSet::new();
         for (f, export) in &program.functions {
             let slot = self.names.intern(&f.name);
-            if functions.len() <= slot { functions.resize_with(slot + 1, Vec::new); }
-            let overloads = &mut functions[slot];
+            let overloads = functions.get_or_insert(slot, Vec::new);
             if let Some((previous, _)) = overloads.iter().find(|(candidate, _)| candidate.types == f.types) {
                 return Err(annotate(format!("duplicate {} ({:?}) (lines {} and {})", f.name, f.types, previous.line, f.line)));
             }
@@ -269,14 +301,14 @@ impl Vm {
         for stmt in &program.body {
             if let Kind::Set(Expr::Name(name), _, _, true) = &stmt.kind { exports.insert(name.text.clone()); }
         }
-        let mut imported_names = Vec::new();
+        let mut imported_names = Slots::default();
         for &dep in &imports {
             for name in &self.modules[dep].exports {
                 let slot = self.names.intern(name);
-                if imported_names.len() <= slot { imported_names.resize(slot + 1, None); }
-                if imported_names[slot].replace(dep).is_some() {
+                if imported_names.get(slot).is_some() {
                     return Err(annotate(format!("{} is exported by more than one imported file", name)));
                 }
+                imported_names.set(slot, dep);
             }
         }
         let i = self.modules.len();

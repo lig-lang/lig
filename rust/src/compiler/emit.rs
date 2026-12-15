@@ -1,10 +1,10 @@
 use crate::{
-    runtime::CompiledModule,
+    runtime::{CompiledModule, memory::Placement},
     syntax::{Class, Expr, Field, Function, Kind, Program, Stmt, Symbol, Token},
 };
 use std::fmt::{self, Write};
 
-pub(super) fn programs(modules: &[CompiledModule]) -> String {
+pub(super) fn programs(modules: &[CompiledModule], placements: &[Placement]) -> String {
     let mut source = String::from(
         r#"#![allow(dead_code)]
 mod runtime;
@@ -15,7 +15,7 @@ use syntax::*;
 
 fn main() -> ExitCode {
     let args = env::args_os().skip(1).map(|arg| arg.to_string_lossy().into_owned()).collect();
-    match runtime::run_compiled(args, programs) {
+    match runtime::run_compiled(args, programs, MEMORY_SLOTS) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("Error: {error}");
@@ -32,6 +32,11 @@ fn programs() -> Vec<CompiledModule> {
         writeln!(source, "        module_{i}(),").unwrap();
     }
     source.push_str("    ]\n}\n");
+    source.push_str("\nconst MEMORY_SLOTS: &[(&str, usize)] = &[\n");
+    for placement in placements {
+        writeln!(source, "    ({:?}, {:#x}),", placement.name, placement.address).unwrap();
+    }
+    source.push_str("];\n");
     for (i, module) in modules.iter().enumerate() {
         writeln!(source, "\nfn module_{i}() -> CompiledModule {{").unwrap();
         writeln!(

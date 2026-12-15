@@ -1,0 +1,7 @@
+import "ops.lig"
+total = 3
+saved = total
+total = 1.5
+print(saved)
+print(total)
+print(double(saved) plus 1)

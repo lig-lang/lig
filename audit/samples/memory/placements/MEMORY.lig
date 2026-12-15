@@ -1,0 +1,6 @@
+# "main.lig"
+line 2 total @0x4
+
+# "ops.lig"
+line 1 double @0x400010020
+line 4 plus @0x400010030
