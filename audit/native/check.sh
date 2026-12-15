@@ -73,12 +73,21 @@ test ! -s "$work/native"
 grep -q 'name is not defined' "$work/error"
 printf 'PASS private module binding stays private\n'
 
-printf 'import "b.lig"\nfunction check()\n    public_name = 3\n    public_name()\ncheck()\n' > "$work/modules/a.lig"
-printf 'export function public_name()\n    print(99)\n' > "$work/modules/b.lig"
+printf 'import "b.lig"\nfunction argument()\n    print(42)\n    return 0\nfunction check()\n    public_name = 3\n    public_name(argument())\ncheck()\n' > "$work/modules/a.lig"
+printf 'export function public_name(num) as (expected)\n    print(expected)\n' > "$work/modules/b.lig"
 "$root/compiler/build-native.sh" "$lig" "$work/modules/a.lig" "$work/shadow"
 status=0
 "$work/shadow" > "$work/native" 2> "$work/error" || status=$?
 test "$status" -eq 1
-test ! -s "$work/native"
+test "$(cat "$work/native")" = 42
 grep -q 'value is not callable' "$work/error"
 printf 'PASS local value shadows an imported function\n'
+
+printf 'import "b.lig", "%s/b.lig"\nprint(value)\n' "$work/modules" > "$work/modules/a.lig"
+printf 'print(1)\nexport value = 2\n' > "$work/modules/b.lig"
+if [[ $lig != /* ]]; then
+    lig="$PWD/$lig"
+fi
+(cd -- "$work/modules" && "$root/compiler/build-native.sh" "$lig" a.lig "$work/path-alias")
+test "$("$work/path-alias")" = $'1\n2'
+printf 'PASS relative and absolute imports share initialization\n'

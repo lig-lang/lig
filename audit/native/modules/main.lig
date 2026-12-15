@@ -1,5 +1,4 @@
-import "left.lig"
-import "right.lig"
+import "left.lig", "right.lig"
 import "./left.lig"
 
 private_value = 100

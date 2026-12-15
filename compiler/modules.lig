@@ -56,17 +56,18 @@ function load_module(vec, str, vec, num) as (graph, path, active, importline)
     for stmt in parse(result["value"])
         kind = stmt[0]
         if kind == "import"
-            dependency = load_module(graph, resolve_path(path, stmt[2]), append(active, path), stmt[1])
-            fresh = true
-            for included in dependencies
-                if included == dependency
-                    fresh = false
-            if fresh
-                for name in graph[0][dependency][3]
-                    if includes(imported, name)
-                        fail(stmt[1], name + " is exported by more than one imported file")
-                    imported = append(imported, name)
-                dependencies = append(dependencies, dependency)
+            for requested in stmt[2]
+                dependency = load_module(graph, resolve_path(path, requested), append(active, path), stmt[1])
+                fresh = true
+                for included in dependencies
+                    if included == dependency
+                        fresh = false
+                if fresh
+                    for name in graph[0][dependency][3]
+                        if includes(imported, name)
+                            fail(stmt[1], name + " is exported by more than one imported file")
+                        imported = append(imported, name)
+                    dependencies = append(dependencies, dependency)
         else
             body = append(body, stmt)
             if (kind == "function" and stmt[6]) or (kind == "set" and stmt[5])

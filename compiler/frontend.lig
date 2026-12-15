@@ -283,11 +283,12 @@ function statement(vec, num, vec) as (cursor, indent, parser)
     if first == "import"
         if indent != 0 or exported
             fail(row, "import must be at file scope")
-        file = take(cursor)
-        if not startswith(file, "@") or file == "@"
-            fail(row, "expected a nonempty quoted import path")
+        paths = [import_path(cursor)]
+        loop peek(cursor) == ","
+            take(cursor)
+            paths = append(paths, import_path(cursor))
         done(cursor)
-        return ["import", row, file[1 .. count(file) - 1]]
+        return ["import", row, paths]
     if first == "if" or first == "loop"
         condition = expression(cursor, 1)
         done(cursor)
@@ -342,6 +343,12 @@ function statement(vec, num, vec) as (cursor, indent, parser)
         done(cursor)
         return ["call_stmt", row, target[1], target[2]]
     fail(row, "unsupported statement starting with " + first)
+
+function import_path(vec) as (cursor)
+    file = take(cursor)
+    if not startswith(file, "@") or file == "@"
+        fail(cursor[2], "expected a nonempty quoted import path")
+    return file[1 .. count(file) - 1]
 
 function block(vec, num) as (parser, indent)
     statements = []

@@ -9,6 +9,9 @@ fi
 lig=$1
 source_file=$2
 output=$3
+if [[ $source_file != /* ]]; then
+    source_file="$PWD/$source_file"
+fi
 compiler_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 work=$(mktemp -d -- "$(dirname -- "$output")/.lig-native.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT

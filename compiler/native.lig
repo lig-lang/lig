@@ -145,32 +145,43 @@ function find_function(vec, str) as (functions, name)
 function emit_call(vec, str, vec, bool) as (context, name, args, need_value)
     state = context[0]
     moduleid = context[4]
-    if iteration_slot(context, name) >= 0
-        return "    jmp .Lnot_callable\n"
+    notcallable = label(state)
+    arguments_label = label(state)
     code = ""
+    if iteration_slot(context, name) >= 0
+        code += "    jmp " + notcallable + "\n"
     local = indexof(context[1], name)
     if local >= 0
-        code += "    cmpq $0, " + localpos(local, 1) + "\n    jne .Lnot_callable\n"
+        code += "    cmpq $0, " + localpos(local, 1) + "\n    jne " + notcallable + "\n"
     global = indexof(state[0][moduleid], name)
     if global >= 0
-        code += "    cmpq $0, " + globalpos(moduleid, global, 1) + "\n    jne .Lnot_callable\n"
+        code += "    cmpq $0, " + globalpos(moduleid, global, 1) + "\n    jne " + notcallable + "\n"
     slot = find_function(state[1][moduleid], name)
     if slot < 0
         dependency = imported_module(state[4], moduleid, name)
         if dependency >= 0
             moduleid = dependency
+            imported = indexof(state[0][moduleid], name)
+            if imported >= 0
+                code += "    cmpq $0, " + globalpos(moduleid, imported, 1) + "\n    jne " + notcallable + "\n"
             slot = find_function(state[1][moduleid], name)
-    if slot < 0 and name == "count" and count(args) == 1
-        return code + emit_expr(context, args[0]) + "    call .Lcount\n"
-    if slot < 0
-        return code + "    jmp .Lundefined\n"
+    builtin = slot < 0 and name == "count"
+    if slot < 0 and not builtin
+        code += "    jmp .Lundefined\n"
+    else
+        code += "    pushq $0\n    pushq $0\n    jmp " + arguments_label + "\n"
+    code += notcallable + ":\n    pushq $0\n    pushq $1\n" + arguments_label + ":\n"
     for argument in args
         code += emit_expr(context, argument) + "    pushq %rdx\n    pushq %rax\n"
-    if count(args) != count(state[1][moduleid][slot][3])
+    code += "    cmpq $0, " + tostr(16 * count(args)) + "(%rsp)\n    jne .Lnot_callable\n"
+    if builtin
+        if count(args) != 1
+            return code + "    jmp .Larity\n"
+        return code + "    popq %rax\n    popq %rdx\n    addq $16, %rsp\n    call .Lcount\n"
+    if slot < 0 or count(args) != count(state[1][moduleid][slot][3])
         return code + "    jmp .Larity\n"
     code += "    movq %rsp, %rdi\n    call " + function_symbol(moduleid, slot) + "\n"
-    if count(args) > 0
-        code += "    addq $" + tostr(16 * count(args)) + ", %rsp\n"
+    code += "    addq $" + tostr(16 * (count(args) + 1)) + ", %rsp\n"
     if need_value
         code += "    testq %rdx, %rdx\n    je .Lvoid\n"
     return code
