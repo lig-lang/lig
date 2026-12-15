@@ -28,11 +28,15 @@ cargo run --manifest-path rust/Cargo.toml -- examples/battle.lig
 
 ```sh
 cargo build --release --manifest-path rust/Cargo.toml
-./rust/target/release/lig compile examples/active-learning.lig -o active-learning
-./active-learning
+./rust/target/release/lig examples/active-learning.lig
+./rust/target/release/lig examples/active-learning.lig --run
+./rust/target/release/lig examples/active-learning.lig --compile
+./examples/active-learning.exe
 ```
 
-`-o` を省くと、入力と同じディレクトリに拡張子を除いた名前で実行ファイルを作る。Windows での既定の拡張子は `.exe`。コンパイルには実行環境向けに利用できる `rustc` が必要。環境変数 `RUSTC` でコンパイラを指定できる。
+`--run` は一時ディレクトリでコンパイルし、元の作業ディレクトリで実行する。続けて書いた引数はプログラムに渡す。直接実行で最初の引数に `--run` や `--compile` を渡すには、ファイル名の直後に `--` を置く。
+
+`--compile` は入力と同じディレクトリに、拡張子を `.exe` に置き換えた名前で実行ファイルを作る。実行ファイルの形式はビルド先 OS に従い、Windows では `.\examples\active-learning.exe` で起動できる。出力名を指定する場合は `lig compile program.lig -o executable` を使う。コンパイルには実行環境向けに利用できる `rustc` が必要。環境変数 `RUSTC` でコンパイラを指定できる。
 
 コンパイル時に構文解析と `import` の解決を行い、得られた構文木と実行時処理を実行ファイルに組み込む。出力ファイルは LIG のソース、インポート元のファイル、LIG 処理系の別途インストールなしで起動できる。実行時に `readfile` などで読むデータは、起動したディレクトリから参照する。
 

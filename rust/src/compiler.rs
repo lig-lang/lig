@@ -2,9 +2,9 @@ mod emit;
 
 use crate::{runtime, syntax::Result};
 use std::{
-    env, fs, io,
+    env, ffi::OsString, fs, io,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, ExitStatus},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -54,6 +54,18 @@ pub fn compile(source: &Path, output: &Path) -> Result<()> {
     // The hard link fails if another process has already created the output.
     fs::hard_link(&executable, &output)
         .map_err(|err| format!("cannot create {}: {err}", output.display()))
+}
+
+pub fn compile_and_run(source: &Path, args: impl IntoIterator<Item = OsString>) -> Result<ExitStatus> {
+    let temp = env::current_dir().map_err(|err| err.to_string())?.join(env::temp_dir());
+    let scratch = BuildDirectory::create(&temp)
+        .map_err(|err| format!("cannot create temporary directory in {}: {err}", temp.display()))?;
+    let executable = scratch.0.join(format!("run{}", env::consts::EXE_SUFFIX));
+    compile(source, &executable)?;
+    Command::new(&executable)
+        .args(args)
+        .status()
+        .map_err(|err| format!("cannot run compiled program: {err}"))
 }
 
 pub fn default_output(source: &Path) -> Result<PathBuf> {
