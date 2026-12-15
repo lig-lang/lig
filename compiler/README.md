@@ -14,6 +14,19 @@ bash audit/native/check.sh ./rust/target/release/lig
 
 直接実行との比較では、`native-sum.lig` は `60` を出力する。`CC` でアセンブリをリンクするコマンドを指定できる。
 
+## コンパイラの再ビルド
+
+x86-64 Linux で、リポジトリのルートから実行する。
+
+```sh
+work=$(mktemp -d)
+compiler/build-native.sh ./rust/target/release/lig compiler/native.lig "$work/lig-stage1"
+compiler/build-native.sh --native "$work/lig-stage1" compiler/native.lig "$work/lig-stage2"
+compiler/build-native.sh --native "$work/lig-stage2" compiler/native.lig "$work/lig-stage3"
+```
+
+Rust 製 LIG を使うのは最初のビルドだけ。各世代のコード生成は LIG 製コンパイラが行う。システムの `cc` は、生成したアセンブリと、入出力などのランタイムをリンクして実行ファイルを作る。
+
 ## 現段階の対象
 
 - 符号付き64ビットの十進整数、真偽値、変数、`print`。
@@ -22,11 +35,13 @@ bash audit/native/check.sh ./rust/target/release/lig
 - 整数の `+`、`-`、`*` と対応する複合代入、２項の比較、短絡の `and` / `or`、単項の `not`。
 - `/` と `/=` は実数を返す。`floor` で整数に戻せる。整数の `%` は右辺に符号を揃える。実数のリテラル、一般の算術・比較、表示形式の一致は後続の実装範囲。
 - `args`、`contains`、`startswith`、`endswith`、位置ベクトルや文字列への `append`、整数・真偽値・文字列の `tostr` と `warn`、`exit`。
+- `split`、`join`、十進整数の `tonum` と `cantonum`。
+- `readfile` と `writefile`。戻り値は `ok`、`value` または `reason` をキーで読み取れる。一般の辞書リテラルや辞書の書き換えは未実装。
 - `if` / `else`、`loop`、ベクトルや文字列を巡回する `for`、`num`・`bool`・`str`・`vec` を引数に取る関数、再帰、`return`。
 - `import` で依存ファイルを読み、`export` した変数や関数を直接のインポート元から使える。ファイルの初期化は依存順で１回ずつ実行する。ファイルの同一性は、`.` と `..` を整理したパスで判定する。
 - 代入前のローカル名から外側の値を読む挙動、巡回変数の一時的な隠蔽、範囲の両端の評価順と大きさの上限を確認している。
 
-文字列・ベクトルの残りの操作、オブジェクト、独自演算子、オーバーロード、関数値を経由した呼び出し、シンボリックリンクを通した同一ファイルの識別、アセンブリ側のソース行診断は後続の実装範囲。Rust 製 LIG で起動すると、LIG 製コンパイラのソースから実行ファイルを生成できる。生成したコンパイラで再度ビルドするには、組み込み関数やファイル入出力などがまだ必要。
+文字列・ベクトルの残りの操作、オブジェクト、独自演算子、オーバーロード、関数値を経由した呼び出し、シンボリックリンクを通した同一ファイルの識別、アセンブリ側のソース行診断は後続の実装範囲。コンパイラの再ビルドは可能。仕様全体との照合は今後の実装と検証の対象。
 
 ## 到達条件
 

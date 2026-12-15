@@ -149,9 +149,9 @@ function find_function(vec, str) as (functions, name)
 function builtin_arity(str) as (name)
     if name == "args"
         return 0
-    if name == "count" or name == "warn" or name == "exit" or name == "floor" or name == "tostr"
+    if name == "count" or name == "warn" or name == "exit" or name == "floor" or name == "tostr" or name == "readfile" or name == "tonum" or name == "cantonum"
         return 1
-    if name == "append" or name == "contains" or name == "startswith" or name == "endswith"
+    if name == "append" or name == "contains" or name == "startswith" or name == "endswith" or name == "writefile" or name == "split" or name == "join"
         return 2
     return -1
 
@@ -355,8 +355,11 @@ function emit_function(vec, vec, num, num) as (state, stmt, moduleid, slot)
         if type == "str"
             tag = 3
         if type == "vec"
-            tag = 4
-        code += require_tag(tag) + savepair(localpos(i, 0), localpos(i, 1))
+            accepted = label(state)
+            code += "    cmpq $6, %rdx\n    je " + accepted + "\n" + require_tag(4) + accepted + ":\n"
+        else
+            code += require_tag(tag)
+        code += savepair(localpos(i, 0), localpos(i, 1))
     return code + emit_block([state, locals, true, [], moduleid], body) + "    xorq %rdx, %rdx\n    leave\n    ret\n"
 
 function functions_in(vec) as (body)

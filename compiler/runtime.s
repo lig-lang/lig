@@ -414,6 +414,50 @@
     subq $8, %rsp
     leaq .Lnonfinite_text(%rip), %rdi
     jmp .Lerror
+
+.Lget_io_field:
+    movq %r8, %rdi
+    movq %rax, %rsi
+    jmp lig_native_io_field@PLT
+.Ljoin:
+    cmpq $4, %r9
+    jne .Lhelper_type
+    cmpq $3, %rdx
+    jne .Lhelper_type
+    movq %r8, %rdi
+    movq %rax, %rsi
+    jmp lig_native_join@PLT
+.Lreadfile:
+    cmpq $3, %rdx
+    jne .Lhelper_type
+    movq %rax, %rdi
+    jmp lig_native_readfile@PLT
+.Lcantonum:
+    cmpq $3, %rdx
+    jne .Lhelper_type
+    movq %rax, %rdi
+    jmp lig_native_cantonum@PLT
+.Ltonum:
+    cmpq $3, %rdx
+    jne .Lhelper_type
+    movq %rax, %rdi
+    jmp lig_native_tonum@PLT
+.Lwritefile:
+    cmpq $3, %r9
+    jne .Lhelper_type
+    cmpq $3, %rdx
+    jne .Lhelper_type
+    movq %r8, %rdi
+    movq %rax, %rsi
+    jmp lig_native_writefile@PLT
+.Lsplit:
+    cmpq $3, %r9
+    jne .Lhelper_type
+    cmpq $3, %rdx
+    jne .Lhelper_type
+    movq %r8, %rdi
+    movq %rax, %rsi
+    jmp lig_native_split@PLT
 .Lmake_vec:
     pushq %rbp
     movq %rsp, %rbp
@@ -565,6 +609,8 @@
     leave
     ret
 .Lget_item:
+    cmpq $6, %r9
+    je .Lget_io_field
     cmpq $3, %r9
     jne .Lget_vec
     movq %rax, %r10
@@ -706,6 +752,8 @@
     leaq 8(%r8,%rax), %rax
     ret
 .Lcount:
+    cmpq $6, %rdx
+    je .Lcount_io
     cmpq $4, %rdx
     je .Lcount_vector
     cmpq $3, %rdx
@@ -725,6 +773,9 @@
 .Lcount_advance:
     incq %rcx
     jmp .Lcount_text
+.Lcount_io:
+    movl $2, %eax
+    jmp .Lcount_done
 .Lcount_vector:
     movq (%rax), %rax
 .Lcount_done:
