@@ -99,7 +99,7 @@ function tokenize(str, num) as (text, line)
                         tokens = append(tokens, pair)
                         i += 2
                     else
-                        if contains("()[],=+-*/%<>", c)
+                        if contains("()[],:=+-*/%<>", c)
                             tokens = append(tokens, c)
                             i += 1
                         else
@@ -185,6 +185,7 @@ function primary(vec) as (cursor)
         return ["bool", token]
     if token == "["
         values = []
+        keyed = false
         loop peek(cursor) != "]"
             value = expression(cursor, 1)
             if count(values) == 0 and peek(cursor) == ".."
@@ -192,13 +193,18 @@ function primary(vec) as (cursor)
                 last = expression(cursor, 1)
                 expect(cursor, "]")
                 return ["range", value, last]
-            values = append(values, value)
+            if peek(cursor) == ":"
+                take(cursor)
+                values = append(values, [true, value, expression(cursor, 1)])
+                keyed = true
+            else
+                values = append(values, [false, value])
             if peek(cursor) != ","
                 expect(cursor, "]")
-                return ["vec", values]
+                return vector_expression(values, keyed)
             take(cursor)
         expect(cursor, "]")
-        return ["vec", values]
+        return vector_expression(values, keyed)
     if token == "not"
         return ["unary", token, expression(cursor, 3)]
     if token == "-" or token == "+"
@@ -226,6 +232,14 @@ function primary(vec) as (cursor)
         expect(cursor, ")")
         return ["call", token, callargs]
     return ["name", token]
+
+function vector_expression(vec, bool) as (entries, keyed)
+    if keyed
+        return ["keyed_vec", entries]
+    values = []
+    for entry in entries
+        values = append(values, entry[1])
+    return ["vec", values]
 
 function atom(vec) as (cursor)
     value = primary(cursor)

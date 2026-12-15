@@ -1,11 +1,12 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <stdint.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-enum { INTEGER = 1, BOOLEAN = 2, TEXT = 3, VECTOR = 4, IO_RESULT = 6 };
+enum { INTEGER = 1, BOOLEAN = 2, TEXT = 3, VECTOR = 4 };
 
 typedef struct {
     uintptr_t payload;
@@ -19,13 +20,13 @@ typedef struct {
 
 typedef struct {
     size_t length;
-    Value items[];
+    Value *items;
+    const Text **keys;
+    size_t capacity;
 } Vector;
 
-typedef struct {
-    Value ok;
-    Value data;
-} IoResult;
+_Static_assert(sizeof(Value) == 16, "assembly value layout");
+_Static_assert(offsetof(Vector, items) == 8, "assembly vector layout");
 
 static _Noreturn void fail(const char *reason) {
     fprintf(stderr, "Error: %s\n", reason);
@@ -54,16 +55,154 @@ static Value text_value(const void *bytes, size_t length) {
     return (Value){(uintptr_t)text, TEXT};
 }
 
-static int equals(const Text *text, const char *literal) {
-    size_t length = strlen(literal);
-    return text->length == length && memcmp(text->bytes, literal, length) == 0;
+static Vector *new_vector(size_t capacity) {
+    Vector *vector = allocate(1, sizeof(*vector), 0);
+    if (!capacity)
+        capacity = 1;
+    *vector = (Vector){0, allocate(capacity, sizeof(Value), 0), NULL, capacity};
+    return vector;
+}
+
+static Value vector_value(Vector *vector) {
+    return (Value){(uintptr_t)vector, VECTOR};
+}
+
+static const Text *entry_key(const Vector *vector, size_t index) {
+    return vector->keys ? vector->keys[index] : NULL;
+}
+
+static size_t find_key(const Vector *vector, const Text *key) {
+    if (vector->keys)
+        for (size_t i = 0; i < vector->length; ++i) {
+            const Text *other = vector->keys[i];
+            if (other && key->length == other->length && memcmp(key->bytes, other->bytes, key->length) == 0)
+                return i;
+        }
+    return vector->length;
+}
+
+static void push_entry(Vector *vector, const Text *key, Value value) {
+    if (vector->length == vector->capacity) {
+        if (vector->capacity > SIZE_MAX / 2)
+            fail("memory allocation failed");
+        size_t capacity = vector->capacity * 2;
+        Value *items = allocate(capacity, sizeof(*items), 0);
+        memcpy(items, vector->items, vector->length * sizeof(*items));
+        free(vector->items);
+        vector->items = items;
+        if (vector->keys) {
+            const Text **keys = allocate(capacity, sizeof(*keys), 0);
+            memcpy(keys, vector->keys, vector->length * sizeof(*keys));
+            free(vector->keys);
+            vector->keys = keys;
+        }
+        vector->capacity = capacity;
+    }
+    if (key && !vector->keys) {
+        vector->keys = allocate(vector->capacity, sizeof(*vector->keys), 0);
+        for (size_t i = 0; i < vector->length; ++i)
+            vector->keys[i] = NULL;
+    }
+    if (vector->keys)
+        vector->keys[vector->length] = key;
+    vector->items[vector->length++] = value;
+}
+
+Value lig_native_literal(size_t capacity) {
+    return vector_value(new_vector(capacity));
+}
+
+void lig_native_literal_entry(Vector *vector, const Text *key, Value value) {
+    if (key && find_key(vector, key) != vector->length)
+        fail("duplicate key");
+    push_entry(vector, key, value);
+}
+
+Value lig_native_vec_from_stack(const Value *items, size_t count) {
+    Vector *vector = new_vector(count);
+    for (size_t i = 0; i < count; ++i)
+        push_entry(vector, NULL, items[count - 1 - i]);
+    return vector_value(vector);
+}
+
+Value lig_native_vec_range(int64_t first, int64_t last) {
+    if (first > last)
+        return lig_native_literal(0);
+    uint64_t span = (uint64_t)last - (uint64_t)first;
+    if (span >= 10000000)
+        fail("range is too large");
+    Vector *vector = new_vector(span + 1);
+    for (uint64_t i = 0; i <= span; ++i)
+        push_entry(vector, NULL, (Value){(uint64_t)first + i, INTEGER});
+    return vector_value(vector);
+}
+
+static int64_t relative_index(const Vector *vector, int64_t index) {
+    return index < 0 ? index + (int64_t)vector->length : index;
+}
+
+static size_t checked_index(const Vector *vector, int64_t index) {
+    if (index < 0 || (uint64_t)index >= vector->length)
+        fail("index out of range");
+    return (size_t)index;
+}
+
+static size_t entry_index(const Vector *vector, Value index) {
+    if (index.tag == INTEGER)
+        return checked_index(vector, relative_index(vector, (int64_t)index.payload));
+    if (index.tag != TEXT)
+        fail("operand type mismatch");
+    return find_key(vector, (const Text *)index.payload);
+}
+
+Value lig_native_vec_get(const Vector *vector, Value index) {
+    size_t slot = entry_index(vector, index);
+    if (slot == vector->length)
+        fail("unknown key");
+    return vector->items[slot];
+}
+
+void lig_native_vec_set(Vector *vector, Value index, Value value) {
+    size_t slot = entry_index(vector, index);
+    if (slot == vector->length)
+        push_entry(vector, (const Text *)index.payload, value);
+    else
+        vector->items[slot] = value;
+}
+
+static Vector *copy_vector(const Vector *source, size_t first, size_t count, size_t extra) {
+    Vector *copy = new_vector(count + extra);
+    for (size_t i = first; i < first + count; ++i)
+        push_entry(copy, entry_key(source, i), source->items[i]);
+    return copy;
+}
+
+Value lig_native_veccopy(const Vector *source) {
+    return vector_value(copy_vector(source, 0, source->length, 0));
+}
+
+Value lig_native_vec_append(const Vector *source, Value item) {
+    Vector *copy = copy_vector(source, 0, source->length, 1);
+    push_entry(copy, NULL, item);
+    return vector_value(copy);
+}
+
+Value lig_native_vec_slice(const Vector *source, int64_t first, int64_t last) {
+    first = relative_index(source, first);
+    last = relative_index(source, last);
+    if (first > last)
+        return lig_native_literal(0);
+    size_t start = checked_index(source, first);
+    size_t end = checked_index(source, last);
+    return vector_value(copy_vector(source, start, end - start + 1, 0));
 }
 
 static Value io_result(int ok, Value data) {
-    IoResult *result = allocate(1, sizeof(*result), 0);
-    result->ok = (Value){ok, BOOLEAN};
-    result->data = data;
-    return (Value){(uintptr_t)result, IO_RESULT};
+    Vector *result = new_vector(2);
+    const char *name = ok ? "value" : "reason";
+    push_entry(result, (const Text *)text_value("ok", 2).payload, (Value){ok, BOOLEAN});
+    push_entry(result, (const Text *)text_value(name, strlen(name)).payload, data);
+    return vector_value(result);
 }
 
 static Value io_error(int error) {
@@ -164,23 +303,26 @@ Value lig_native_writefile(const Text *path, const Text *text) {
     return error ? io_error(error) : io_result(1, (Value){1, BOOLEAN});
 }
 
-Value lig_native_io_field(const IoResult *result, Value index) {
-    if (index.tag == INTEGER) {
-        int64_t offset = (int64_t)index.payload;
-        if (offset == 0 || offset == -2)
-            return result->ok;
-        if (offset == 1 || offset == -1)
-            return result->data;
-        fail("index out of range");
+Value lig_native_args(size_t count, char **arguments) {
+    Vector *result = new_vector(count);
+    for (size_t i = 0; i < count; ++i) {
+        size_t length = strlen(arguments[i]);
+        if (!valid_utf8((const unsigned char *)arguments[i], length))
+            fail("argument is not valid UTF-8");
+        push_entry(result, NULL, text_value(arguments[i], length));
     }
-    if (index.tag != TEXT)
-        fail("operand type mismatch");
-    const Text *key = (const Text *)index.payload;
-    if (equals(key, "ok"))
-        return result->ok;
-    if (equals(key, result->ok.payload ? "value" : "reason"))
-        return result->data;
-    fail("unknown key");
+    return vector_value(result);
+}
+
+Value lig_native_text_snapshot(const Text *text) {
+    Vector *result = new_vector(0);
+    for (size_t i = 0; i < text->length;) {
+        unsigned char lead = text->bytes[i];
+        size_t length = lead < 0x80 ? 1 : lead < 0xe0 ? 2 : lead < 0xf0 ? 3 : 4;
+        push_entry(result, NULL, text_value(text->bytes + i, length));
+        i += length;
+    }
+    return vector_value(result);
 }
 
 Value lig_native_split(const Text *text, const Text *separator) {
@@ -195,16 +337,15 @@ Value lig_native_split(const Text *text, const Text *separator) {
         part = next + separator->length;
     }
 
-    Vector *result = allocate(count, sizeof(Value), sizeof(Vector));
-    result->length = count;
+    Vector *result = new_vector(count);
     part = text->bytes;
     for (size_t i = 0; i + 1 < count; ++i) {
         next = memmem(part, end - part, separator->bytes, separator->length);
-        result->items[i] = text_value(part, next - part);
+        push_entry(result, NULL, text_value(part, next - part));
         part = next + separator->length;
     }
-    result->items[count - 1] = text_value(part, end - part);
-    return (Value){(uintptr_t)result, VECTOR};
+    push_entry(result, NULL, text_value(part, end - part));
+    return vector_value(result);
 }
 
 Value lig_native_join(const Vector *vector, const Text *separator) {

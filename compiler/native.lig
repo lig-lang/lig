@@ -149,7 +149,7 @@ function find_function(vec, str) as (functions, name)
 function builtin_arity(str) as (name)
     if name == "args"
         return 0
-    if name == "count" or name == "warn" or name == "exit" or name == "floor" or name == "tostr" or name == "readfile" or name == "tonum" or name == "cantonum"
+    if name == "count" or name == "warn" or name == "exit" or name == "floor" or name == "tostr" or name == "readfile" or name == "tonum" or name == "cantonum" or name == "veccopy"
         return 1
     if name == "append" or name == "contains" or name == "startswith" or name == "endswith" or name == "writefile" or name == "split" or name == "join"
         return 2
@@ -217,6 +217,17 @@ function emit_expr(vec, vec) as (context, expr)
         number = count(state[3])
         state[3] = append(state[3], expr[1])
         return "    leaq .Lstring" + tostr(number) + "(%rip), %rax\n    movq $3, %rdx\n"
+    if kind == "keyed_vec"
+        code = "    movq $" + tostr(count(expr[1])) + ", %rdi\n    call lig_native_literal@PLT\n    pushq %rdx\n    pushq %rax\n"
+        for entry in expr[1]
+            if entry[0]
+                code += emit_expr(context, entry[1]) + require_tag(3)
+                code += "    pushq $0\n    pushq %rax\n" + emit_expr(context, entry[2])
+            else
+                code += "    pushq $0\n    pushq $0\n" + emit_expr(context, entry[1])
+            code += "    popq %rsi\n    addq $8, %rsp\n    movq (%rsp), %rdi\n"
+            code += "    movq %rdx, %rcx\n    movq %rax, %rdx\n    call lig_native_literal_entry@PLT\n"
+        return code + "    popq %rax\n    popq %rdx\n"
     if kind == "vec"
         code = ""
         for item in expr[1]
@@ -275,7 +286,7 @@ function emit_for(vec, vec) as (context, stmt)
     code += "    movq %rax, " + sequence + "\n    movq $0, " + offset + "\n" + repeat + ":\n"
     code += "    movq " + sequence + ", %r8\n    movq " + offset + ", %rcx\n"
     code += "    cmpq (%r8), %rcx\n    jae " + done + "\n"
-    code += "    shlq $4, %rcx\n    movq 8(%r8,%rcx), %rax\n    movq 16(%r8,%rcx), %rdx\n"
+    code += "    shlq $4, %rcx\n    movq 8(%r8), %r8\n    movq (%r8,%rcx), %rax\n    movq 8(%r8,%rcx), %rdx\n"
     code += savepair(localpos(counter, 0), localpos(counter, 1))
     inner = [context[0], context[1], context[2], append(context[3], [stmt[2], counter]), context[4]]
     code += emit_block(inner, stmt[4])
@@ -316,16 +327,18 @@ function emit_statement(vec, vec) as (context, stmt)
 
 function emit_index_assignment(vec, vec) as (context, stmt)
     code = emit_expr(context, stmt[2]) + require_tag(4) + "    pushq %rdx\n    pushq %rax\n"
-    code += emit_expr(context, stmt[3]) + require_tag(1) + "    pushq %rdx\n    pushq %rax\n"
+    index_valid = label(context[0])
+    code += emit_expr(context, stmt[3])
+    code += "    cmpq $3, %rdx\n    je " + index_valid + "\n" + require_tag(1) + index_valid + ":\n"
+    code += "    pushq %rdx\n    pushq %rax\n"
     if stmt[4] != "="
         code += "    movq 16(%rsp), %r8\n    movq 24(%rsp), %r9\n    call .Lget_vec\n"
         code += "    pushq %rdx\n    pushq %rax\n" + emit_expr(context, stmt[5])
         code += "    popq %r8\n    popq %r9\n" + arithmetic(stmt[4][0], context[0])
     else
         code += emit_expr(context, stmt[5])
-    code += "    pushq %rdx\n    pushq %rax\n"
-    code += "    movq 16(%rsp), %rax\n    movq 24(%rsp), %rdx\n    movq 32(%rsp), %r8\n    movq 40(%rsp), %r9\n"
-    return code + "    call .Lvec_position\n    popq %r8\n    popq %r9\n    addq $32, %rsp\n    movq %r8, (%rax)\n    movq %r9, 8(%rax)\n"
+    code += "    movq %rax, %rcx\n    movq %rdx, %r8\n"
+    return code + "    popq %rsi\n    popq %rdx\n    popq %rdi\n    addq $8, %rsp\n    call lig_native_vec_set@PLT\n"
 
 function emit_block(vec, vec) as (context, body)
     code = ""
@@ -355,10 +368,8 @@ function emit_function(vec, vec, num, num) as (state, stmt, moduleid, slot)
         if type == "str"
             tag = 3
         if type == "vec"
-            accepted = label(state)
-            code += "    cmpq $6, %rdx\n    je " + accepted + "\n" + require_tag(4) + accepted + ":\n"
-        else
-            code += require_tag(tag)
+            tag = 4
+        code += require_tag(tag)
         code += savepair(localpos(i, 0), localpos(i, 1))
     return code + emit_block([state, locals, true, [], moduleid], body) + "    xorq %rdx, %rdx\n    leave\n    ret\n"
 

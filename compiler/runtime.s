@@ -147,38 +147,9 @@
     je .Lappend_character
     cmpq $4, %r9
     jne .Lhelper_type
-    pushq %rbp
-    movq %rsp, %rbp
-    pushq %r12
-    pushq %r13
-    pushq %r14
-    pushq %r15
-    movq %r8, %r12
-    movq %rax, %r13
-    movq %rdx, %r14
-    movq (%r12), %r15
-    shlq $4, %r15
-    leaq 24(%r15), %rdi
-    call malloc@PLT
-    testq %rax, %rax
-    je .Lalloc
-    movq (%r12), %rcx
-    incq %rcx
-    movq %rcx, (%rax)
-    movq %r13, 8(%rax,%r15)
-    movq %r14, 16(%rax,%r15)
-    leaq 8(%rax), %rdi
-    leaq 8(%r12), %rsi
-    movq %r15, %rdx
-    call memcpy@PLT
-    subq $8, %rax
-    movq $4, %rdx
-    popq %r15
-    popq %r14
-    popq %r13
-    popq %r12
-    leave
-    ret
+    movq %r8, %rdi
+    movq %rax, %rsi
+    jmp lig_native_vec_append@PLT
 .Lappend_character:
     cmpq $3, %rdx
     jne .Lhelper_type
@@ -193,43 +164,9 @@
     jne .Lhelper_type
     jmp .Lconcat
 .Largs:
-    pushq %rbp
-    movq %rsp, %rbp
-    pushq %r12
-    pushq %r13
-    pushq %r14
-    pushq %r15
-    movq .Largument_count(%rip), %r12
-    movq .Largument_list(%rip), %r13
-    movq %r12, %rdi
-    shlq $4, %rdi
-    addq $8, %rdi
-    call malloc@PLT
-    testq %rax, %rax
-    je .Lalloc
-    movq %r12, (%rax)
-    movq %rax, %r14
-    leaq 8(%rax), %r15
-.Largs_next:
-    testq %r12, %r12
-    je .Largs_done
-    movq (%r13), %rdi
-    call .Lfrom_c_text
-    movq %rax, (%r15)
-    movq $3, 8(%r15)
-    addq $8, %r13
-    addq $16, %r15
-    decq %r12
-    jmp .Largs_next
-.Largs_done:
-    movq %r14, %rax
-    movq $4, %rdx
-    popq %r15
-    popq %r14
-    popq %r13
-    popq %r12
-    leave
-    ret
+    movq .Largument_count(%rip), %rdi
+    movq .Largument_list(%rip), %rsi
+    jmp lig_native_args@PLT
 .Lfrom_c_text:
     pushq %rbp
     movq %rsp, %rbp
@@ -415,10 +352,11 @@
     leaq .Lnonfinite_text(%rip), %rdi
     jmp .Lerror
 
-.Lget_io_field:
-    movq %r8, %rdi
-    movq %rax, %rsi
-    jmp lig_native_io_field@PLT
+.Lveccopy:
+    cmpq $4, %rdx
+    jne .Lhelper_type
+    movq %rax, %rdi
+    jmp lig_native_veccopy@PLT
 .Ljoin:
     cmpq $4, %r9
     jne .Lhelper_type
@@ -459,158 +397,23 @@
     movq %rax, %rsi
     jmp lig_native_split@PLT
 .Lmake_vec:
-    pushq %rbp
-    movq %rsp, %rbp
-    pushq %r12
-    pushq %r13
-    movq %rdi, %r12
-    movq %rsi, %r13
-    movq %r13, %rdi
-    shlq $4, %rdi
-    addq $8, %rdi
-    call malloc@PLT
-    testq %rax, %rax
-    je .Lalloc
-    movq %r13, (%rax)
-    leaq 8(%rax), %rdi
-    movq %r13, %rcx
-.Lvec_copy:
-    testq %rcx, %rcx
-    je .Lvec_copied
-    decq %rcx
-    movq %rcx, %rsi
-    shlq $4, %rsi
-    movq (%r12,%rsi), %r8
-    movq 8(%r12,%rsi), %r9
-    movq %r8, (%rdi)
-    movq %r9, 8(%rdi)
-    addq $16, %rdi
-    jmp .Lvec_copy
-.Lvec_copied:
-    movq $4, %rdx
-    popq %r13
-    popq %r12
-    leave
-    ret
+    jmp lig_native_vec_from_stack@PLT
 .Lmake_range:
     cmpq $1, %rdx
     jne .Lhelper_type
     cmpq $1, %r9
     jne .Lhelper_type
-    pushq %rbp
-    movq %rsp, %rbp
-    pushq %r12
-    pushq %r13
-    movq %r8, %r12
-    xorq %r13, %r13
-    cmpq %r12, %rax
-    jl .Lrange_allocate
-    subq %r12, %rax
-    cmpq $9999999, %rax
-    ja .Lrange
-    leaq 1(%rax), %r13
-.Lrange_allocate:
-    movq %r13, %rdi
-    shlq $4, %rdi
-    addq $8, %rdi
-    call malloc@PLT
-    testq %rax, %rax
-    je .Lalloc
-    movq %r13, (%rax)
-    movq %r13, %rcx
-    leaq 8(%rax), %rdi
-.Lrange_fill:
-    testq %rcx, %rcx
-    je .Lvec_copied
-    movq %r12, (%rdi)
-    movq $1, 8(%rdi)
-    incq %r12
-    addq $16, %rdi
-    decq %rcx
-    jmp .Lrange_fill
+    movq %r8, %rdi
+    movq %rax, %rsi
+    jmp lig_native_vec_range@PLT
 .Literable_snapshot:
-    cmpq $3, %rdx
-    je .Ltext_snapshot
     cmpq $4, %rdx
+    je .Lveccopy
+    cmpq $3, %rdx
     jne .Lhelper_type
-    pushq %rbp
-    movq %rsp, %rbp
-    pushq %r12
-    pushq %r13
-    movq %rax, %r12
-    movq (%rax), %r13
-    shlq $4, %r13
-    addq $8, %r13
-    movq %r13, %rdi
-    call malloc@PLT
-    testq %rax, %rax
-    je .Lalloc
     movq %rax, %rdi
-    movq %r12, %rsi
-    movq %r13, %rdx
-    call memcpy@PLT
-    jmp .Lvec_copied
-.Ltext_snapshot:
-    pushq %rbp
-    movq %rsp, %rbp
-    pushq %r12
-    pushq %r13
-    pushq %r14
-    pushq %r15
-    leaq 8(%rax), %r12
-    call .Lcount
-    movq %rax, %r13
-    movq %r13, %rdi
-    shlq $4, %rdi
-    addq $8, %rdi
-    call malloc@PLT
-    testq %rax, %rax
-    je .Lalloc
-    movq %r13, (%rax)
-    movq %rax, %r14
-    leaq 8(%rax), %r15
-.Ltext_snapshot_next:
-    testq %r13, %r13
-    je .Ltext_snapshot_done
-    movl $13, %edi
-    call malloc@PLT
-    testq %rax, %rax
-    je .Lalloc
-    movzbl (%r12), %edx
-    movl $1, %ecx
-    cmpl $128, %edx
-    jb .Ltext_snapshot_copy
-    movl $2, %ecx
-    cmpl $224, %edx
-    jb .Ltext_snapshot_copy
-    movl $3, %ecx
-    cmpl $240, %edx
-    jb .Ltext_snapshot_copy
-    movl $4, %ecx
-.Ltext_snapshot_copy:
-    movq %rcx, (%rax)
-    leaq 8(%rax), %rdi
-    movq %r12, %rsi
-    rep movsb
-    movb $0, (%rdi)
-    movq %rsi, %r12
-    movq %rax, (%r15)
-    movq $3, 8(%r15)
-    addq $16, %r15
-    decq %r13
-    jmp .Ltext_snapshot_next
-.Ltext_snapshot_done:
-    movq %r14, %rax
-    movq $4, %rdx
-    popq %r15
-    popq %r14
-    popq %r13
-    popq %r12
-    leave
-    ret
+    jmp lig_native_text_snapshot@PLT
 .Lget_item:
-    cmpq $6, %r9
-    je .Lget_io_field
     cmpq $3, %r9
     jne .Lget_vec
     movq %rax, %r10
@@ -625,19 +428,22 @@
     je .Lslice_supported
     cmpq $4, %r9
     jne .Lhelper_type
+    movq %r8, %rdi
+    movq %r10, %rsi
+    movq %rax, %rdx
+    jmp lig_native_vec_slice@PLT
 .Lslice_supported:
     pushq %rbp
     movq %rsp, %rbp
     pushq %rbx
     pushq %r12
     pushq %r13
-    pushq %r14
+    subq $8, %rsp
     movq %r8, %rbx
     movq %r10, %r12
     movq %rax, %r13
-    movq %r9, %r14
     movq %rbx, %rax
-    movq %r14, %rdx
+    movq $3, %rdx
     call .Lcount
     testq %r12, %r12
     jns .Lslice_first_ready
@@ -648,38 +454,11 @@
     addq %rax, %r13
 .Lslice_last_ready:
     cmpq %r13, %r12
-    jg .Lslice_empty
+    jg .Lslice_empty_text
     cmpq %rax, %r12
     jae .Lslice_error
     cmpq %rax, %r13
     jae .Lslice_error
-    cmpq $3, %r14
-    je .Lslice_text
-    subq %r12, %r13
-    incq %r13
-    shlq $4, %r12
-    leaq 8(%rbx,%r12), %rbx
-    jmp .Lslice_make_vector
-.Lslice_empty:
-    cmpq $3, %r14
-    je .Lslice_empty_text
-    xorq %r13, %r13
-.Lslice_make_vector:
-    movq %r13, %rdi
-    shlq $4, %rdi
-    addq $8, %rdi
-    call malloc@PLT
-    testq %rax, %rax
-    je .Lalloc
-    movq %r13, (%rax)
-    movq %rax, %r12
-    leaq 8(%rax), %rdi
-    movq %rbx, %rsi
-    movq %r13, %rdx
-    shlq $4, %rdx
-    call memcpy@PLT
-    movq %r12, %rax
-    jmp .Lslice_done
 .Lslice_text:
     leaq 8(%rbx), %rdi
     movq %r12, %rcx
@@ -705,8 +484,8 @@
 .Lslice_empty_text:
     leaq .Lempty_text(%rip), %rax
 .Lslice_done:
-    movq %r14, %rdx
-    popq %r14
+    movq $3, %rdx
+    addq $8, %rsp
     popq %r13
     popq %r12
     popq %rbx
@@ -730,30 +509,12 @@
 .Ltext_position_done:
     ret
 .Lget_vec:
-    subq $8, %rsp
-    call .Lvec_position
-    addq $8, %rsp
-    movq 8(%rax), %rdx
-    movq (%rax), %rax
-    ret
-.Lvec_position:
     cmpq $4, %r9
     jne .Lhelper_type
-    cmpq $1, %rdx
-    jne .Lhelper_type
-    movq (%r8), %rcx
-    testq %rax, %rax
-    jns .Lcheck_index
-    addq %rcx, %rax
-.Lcheck_index:
-    cmpq %rcx, %rax
-    jae .Lhelper_index
-    shlq $4, %rax
-    leaq 8(%r8,%rax), %rax
-    ret
+    movq %r8, %rdi
+    movq %rax, %rsi
+    jmp lig_native_vec_get@PLT
 .Lcount:
-    cmpq $6, %rdx
-    je .Lcount_io
     cmpq $4, %rdx
     je .Lcount_vector
     cmpq $3, %rdx
@@ -773,18 +534,11 @@
 .Lcount_advance:
     incq %rcx
     jmp .Lcount_text
-.Lcount_io:
-    movl $2, %eax
-    jmp .Lcount_done
 .Lcount_vector:
     movq (%rax), %rax
 .Lcount_done:
     movq $1, %rdx
     ret
-.Lhelper_index:
-    subq $8, %rsp
-    leaq .Lindex_text(%rip), %rdi
-    jmp .Lerror
 .Lhelper_type:
     subq $8, %rsp
     jmp .Ltype
@@ -805,9 +559,6 @@
     jmp .Lerror
 .Lreadonly:
     leaq .Lreadonly_text(%rip), %rdi
-    jmp .Lerror
-.Lrange:
-    leaq .Lrange_text(%rip), %rdi
     jmp .Lerror
 .Larity:
     leaq .Larity_text(%rip), %rdi
@@ -841,7 +592,6 @@
 .Lundefined_text: .asciz "Error: name is not defined\n"
 .Lnot_callable_text: .asciz "Error: value is not callable\n"
 .Lreadonly_text: .asciz "Error: iteration variable is read-only\n"
-.Lrange_text: .asciz "Error: range is too large\n"
 .Larity_text: .asciz "Error: no matching function signature\n"
 .Lvoid_text: .asciz "Error: expression produced no value\n"
 .Lreturn_text: .asciz "Error: return outside a function\n"
