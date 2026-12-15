@@ -1,0 +1,32 @@
+function first(vec) as (values)
+    return values[0]
+
+function twice(str) as (text)
+    return text + text
+
+values = ["山", 9, false]
+print(count(values))
+print(first(values))
+print(values[-2])
+print(values[2])
+print([values][0] == values)
+print([1] == [1])
+print(twice("あ"))
+print(count(twice("あ")))
+print("東京" == "東" + "京")
+print("東京" != "大阪")
+print("a" < "b")
+print("" + "quoted: \"x\"")
+print(count([]))
+
+function setfirst(vec) as (items)
+    items[0] += "!"
+    return
+
+alias = values
+setfirst(alias)
+print(values[0])
+alias[-2] *= 2
+print(values[1])
+alias[2] = "changed"
+print(values[2])

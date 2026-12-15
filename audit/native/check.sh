@@ -11,7 +11,7 @@ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 
-for sample in "$root/examples/native-sum.lig" "$root/audit/native/scalars-and-functions.lig" "$root/audit/native/ranges-and-scope.lig"; do
+for sample in "$root/examples/native-sum.lig" "$root"/audit/native/*.lig; do
     "$lig" "$sample" > "$work/direct"
     "$root/compiler/build-native.sh" "$lig" "$sample" "$work/program"
     "$work/program" > "$work/native"
@@ -28,7 +28,7 @@ test "$status" -eq 1
 test ! -s "$work/native"
 grep -q 'integer out of range' "$work/error"
 printf 'PASS integer overflow\n'
-printf 'unsupported = "text"\n' > "$work/unsupported.lig"
+printf 'unsupported = 1.5\n' > "$work/unsupported.lig"
 status=0
 "$root/compiler/build-native.sh" "$lig" "$work/unsupported.lig" "$work/unsupported" > "$work/native" 2> "$work/error" || status=$?
 test "$status" -eq 1
