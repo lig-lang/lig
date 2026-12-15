@@ -5,6 +5,7 @@ mod names;
 use crate::syntax::{self, Class, Expr, Function, Kind, Ops, Program, Result, Stmt, Symbol, Token};
 use names::{Bindings, Names, Slots};
 use std::{
+    borrow::Cow,
     cmp::Ordering,
     collections::{HashMap, HashSet},
     fs,
@@ -17,6 +18,11 @@ type ModuleId = usize;
 type ClassId = (ModuleId, usize);
 type Entries = Vec<(Option<String>, Value)>;
 type Overload = (Rc<Function>, bool);
+
+enum Vector {
+    General(Entries),
+    Placed(usize),
+}
 
 #[derive(Clone, PartialEq)]
 enum Callable {
@@ -75,6 +81,8 @@ struct Module {
     imported_names: Slots<ModuleId>,
     exports: HashSet<String>,
     globals: Bindings,
+    memory_bindings: HashMap<usize, usize>,
+    memory_layouts: HashMap<usize, memory::Layout>,
     program: Program,
     operators: Vec<(String, String, bool)>,
     functions: Slots<Vec<Overload>>,
@@ -129,7 +137,8 @@ struct Vm {
     modules: Vec<Module>,
     seen: HashMap<PathBuf, ModuleId>,
     loading: Vec<PathBuf>,
-    vectors: Vec<Entries>,
+    vectors: Vec<Vector>,
+    arena: memory::Arena,
     objects: Vec<Instance>,
     classes_ready: HashSet<ClassId>,
     args: Vec<String>,
@@ -144,13 +153,13 @@ pub fn run(path: &Path, args: Vec<String>) -> Result<()> {
 
 pub(crate) fn compile_modules(
     path: &Path,
-    render: fn(&[CompiledModule], &[memory::Placement]) -> String,
+    render: fn(&[CompiledModule], &[memory::Placement], &[memory::Layout]) -> String,
 ) -> Result<String> {
     let path = path.to_path_buf();
     // Use the same stack and validation for the compiler and interpreter.
     on_stack(move || {
         let mut vm = Vm::default();
-        let (entry, placements) = vm.load_entry(&path)?;
+        let (entry, placements, layouts) = vm.load_entry(&path)?;
         vm.prepare()?;
         let root = vm.modules[entry].path.parent().unwrap_or(Path::new(".")).to_path_buf();
         let modules: Vec<_> = vm.modules.into_iter().map(|module| {
@@ -161,7 +170,7 @@ pub(crate) fn compile_modules(
             };
             CompiledModule { path, dependencies: module.dependencies, program: module.program }
         }).collect();
-        Ok(render(&modules, &placements))
+        Ok(render(&modules, &placements, &layouts))
     })
 }
 
@@ -170,13 +179,14 @@ pub(crate) fn run_compiled(
     args: Vec<String>,
     programs: fn() -> Vec<CompiledModule>,
     slots: &'static [(&'static str, usize)],
+    layouts: &'static [memory::Layout],
 ) -> Result<()> {
     run_on_stack(args, move |vm| {
         for &(name, slot) in slots { vm.names.reserve(name, slot)?; }
         for module in programs() {
             vm.register_module(module.path, module.dependencies, module.program, Vec::new())?;
         }
-        Ok(())
+        vm.configure_memory(layouts)
     })
 }
 
@@ -206,28 +216,49 @@ fn run_on_stack(
 }
 
 impl Vm {
-    fn load_entry(&mut self, path: &Path) -> Result<(ModuleId, Vec<memory::Placement>)> {
+    fn load_entry(&mut self, path: &Path) -> Result<(ModuleId, Vec<memory::Placement>, Vec<memory::Layout>)> {
         let path = fs::canonicalize(path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
         let config = path.parent().unwrap_or(Path::new(".")).join("MEMORY.lig");
         let placements = memory::read(&config)?;
         let diagnostic = |placement: &memory::Placement, error: String| {
             format!("{} (line {}): {error}", config.display(), placement.memory_line)
         };
-        for placement in &placements {
+        for placement in placements.iter().filter(|p| p.end.is_none()) {
             self.names.reserve(&placement.name, placement.address)
                 .map_err(|error| diagnostic(placement, error))?;
         }
         let entry = self.load(&path)?;
+        let mut layouts = Vec::new();
         for placement in &placements {
             let module = self.seen.get(&placement.file).map(|&id| &self.modules[id]);
-            if !module.is_some_and(|module| placement.exists_in(&module.program)) {
+            if let Some(end) = placement.end {
+                let module_id = self.seen.get(&placement.file).copied().filter(|&id| {
+                    placement.is_vector_definition(&self.modules[id].program)
+                }).ok_or_else(|| diagnostic(placement, "expected a file-scope vector assignment".into()))?;
+                let binding = placements.iter().find(|p| p.end.is_none() && p.file == placement.file
+                    && p.source_line == placement.source_line && p.name == placement.name)
+                    .ok_or_else(|| diagnostic(placement, "vector body requires a binding address on the same line".into()))?;
+                layouts.push(memory::Layout { module: module_id, line: placement.source_line,
+                    name_slot: binding.address, binding: binding.address, start: placement.address, end });
+            } else if !module.is_some_and(|module| placement.exists_in(&module.program)) {
                 return Err(diagnostic(placement, format!(
                     "no definition of {:?} at {}:{}",
                     placement.name, placement.file.display(), placement.source_line,
                 )));
             }
         }
-        Ok((entry, placements))
+        self.configure_memory(&layouts).map_err(|error| format!("{}: {error}", config.display()))?;
+        Ok((entry, placements, layouts))
+    }
+
+    fn configure_memory(&mut self, layouts: &[memory::Layout]) -> Result<()> {
+        self.arena = memory::Arena::new(layouts)?;
+        for &layout in layouts {
+            let module = &mut self.modules[layout.module];
+            module.memory_bindings.insert(layout.name_slot, layout.binding);
+            module.memory_layouts.insert(layout.line, layout);
+        }
+        Ok(())
     }
 
     fn load(&mut self, path: &Path) -> Result<ModuleId> {
@@ -316,7 +347,8 @@ impl Vm {
         let i = self.modules.len();
         self.modules.push(Module {
             path, dependencies: imports, imported_names, exports, program,
-            globals: Bindings::default(), operators, functions, special: HashMap::new(),
+            globals: Bindings::default(), memory_bindings: HashMap::new(), memory_layouts: HashMap::new(),
+            operators, functions, special: HashMap::new(),
         });
         Ok(i)
     }
@@ -488,8 +520,52 @@ impl Vm {
 
     fn vector(&mut self, data: Entries) -> Value {
         let id = self.vectors.len();
-        self.vectors.push(data);
+        self.vectors.push(Vector::General(data));
         Value::Vec(id)
+    }
+
+    fn placed_vector(&mut self, layout: memory::Layout, data: Entries) -> Result<Value> {
+        if !self.arena.place(layout, &data)? { return Ok(self.vector(data)); }
+        let id = self.vectors.len();
+        self.vectors.push(Vector::Placed(layout.start));
+        Ok(Value::Vec(id))
+    }
+
+    fn vector_entries(&self, id: usize) -> Cow<'_, [(Option<String>, Value)]> {
+        match &self.vectors[id] {
+            Vector::General(entries) => Cow::Borrowed(entries),
+            Vector::Placed(start) => Cow::Owned((0..self.arena.get(*start) as usize)
+                .map(|index| (None, self.arena.element(*start, index))).collect()),
+        }
+    }
+
+    fn vector_element(&self, id: usize, index: &Index) -> Result<Value> {
+        match &self.vectors[id] {
+            Vector::General(entries) => element(entries, index).cloned(),
+            Vector::Placed(start) => match index {
+                Index::Offset(index) => {
+                    let index = normalize_index(*index, self.arena.get(*start) as usize)?;
+                    Ok(self.arena.element(*start, index))
+                }
+                Index::Key(name) => Err(format!("unknown key {name:?}")),
+            },
+        }
+    }
+
+    fn general_vector_mut(&mut self, id: usize) -> &mut Entries {
+        if let Vector::Placed(start) = self.vectors[id] {
+            self.vectors[id] = Vector::General(self.vector_entries(id).into_owned());
+            self.arena.release(start);
+        }
+        let Vector::General(entries) = &mut self.vectors[id] else { unreachable!() };
+        entries
+    }
+
+    fn vector_len(&self, id: usize) -> usize {
+        match &self.vectors[id] {
+            Vector::General(entries) => entries.len(),
+            Vector::Placed(start) => self.arena.get(*start) as usize,
+        }
     }
 
     fn literal(&mut self, expr: &Expr) -> Result<Value> {
@@ -511,6 +587,10 @@ impl Vm {
 
     fn lookup_local(&self, module: ModuleId, name: &Symbol, exported_only: bool) -> Option<Value> {
         let m = &self.modules[module];
+        if let Some(&address) = m.memory_bindings.get(&name.slot) {
+            let stored = self.arena.get(address);
+            if stored != 0 { return Some(Value::Vec((stored - 1) as usize)); }
+        }
         m.globals.get(name.slot).cloned()
             .or_else(|| (!m.overloads(name.slot).is_empty()).then(|| Value::Call(Callable::Function(module, name.slot, exported_only))))
             .or_else(|| self.class_local(module, &name.text, exported_only).map(|id| Value::Call(Callable::Class(id))))
@@ -594,7 +674,15 @@ impl Vm {
             Kind::Set(target, op, expression, _) => {
                 let location = self.location(frame, target)?;
                 let old = if op == "=" { None } else { Some(self.read_location(frame, &location)?) };
-                let value = self.value(frame, expression)?;
+                let layout = frame.local.is_none().then(|| self.modules[frame.module].memory_layouts
+                    .get(&stmt.line).copied()).flatten();
+                let value = match (layout, expression) {
+                    (Some(layout), Expr::Vec(items)) => {
+                        let data = self.eval_entries(frame, items)?;
+                        self.placed_vector(layout, data)?
+                    }
+                    _ => self.value(frame, expression)?,
+                };
                 let value = if let Some(old) = old {
                     let op = &op[..1];
                     self.binary(frame, op, self.names.slot(op), old, value)?
@@ -621,7 +709,7 @@ impl Vm {
                     }
                 }
                 let values: Vec<Value> = match self.value(frame, expression)? {
-                    Value::Vec(id) => self.vectors[id].iter().map(|(_, value)| value.clone()).collect(),
+                    Value::Vec(id) => self.vector_entries(id).iter().map(|(_, value)| value.clone()).collect(),
                     Value::Str(s) => s.chars().map(|ch| Value::string(ch.to_string())).collect(),
                     _ => return Err("for needs a vec or str".into()),
                 };
@@ -673,7 +761,7 @@ impl Vm {
         match location {
             Location::Name(name) => self.lookup(frame, name),
             Location::Field(id, name) => self.read_field(frame, *id, name),
-            Location::Element(id, index) => element(&self.vectors[*id], index).cloned(),
+            Location::Element(id, index) => self.vector_element(*id, index),
         }
     }
 
@@ -688,6 +776,15 @@ impl Vm {
                     self.check_variable_name(frame.module, &name.text)?;
                 }
                 if name.builtin { return Err(format!("{:?} is reserved by a built-in function", name.text)); }
+                if frame.local.is_none() {
+                    if let Some(&address) = self.modules[frame.module].memory_bindings.get(&name.slot) {
+                        if let Value::Vec(id) = value {
+                            self.arena.set(address, id as u64 + 1);
+                            return Ok(());
+                        }
+                        self.arena.set(address, 0);
+                    }
+                }
                 frame.local.as_mut().unwrap_or(&mut self.modules[frame.module].globals).set(name.slot, value);
             }
             Location::Field(id, name) => {
@@ -697,13 +794,14 @@ impl Vm {
                 *slot = Some(value);
             }
             Location::Element(id, Index::Offset(index)) => {
-                let items = &mut self.vectors[id];
-                let index = normalize_index(index, items.len())?;
-                let entry = &mut items[index];
-                entry.1 = value;
+                let index = normalize_index(index, self.vector_len(id))?;
+                if let Vector::Placed(start) = self.vectors[id] {
+                    if self.arena.set_element(start, index, &value) { return Ok(()); }
+                }
+                self.general_vector_mut(id)[index].1 = value;
             }
             Location::Element(id, Index::Key(name)) => {
-                let items = &mut self.vectors[id];
+                let items = self.general_vector_mut(id);
                 if let Some((_, previous)) = items.iter_mut().find(|(key, _)| key.as_deref() == Some(&name)) {
                     *previous = value;
                 } else { items.push((Some(name), value)); }
@@ -730,7 +828,7 @@ impl Vm {
                 }
                 (None, Expr::Expand(expr)) => {
                     let entries = match self.value(frame, expr)? {
-                        Value::Vec(id) => self.vectors[id].clone(),
+                        Value::Vec(id) => self.vector_entries(id).into_owned(),
                         Value::Str(s) => s.chars().map(|c| (None, Value::string(c.to_string()))).collect(),
                         _ => return Err("expansion needs a vec or str".into()),
                     };
@@ -767,8 +865,9 @@ impl Vm {
                     let (first, last) = self.bounds(frame, first, last)?;
                     return match base {
                         Value::Vec(id) => {
-                            let range = slice_range(first, last, self.vectors[id].len())?;
-                            Ok(self.vector(self.vectors[id][range].to_vec()))
+                            let range = slice_range(first, last, self.vector_len(id))?;
+                            let entries = self.vector_entries(id)[range].to_vec();
+                            Ok(self.vector(entries))
                         }
                         Value::Str(s) => {
                             let range = slice_range(first, last, s.chars().count())?;
@@ -779,7 +878,7 @@ impl Vm {
                 }
                 let index = Index::from(self.value(frame, index)?)?;
                 match (base, index) {
-                    (Value::Vec(id), index) => element(&self.vectors[id], &index).cloned(),
+                    (Value::Vec(id), index) => self.vector_element(id, &index),
                     (Value::Str(s), Index::Offset(index)) => {
                         let offset = normalize_index(index, s.chars().count())?;
                         Ok(Value::string(s.chars().nth(offset).ok_or("index out of range")?.to_string()))
@@ -869,7 +968,7 @@ impl Vm {
                 return Ok(Value::string(value));
             }
             ("*", Value::Call(_), Value::Vec(id)) => {
-                return self.call(frame, left, self.vectors[*id].clone());
+                return self.call(frame, left, self.vector_entries(*id).into_owned());
             }
             _ => {}
         }
@@ -966,7 +1065,7 @@ impl Vm {
             Value::Str(value) => value.to_string(),
             Value::Vec(id) => {
                 if !active.insert(*id) { return "[…]".into(); }
-                let elements = self.vectors[*id].iter().map(|(key, element)| {
+                let elements = self.vector_entries(*id).iter().map(|(key, element)| {
                     let text = self.render(element, active, true);
                     key.as_ref().map_or(text.clone(), |key| format!("{key:?}: {text}"))
                 }).collect::<Vec<_>>().join(", ");
@@ -1003,9 +1102,9 @@ impl Vm {
                 }
                 Ok(Value::Void)
             }
-            ("count", [Value::Vec(id)]) => Ok(Value::Int(self.vectors[*id].len() as i64)),
+            ("count", [Value::Vec(id)]) => Ok(Value::Int(self.vector_len(*id) as i64)),
             ("count", [Value::Str(s)]) => Ok(Value::Int(s.chars().count() as i64)),
-            ("veccopy", [Value::Vec(id)]) => Ok(self.vector(self.vectors[*id].clone())),
+            ("veccopy", [Value::Vec(id)]) => Ok(self.vector(self.vector_entries(*id).into_owned())),
             ("objcopy", [Value::Obj(id)]) => {
                 let original = &self.objects[*id];
                 let object = Instance { class: original.class, fields: original.fields.clone() };

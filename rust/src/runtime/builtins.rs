@@ -66,7 +66,8 @@ impl Vm {
                 Ok(self.vector(s.split(sep.as_ref()).map(|item| (None, Value::Str(item.into()))).collect()))
             }
             ("join", [Value::Vec(id), Value::Str(sep)]) => {
-                let values = self.vectors[*id].iter().map(|(_, value)| match value {
+                let entries = self.vector_entries(*id);
+                let values = entries.iter().map(|(_, value)| match value {
                     Value::Str(s) => Ok(s.as_ref()),
                     _ => Err("join expects a vector of strings"),
                 }).collect::<std::result::Result<Vec<_>, _>>()?;
@@ -79,17 +80,18 @@ impl Vm {
             ("endswith", [Value::Str(s), Value::Str(t)]) => Ok(Value::Bool(s.ends_with(t.as_ref()))),
             ("sum", [Value::Vec(id)]) => {
                 let mut total = Value::Int(0);
-                for (_, value) in &self.vectors[*id] {
+                for (_, value) in self.vector_entries(*id).iter() {
                     total = numeric_binary("+", &total, value).ok_or("sum expects numbers")??;
                 }
                 Ok(total)
             }
             ("reverse", [Value::Vec(id)]) => {
-                Ok(self.vector(self.vectors[*id].iter().rev().cloned().collect()))
+                let entries = self.vector_entries(*id).iter().rev().cloned().collect();
+                Ok(self.vector(entries))
             }
             ("reverse", [Value::Str(s)]) => Ok(Value::string(s.chars().rev().collect())),
             ("set", [Value::Vec(id), index, value]) => {
-                let mut data = self.vectors[*id].clone();
+                let mut data = self.vector_entries(*id).into_owned();
                 match Index::from(index.clone())? {
                     Index::Offset(n) => {
                         let offset = normalize_index(n, data.len())?;
@@ -109,7 +111,7 @@ impl Vm {
                 Ok(Value::string(s.chars().enumerate().map(|(i, c)| if i == offset { new } else { c }).collect()))
             }
             ("append", [Value::Vec(id), value]) => {
-                let mut data = self.vectors[*id].clone();
+                let mut data = self.vector_entries(*id).into_owned();
                 data.push((None, value.clone()));
                 Ok(self.vector(data))
             }
@@ -171,7 +173,7 @@ impl Vm {
             Value::Call(_) => false,
             Value::Vec(id) => {
                 if !visiting.insert(*id) { return true; }
-                let valid = self.vectors[*id].iter().all(|(_, v)| self.can_convert(v, visiting));
+                let valid = self.vector_entries(*id).iter().all(|(_, v)| self.can_convert(v, visiting));
                 visiting.remove(id);
                 valid
             }
@@ -181,7 +183,8 @@ impl Vm {
 
     fn rank(&mut self, frame: &Frame, name: &str, target: &Value, key: Option<Value>) -> Result<Value> {
         if let ("min" | "max", None, Value::Vec(id)) = (name, &key, target) {
-            let mut values = self.vectors[*id].iter().map(|(_, value)| value);
+            let entries = self.vector_entries(*id);
+            let mut values = entries.iter().map(|(_, value)| value);
             let mut best = values.next().ok_or("cannot select from an empty sequence")?;
             let kind = best.kind();
             if !matches!(kind, "num" | "str") {
@@ -200,7 +203,7 @@ impl Vm {
 
         let str_input = matches!(target, Value::Str(_));
         let values: Entries = match target {
-            Value::Vec(id) => self.vectors[*id].clone(),
+            Value::Vec(id) => self.vector_entries(*id).into_owned(),
             Value::Str(s) => s.chars().map(|c| (None, Value::string(c.to_string()))).collect(),
             _ => return Err("expected vec or str".into()),
         };
