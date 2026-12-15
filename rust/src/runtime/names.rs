@@ -3,13 +3,25 @@ use super::*;
 #[derive(Default)]
 pub(super) struct Names {
     slots: HashMap<String, usize>,
-    texts: Vec<String>,
+    texts: HashMap<usize, String>,
+    next: usize,
 }
 
 impl Names {
     pub(super) fn slot(&self, name: &str) -> Option<usize> { self.slots.get(name).copied() }
 
-    pub(super) fn text(&self, slot: usize) -> &str { &self.texts[slot] }
+    pub(super) fn text(&self, slot: usize) -> &str { &self.texts[&slot] }
+
+    pub(super) fn reserve(&mut self, name: &str, slot: usize) -> Result<()> {
+        if self.slot(name).is_some_and(|previous| previous != slot) {
+            return Err(format!("{name:?} already has a different memory slot"));
+        }
+        if self.texts.get(&slot).is_some_and(|previous| previous != name) {
+            return Err(format!("memory slot {slot:#x} is already assigned to {:?}", self.text(slot)));
+        }
+        self.insert(name, slot);
+        Ok(())
+    }
 
     pub(super) fn prepare(&mut self, program: &mut Program) {
         self.block(&mut program.body);
@@ -25,10 +37,16 @@ impl Names {
 
     pub(super) fn intern(&mut self, name: &str) -> usize {
         if let Some(slot) = self.slot(name) { return slot; }
-        let slot = self.texts.len();
-        self.texts.push(name.into());
-        self.slots.insert(name.into(), slot);
+        while self.texts.contains_key(&self.next) { self.next += 1; }
+        let slot = self.next;
+        self.insert(name, slot);
+        self.next += 1;
         slot
+    }
+
+    fn insert(&mut self, name: &str, slot: usize) {
+        self.texts.insert(slot, name.into());
+        self.slots.insert(name.into(), slot);
     }
 
     fn symbol(&mut self, name: &mut Symbol) {
@@ -89,28 +107,61 @@ impl Names {
 
 // Empty slots fall through to the outer scope until an assignment actually
 // executes. Function frames have their own slots, including on recursive calls.
-#[derive(Default)]
-pub(super) struct Bindings {
-    dense: Vec<Option<Value>>,
-    sparse: HashMap<usize, Value>,
+pub(super) struct Slots<T> {
+    dense: Vec<Option<T>>,
+    sparse: HashMap<usize, T>,
+}
+
+pub(super) type Bindings = Slots<Value>;
+
+impl<T> Default for Slots<T> {
+    fn default() -> Self { Self { dense: Vec::new(), sparse: HashMap::new() } }
 }
 
 // A new frame should stay small even when its first parameter is assigned a
 // high slot number by a project with many distinct names.
 const DENSE_LIMIT: usize = 64;
 
-impl Bindings {
-    pub(super) fn get(&self, slot: usize) -> Option<&Value> {
+impl<T> Slots<T> {
+    pub(super) fn get(&self, slot: usize) -> Option<&T> {
         if slot >= DENSE_LIMIT { return self.sparse.get(&slot); }
         self.dense.get(slot)?.as_ref()
     }
 
-    pub(super) fn set(&mut self, slot: usize, value: Value) {
+    pub(super) fn set(&mut self, slot: usize, value: T) {
         if slot >= DENSE_LIMIT {
             self.sparse.insert(slot, value);
         } else {
             if self.dense.len() <= slot { self.dense.resize_with(slot + 1, || None); }
             self.dense[slot] = Some(value);
         }
+    }
+
+    pub(super) fn get_or_insert(&mut self, slot: usize, default: impl FnOnce() -> T) -> &mut T {
+        if slot >= DENSE_LIMIT {
+            self.sparse.entry(slot).or_insert_with(default)
+        } else {
+            if self.dense.len() <= slot { self.dense.resize_with(slot + 1, || None); }
+            self.dense[slot].get_or_insert_with(default)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reserves_exact_slots_and_skips_them_when_assigning_other_names() {
+        let mut names = Names::default();
+        names.reserve("total", 1).unwrap();
+        names.reserve("double", 0x4000_1020).unwrap();
+        assert_eq!(names.intern("first"), 0);
+        assert_eq!(names.intern("total"), 1);
+        assert_eq!(names.intern("second"), 2);
+        assert_eq!(names.intern("double"), 0x4000_1020);
+        assert_eq!(names.text(0x4000_1020), "double");
+        assert!(names.reserve("other", 1).is_err());
+        assert!(names.reserve("total", 3).is_err());
     }
 }

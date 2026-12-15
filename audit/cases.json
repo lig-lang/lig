@@ -676,5 +676,37 @@
     "status": 1,
     "diagnostic": "ordering keys must be all num or all str",
     "source": "builtins/min-max-mixed-vector.lig"
+  },
+  {
+    "name": "memory slots for a variable, an imported function, and an imported operator",
+    "out": "3\n1.5\n7\n",
+    "source": "memory/placements/main.lig",
+    "fixtures": [
+      {
+        "source": "memory/placements/ops.lig",
+        "name": "ops.lig"
+      },
+      {
+        "source": "memory/placements/MEMORY.lig",
+        "name": "MEMORY.lig"
+      }
+    ]
+  },
+  {
+    "name": "memory slot declaration must match the source line",
+    "out": "",
+    "status": 1,
+    "diagnostic": "no definition of \"total\"",
+    "source": "memory/placements/main.lig",
+    "fixtures": [
+      {
+        "source": "memory/placements/ops.lig",
+        "name": "ops.lig"
+      },
+      {
+        "source": "memory/placements/wrong-line.lig",
+        "name": "MEMORY.lig"
+      }
+    ]
   }
 ]
