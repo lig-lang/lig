@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 enum { INTEGER = 1, BOOLEAN = 2, TEXT = 3, VECTOR = 4, REAL = 5, CALLABLE = 7 };
 
@@ -273,7 +274,7 @@ static int valid_utf8(const unsigned char *bytes, size_t length) {
     return 1;
 }
 
-Value lig_native_readfile(const Text *path) {
+static Value read_text_file(const Text *path, int lines) {
     if (memchr(path->bytes, 0, path->length))
         return io_error(EINVAL);
     FILE *file = fopen((const char *)path->bytes, "rb");
@@ -316,19 +317,55 @@ Value lig_native_readfile(const Text *path) {
     }
     text->length = output;
     text->bytes[output] = 0;
-    return io_result(1, (Value){(uintptr_t)text, TEXT});
+    if (!lines)
+        return io_result(1, (Value){(uintptr_t)text, TEXT});
+
+    Vector *result = new_vector(0);
+    size_t start = 0;
+    for (size_t i = 0; i < output; ++i)
+        if (text->bytes[i] == '\n') {
+            push_entry(result, NULL, text_value(text->bytes + start, i - start));
+            start = i + 1;
+        }
+    if (start < output)
+        push_entry(result, NULL, text_value(text->bytes + start, output - start));
+    free(text);
+    return io_result(1, vector_value(result));
 }
 
-Value lig_native_writefile(const Text *path, const Text *text) {
+Value lig_native_readfile(const Text *path) {
+    return read_text_file(path, 0);
+}
+
+Value lig_native_readlines(const Text *path) {
+    return read_text_file(path, 1);
+}
+
+Value lig_native_exists(const Text *path) {
+    struct stat info;
+    int exists = !memchr(path->bytes, 0, path->length) &&
+        stat((const char *)path->bytes, &info) == 0 && S_ISREG(info.st_mode);
+    return (Value){exists, BOOLEAN};
+}
+
+static Value write_text_file(const Text *path, const Text *text, const char *mode) {
     if (memchr(path->bytes, 0, path->length))
         return io_error(EINVAL);
-    FILE *file = fopen((const char *)path->bytes, "wb");
+    FILE *file = fopen((const char *)path->bytes, mode);
     if (!file)
         return io_error(errno);
-    int error = fwrite(text->bytes, 1, text->length, file) == text->length ? 0 : errno;
+    int error = fwrite(text->bytes, 1, text->length, file) == text->length ? 0 : (errno ? errno : EIO);
     if (fclose(file) != 0 && !error)
         error = errno;
     return error ? io_error(error) : io_result(1, (Value){1, BOOLEAN});
+}
+
+Value lig_native_writefile(const Text *path, const Text *text) {
+    return write_text_file(path, text, "wb");
+}
+
+Value lig_native_appendfile(const Text *path, const Text *text) {
+    return write_text_file(path, text, "ab");
 }
 
 Value lig_native_args(size_t count, char **arguments) {
@@ -568,7 +605,27 @@ static int64_t integer_power(int64_t base, uint64_t exponent) {
     return result;
 }
 
+static Value call_value(Value target, const Vector *args);
+
+static Value repeat_text(const Text *text, int64_t count) {
+    if (count < 0)
+        fail("invalid repetition count");
+    if (text->length != 0 && (uint64_t)count > (SIZE_MAX - sizeof(Text) - 1) / text->length)
+        fail("result too large");
+    Text *result = new_text(text->length * (size_t)count);
+    if (text->length != 0)
+        for (size_t i = 0; i < (size_t)count; ++i)
+            memcpy(result->bytes + i * text->length, text->bytes, text->length);
+    return (Value){(uintptr_t)result, TEXT};
+}
+
 Value lig_native_arithmetic(Value left, Value right, int operation) {
+    if (operation == '*') {
+        if (left.tag == CALLABLE && right.tag == VECTOR)
+            return call_value(left, (const Vector *)right.payload);
+        if (left.tag == TEXT && right.tag == INTEGER)
+            return repeat_text((const Text *)left.payload, (int64_t)right.payload);
+    }
     if (left.tag == INTEGER && right.tag == INTEGER && operation != '/') {
         int64_t a = (int64_t)left.payload;
         int64_t b = (int64_t)right.payload;
@@ -682,7 +739,7 @@ static int bind_arguments(const Signature *signature, const Vector *args, Value 
     return 1;
 }
 
-Value lig_native_call(Value target, Vector *args) {
+static Value call_value(Value target, const Vector *args) {
     if (target.tag != CALLABLE)
         fail("value is not callable");
     const Callable *callable = (const Callable *)target.payload;
@@ -716,6 +773,11 @@ Value lig_native_call(Value target, Vector *args) {
 
     Value result = body(bound ? bound : args->items);
     free(bound);
+    return result;
+}
+
+Value lig_native_call(Value target, Vector *args) {
+    Value result = call_value(target, args);
     free(args->items);
     free(args->keys);
     free(args);

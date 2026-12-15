@@ -414,10 +414,8 @@ function statement(vec, num, vec) as (cursor, indent, parser)
         value = expression(cursor, 1)
         done(cursor)
         return ["set_index", row, target[1], target[2], op, value]
-    if target[0] == "call"
-        done(cursor)
-        return ["call_stmt", row, target[1], target[2]]
-    fail(row, "unsupported statement starting with " + first)
+    done(cursor)
+    return ["expr_stmt", row, target]
 
 function import_path(vec) as (cursor)
     file = take(cursor)

@@ -104,6 +104,15 @@ function write_name(vec, str) as (context, name)
 function require_tag(num) as (tag)
     return "    cmpq $" + tostr(tag) + ", %rdx\n    jne .Ltype\n"
 
+function require_value()
+    return "    testq %rdx, %rdx\n    je .Lvoid\n"
+
+function assignment_arithmetic(str, vec) as (op, state)
+    code = arithmetic(op, state)
+    if op == "*"
+        code += require_value()
+    return code
+
 function arithmetic(str, vec) as (op, state)
     operation = "    movl $'" + op + "', %r10d\n    call .Larithmetic\n"
     if op != "+"
@@ -136,7 +145,7 @@ function find_function(vec, str) as (functions, name)
     return -1
 
 function builtin_names()
-    return [["args"], ["print", "count", "warn", "exit", "floor", "tostr", "readfile", "tonum", "cantonum", "veccopy", "ceil", "round", "abs", "sqrt"], ["append", "contains", "startswith", "endswith", "writefile", "split", "join"]]
+    return [["args"], ["print", "count", "warn", "exit", "floor", "tostr", "readfile", "readlines", "exists", "tonum", "cantonum", "veccopy", "ceil", "round", "abs", "sqrt"], ["append", "contains", "startswith", "endswith", "writefile", "appendfile", "split", "join"]]
 
 function builtin_arity(str) as (name)
     lists = builtin_names()
@@ -165,7 +174,7 @@ function emit_call(vec, vec, vec, bool) as (context, target, args, need_value)
     code += emit_entries(context, args)
     code += "    movq %rax, %rdx\n    popq %rdi\n    popq %rsi\n    call lig_native_call@PLT\n"
     if need_value
-        code += "    testq %rdx, %rdx\n    je .Lvoid\n"
+        code += require_value()
     return code
 
 function emit_vector_entry(vec, vec) as (context, entry)
@@ -185,6 +194,9 @@ function emit_vector_entry(vec, vec) as (context, entry)
     return code + "    movq (%rsp), %rdi\n    movq %rdx, %rcx\n    movq %rax, %rdx\n    call lig_native_literal_entry@PLT\n"
 
 function emit_expr(vec, vec) as (context, expr)
+    return emit_expression(context, expr, true)
+
+function emit_expression(vec, vec, bool) as (context, expr, need_value)
     kind = expr[0]
     if kind == "name"
         return read_name(context, expr[1])
@@ -219,7 +231,7 @@ function emit_expr(vec, vec) as (context, expr)
             return "    movq $1, %rax\n    movq $2, %rdx\n"
         return "    xorq %rax, %rax\n    movq $2, %rdx\n"
     if kind == "call"
-        return emit_call(context, expr[1], expr[2], true)
+        return emit_call(context, expr[1], expr[2], need_value)
     if kind == "unary"
         code = emit_expr(context, expr[2])
         if expr[1] == "not"
@@ -245,7 +257,10 @@ function emit_expr(vec, vec) as (context, expr)
     code += "    pushq %rdx\n    pushq %rax\n" + emit_expr(context, expr[3])
     code += "    popq %r8\n    popq %r9\n"
     if op == "+" or op == "-" or op == "*" or op == "/" or op == "%" or op == "^"
-        return code + arithmetic(op, context[0])
+        code += arithmetic(op, context[0])
+        if need_value and op == "*"
+            code += require_value()
+        return code
     fail(0, "unknown binary operator " + op)
 
 function emit_for(vec, vec) as (context, stmt)
@@ -272,9 +287,9 @@ function emit_statement(vec, vec) as (context, stmt)
     if kind == "set"
         if stmt[3] == "="
             return emit_expr(context, stmt[4]) + write_name(context, stmt[2])
-        return read_name(context, stmt[2]) + "    pushq %rdx\n    pushq %rax\n" + emit_expr(context, stmt[4]) + "    popq %r8\n    popq %r9\n" + arithmetic(stmt[3][0], context[0]) + write_name(context, stmt[2])
-    if kind == "call_stmt"
-        return emit_call(context, stmt[2], stmt[3], false)
+        return read_name(context, stmt[2]) + "    pushq %rdx\n    pushq %rax\n" + emit_expr(context, stmt[4]) + "    popq %r8\n    popq %r9\n" + assignment_arithmetic(stmt[3][0], context[0]) + write_name(context, stmt[2])
+    if kind == "expr_stmt"
+        return emit_expression(context, stmt[2], false)
     if kind == "set_index"
         return emit_index_assignment(context, stmt)
     if kind == "return_void"
@@ -305,7 +320,7 @@ function emit_index_assignment(vec, vec) as (context, stmt)
     if stmt[4] != "="
         code += "    movq 16(%rsp), %r8\n    movq 24(%rsp), %r9\n    call .Lget_vec\n"
         code += "    pushq %rdx\n    pushq %rax\n" + emit_expr(context, stmt[5])
-        code += "    popq %r8\n    popq %r9\n" + arithmetic(stmt[4][0], context[0])
+        code += "    popq %r8\n    popq %r9\n" + assignment_arithmetic(stmt[4][0], context[0])
     else
         code += emit_expr(context, stmt[5])
     code += "    movq %rax, %rcx\n    movq %rdx, %r8\n"

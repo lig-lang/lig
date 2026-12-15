@@ -19,6 +19,8 @@ lig_builtin exit, 1
 lig_builtin floor, 1
 lig_builtin tostr, 1
 lig_builtin readfile, 1
+lig_builtin readlines, 1
+lig_builtin exists, 1
 lig_builtin tonum, 1
 lig_builtin cantonum, 1
 lig_builtin veccopy, 1
@@ -31,6 +33,7 @@ lig_builtin contains, 2
 lig_builtin startswith, 2
 lig_builtin endswith, 2
 lig_builtin writefile, 2
+lig_builtin appendfile, 2
 lig_builtin split, 2
 lig_builtin join, 2
 .Lbuiltin_print:
@@ -356,6 +359,16 @@ lig_builtin join, 2
     jne .Lhelper_type
     movq %rax, %rdi
     jmp lig_native_readfile@PLT
+.Lexists:
+    cmpq $3, %rdx
+    jne .Lhelper_type
+    movq %rax, %rdi
+    jmp lig_native_exists@PLT
+.Lreadlines:
+    cmpq $3, %rdx
+    jne .Lhelper_type
+    movq %rax, %rdi
+    jmp lig_native_readlines@PLT
 .Lcantonum:
     cmpq $3, %rdx
     jne .Lhelper_type
@@ -374,6 +387,14 @@ lig_builtin join, 2
     movq %r8, %rdi
     movq %rax, %rsi
     jmp lig_native_writefile@PLT
+.Lappendfile:
+    cmpq $3, %r9
+    jne .Lhelper_type
+    cmpq $3, %rdx
+    jne .Lhelper_type
+    movq %r8, %rdi
+    movq %rax, %rsi
+    jmp lig_native_appendfile@PLT
 .Lsplit:
     cmpq $3, %r9
     jne .Lhelper_type
