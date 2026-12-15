@@ -168,7 +168,9 @@ function primary(vec) as (cursor)
             take(cursor)
         expect(cursor, "]")
         return ["vec", values]
-    if token == "-" or token == "+" or token == "not"
+    if token == "not"
+        return ["unary", token, expression(cursor, 3)]
+    if token == "-" or token == "+"
         next = peek(cursor)
         if token == "-" and next != "" and integer_token(next)
             number = "-" + take(cursor)
