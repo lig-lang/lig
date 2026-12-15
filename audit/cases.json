@@ -713,5 +713,29 @@
     "name": "strings compare by content and keep their value after another binding is reassigned",
     "out": "true\nfalse\nたろ\nfalse\nfalse\n",
     "source": "copies-and-values/string-value-equality.lig"
+  },
+  {
+    "name": "placed vector keeps identity and falls back when its body address is occupied",
+    "out": "[1, 2.5]\n[2, 2.5]\n[9, 2.5]\n[9, \"text\"]\n2\nfalse\n",
+    "source": "memory/vector-body/main.lig",
+    "fixtures": [
+      {
+        "source": "memory/vector-body/MEMORY.lig",
+        "name": "MEMORY.lig"
+      }
+    ]
+  },
+  {
+    "name": "placed numeric vector must fit inside its byte range",
+    "out": "",
+    "status": 1,
+    "diagnostic": "vector body does not fit in its memory range",
+    "source": "memory/vector-body/main.lig",
+    "fixtures": [
+      {
+        "source": "memory/vector-body/too-small.lig",
+        "name": "MEMORY.lig"
+      }
+    ]
   }
 ]
