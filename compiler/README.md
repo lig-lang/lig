@@ -17,7 +17,7 @@ bash audit/native/check.sh ./rust/target/release/lig
 ## 現段階の対象
 
 - 符号付き64ビットの十進整数、真偽値、変数、`print`。
-- UTF-8 文字列リテラル、連結、内容による比較、`count` と表示。
+- NUL を含まない UTF-8 文字列リテラル、連結、内容による比較、`count` と表示。
 - 位置で扱うベクトルのリテラル、添字読み書き、`count` と参照同一性。
 - 整数の `+`、`-`、`*` と対応する複合代入、２項の比較、短絡の `and` / `or`、単項の `not`。
 - `if` / `else`、`loop`、整数範囲を巡回する `for`、`num`・`bool`・`str`・`vec` を引数に取る関数、再帰、`return`。

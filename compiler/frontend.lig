@@ -22,6 +22,8 @@ function string_token(str, num, num) as (text, first, line)
     loop i < count(text)
         c = text[i]
         i += 1
+        if c == "\u{0}"
+            fail(line, "NUL in a string is not supported yet")
         if c == "\""
             return [value, i]
         if c == "\\"
