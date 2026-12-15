@@ -187,6 +187,22 @@ function emit_call(vec, str, vec, bool) as (context, name, args, need_value)
         code += "    testq %rdx, %rdx\n    je .Lvoid\n"
     return code
 
+function emit_vector_entry(vec, vec) as (context, entry)
+    kind = entry[0]
+    code = emit_expr(context, entry[1])
+    if kind == "spread"
+        return code + "    movq (%rsp), %rdi\n    movq %rax, %rsi\n    call lig_native_literal_spread@PLT\n"
+    if kind == "range"
+        code += "    pushq %rdx\n    pushq %rax\n" + emit_expr(context, entry[2])
+        code += "    popq %rsi\n    movq %rdx, %r8\n    popq %rdx\n    movq %rax, %rcx\n"
+        return code + "    movq (%rsp), %rdi\n    call lig_native_literal_range@PLT\n"
+    if kind == "key"
+        code += require_tag(3) + "    pushq $0\n    pushq %rax\n" + emit_expr(context, entry[2])
+        code += "    popq %rsi\n    addq $8, %rsp\n"
+    else
+        code += "    xorl %esi, %esi\n"
+    return code + "    movq (%rsp), %rdi\n    movq %rdx, %rcx\n    movq %rax, %rdx\n    call lig_native_literal_entry@PLT\n"
+
 function emit_expr(vec, vec) as (context, expr)
     kind = expr[0]
     if kind == "name"
@@ -200,16 +216,10 @@ function emit_expr(vec, vec) as (context, expr)
         number = count(state[3])
         state[3] = append(state[3], expr[1])
         return "    leaq .Lstring" + tostr(number) + "(%rip), %rax\n    movq $3, %rdx\n"
-    if kind == "keyed_vec"
+    if kind == "general_vec"
         code = "    movq $" + tostr(count(expr[1])) + ", %rdi\n    call lig_native_literal@PLT\n    pushq %rdx\n    pushq %rax\n"
         for entry in expr[1]
-            if entry[0]
-                code += emit_expr(context, entry[1]) + require_tag(3)
-                code += "    pushq $0\n    pushq %rax\n" + emit_expr(context, entry[2])
-            else
-                code += "    pushq $0\n    pushq $0\n" + emit_expr(context, entry[1])
-            code += "    popq %rsi\n    addq $8, %rsp\n    movq (%rsp), %rdi\n"
-            code += "    movq %rdx, %rcx\n    movq %rax, %rdx\n    call lig_native_literal_entry@PLT\n"
+            code += emit_vector_entry(context, entry)
         return code + "    popq %rax\n    popq %rdx\n"
     if kind == "vec"
         code = ""
@@ -217,10 +227,6 @@ function emit_expr(vec, vec) as (context, expr)
             code += emit_expr(context, item) + "    pushq %rdx\n    pushq %rax\n"
         length = count(expr[1])
         return code + "    movq %rsp, %rdi\n    movq $" + tostr(length) + ", %rsi\n    call .Lmake_vec\n    addq $" + tostr(16 * length) + ", %rsp\n"
-    if kind == "range"
-        code = emit_expr(context, expr[1]) + "    pushq %rdx\n    pushq %rax\n"
-        code += emit_expr(context, expr[2]) + "    popq %r8\n    popq %r9\n"
-        return code + "    call .Lmake_range\n"
     if kind == "get"
         code = emit_expr(context, expr[1]) + "    pushq %rdx\n    pushq %rax\n"
         code += emit_expr(context, expr[2]) + "    popq %r8\n    popq %r9\n"
@@ -241,6 +247,15 @@ function emit_expr(vec, vec) as (context, expr)
         if expr[1] == "not"
             return code + require_tag(2) + "    xorq $1, %rax\n"
         return code + "    movl $'" + expr[1] + "', %ecx\n    call .Lnumeric_unary\n"
+    if kind == "chain"
+        done = label(context[0])
+        code = emit_expr(context, expr[1])
+        for relation in expr[2]
+            code += "    pushq %rdx\n    pushq %rax\n" + emit_expr(context, relation[1])
+            code += "    popq %r8\n    popq %r9\n    pushq %rdx\n    pushq %rax\n"
+            code += compare(relation[0]) + "    popq %rcx\n    popq %r11\n"
+            code += "    testq %rax, %rax\n    je " + done + "\n    movq %rcx, %rax\n    movq %r11, %rdx\n"
+        return code + "    movq $1, %rax\n    movq $2, %rdx\n" + done + ":\n"
     op = expr[1]
     code = emit_expr(context, expr[2])
     if op == "and" or op == "or"
@@ -253,7 +268,7 @@ function emit_expr(vec, vec) as (context, expr)
     code += "    popq %r8\n    popq %r9\n"
     if op == "+" or op == "-" or op == "*" or op == "/" or op == "%" or op == "^"
         return code + arithmetic(op, context[0])
-    return code + compare(op)
+    fail(0, "unknown binary operator " + op)
 
 function emit_for(vec, vec) as (context, stmt)
     row = tostr(stmt[1])

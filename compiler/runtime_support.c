@@ -128,16 +128,16 @@ Value lig_native_vec_from_stack(const Value *items, size_t count) {
     return vector_value(vector);
 }
 
-Value lig_native_vec_range(int64_t first, int64_t last) {
-    if (first > last)
-        return lig_native_literal(0);
-    uint64_t span = (uint64_t)last - (uint64_t)first;
+void lig_native_literal_range(Vector *vector, Value first, Value last) {
+    if (first.tag != INTEGER || last.tag != INTEGER)
+        fail("range endpoints must be integers");
+    if ((int64_t)first.payload > (int64_t)last.payload)
+        return;
+    uint64_t span = last.payload - first.payload;
     if (span >= 10000000)
         fail("range is too large");
-    Vector *vector = new_vector(span + 1);
     for (uint64_t i = 0; i <= span; ++i)
-        push_entry(vector, NULL, (Value){(uint64_t)first + i, INTEGER});
-    return vector_value(vector);
+        push_entry(vector, NULL, (Value){first.payload + i, INTEGER});
 }
 
 static int64_t relative_index(const Vector *vector, int64_t index) {
@@ -317,14 +317,30 @@ Value lig_native_args(size_t count, char **arguments) {
     return vector_value(result);
 }
 
-Value lig_native_text_snapshot(const Text *text) {
-    Vector *result = new_vector(0);
+static void append_characters(Vector *result, const Text *text) {
     for (size_t i = 0; i < text->length;) {
         unsigned char lead = text->bytes[i];
         size_t length = lead < 0x80 ? 1 : lead < 0xe0 ? 2 : lead < 0xf0 ? 3 : 4;
         push_entry(result, NULL, text_value(text->bytes + i, length));
         i += length;
     }
+}
+
+void lig_native_literal_spread(Vector *result, Value value) {
+    if (value.tag == TEXT) {
+        append_characters(result, (const Text *)value.payload);
+        return;
+    }
+    if (value.tag != VECTOR)
+        fail("expansion needs a vec or str");
+    const Vector *source = (const Vector *)value.payload;
+    for (size_t i = 0; i < source->length; ++i)
+        lig_native_literal_entry(result, entry_key(source, i), source->items[i]);
+}
+
+Value lig_native_text_snapshot(const Text *text) {
+    Vector *result = new_vector(0);
+    append_characters(result, text);
     return vector_value(result);
 }
 

@@ -80,35 +80,39 @@ function tokenize(str, num) as (text, line)
         pair = c + next
         if pair == "//"
             return tokens
-        if c == " " or c == "\t" or c == "\r"
-            i += 1
+        if pair == ".." and i + 2 < size and text[i + 2] == "."
+            tokens = append(tokens, "...")
+            i += 3
         else
-            if c == "\""
-                quoted = string_token(text, i, line)
-                tokens = append(tokens, quoted[0])
-                i = quoted[1]
+            if c == " " or c == "\t" or c == "\r"
+                i += 1
             else
-                if digit(c)
-                    end = number_end(text, i)
-                    tokens = append(tokens, text[i .. end - 1])
-                    i = end
+                if c == "\""
+                    quoted = string_token(text, i, line)
+                    tokens = append(tokens, quoted[0])
+                    i = quoted[1]
                 else
-                    if letter(c)
-                        first = i
-                        i += 1
-                        loop i < size and (letter(text[i]) or digit(text[i]))
-                            i += 1
-                        tokens = append(tokens, text[first .. i - 1])
+                    if digit(c)
+                        end = number_end(text, i)
+                        tokens = append(tokens, text[i .. end - 1])
+                        i = end
                     else
-                        if pair == "==" or pair == "!=" or pair == "<=" or pair == ">=" or pair == "+=" or pair == "-=" or pair == "*=" or pair == "/=" or pair == ".."
-                            tokens = append(tokens, pair)
-                            i += 2
-                        else
-                            if contains("()[],:=+-*/%^<>", c)
-                                tokens = append(tokens, c)
+                        if letter(c)
+                            first = i
+                            i += 1
+                            loop i < size and (letter(text[i]) or digit(text[i]))
                                 i += 1
+                            tokens = append(tokens, text[first .. i - 1])
+                        else
+                            if pair == "==" or pair == "!=" or pair == "<=" or pair == ">=" or pair == "+=" or pair == "-=" or pair == "*=" or pair == "/=" or pair == ".."
+                                tokens = append(tokens, pair)
+                                i += 2
                             else
-                                fail(line, "unsupported source character " + c)
+                                if contains("()[],:=+-*/%^<>", c)
+                                    tokens = append(tokens, c)
+                                    i += 1
+                                else
+                                    fail(line, "unsupported source character " + c)
     return tokens
 
 function number_end(str, num) as (text, first)
@@ -212,26 +216,31 @@ function primary(vec) as (cursor)
         return ["bool", token]
     if token == "["
         values = []
-        keyed = false
+        general = false
         loop peek(cursor) != "]"
             value = expression(cursor, 1)
-            if count(values) == 0 and peek(cursor) == ".."
+            if peek(cursor) == ".."
                 take(cursor)
-                last = expression(cursor, 1)
-                expect(cursor, "]")
-                return ["range", value, last]
-            if peek(cursor) == ":"
-                take(cursor)
-                values = append(values, [true, value, expression(cursor, 1)])
-                keyed = true
+                values = append(values, ["range", value, expression(cursor, 1)])
+                general = true
             else
-                values = append(values, [false, value])
+                if peek(cursor) == "..."
+                    take(cursor)
+                    values = append(values, ["spread", value])
+                    general = true
+                else
+                    if peek(cursor) == ":"
+                        take(cursor)
+                        values = append(values, ["key", value, expression(cursor, 1)])
+                        general = true
+                    else
+                        values = append(values, ["item", value])
             if peek(cursor) != ","
                 expect(cursor, "]")
-                return vector_expression(values, keyed)
+                return vector_expression(values, general)
             take(cursor)
         expect(cursor, "]")
-        return vector_expression(values, keyed)
+        return vector_expression(values, general)
     if token == "not"
         return ["unary", token, expression(cursor, 3)]
     if token == "-" or token == "+"
@@ -262,9 +271,9 @@ function primary(vec) as (cursor)
         return ["call", token, callargs]
     return ["name", token]
 
-function vector_expression(vec, bool) as (entries, keyed)
-    if keyed
-        return ["keyed_vec", entries]
+function vector_expression(vec, bool) as (entries, general)
+    if general
+        return ["general_vec", entries]
     values = []
     for entry in entries
         values = append(values, entry[1])
@@ -295,9 +304,14 @@ function expression(vec, num) as (cursor, minimum)
         if symbol == "^"
             next_power = power
         right = expression(cursor, next_power)
-        if power == 3 and precedence(peek(cursor)) == 3
-            fail(cursor[2], "comparison chains are not supported yet")
-        left = ["binary", symbol, left, right]
+        if power == 3
+            chain = [[symbol, right]]
+            loop precedence(peek(cursor)) == 3
+                relation = take(cursor)
+                chain = append(chain, [relation, expression(cursor, 4)])
+            left = ["chain", left, chain]
+        else
+            left = ["binary", symbol, left, right]
         symbol = peek(cursor)
         power = precedence(symbol)
     return left

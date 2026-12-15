@@ -327,14 +327,6 @@
     jmp lig_native_split@PLT
 .Lmake_vec:
     jmp lig_native_vec_from_stack@PLT
-.Lmake_range:
-    cmpq $1, %rdx
-    jne .Lhelper_type
-    cmpq $1, %r9
-    jne .Lhelper_type
-    movq %r8, %rdi
-    movq %rax, %rsi
-    jmp lig_native_vec_range@PLT
 .Literable_snapshot:
     cmpq $4, %rdx
     je .Lveccopy
