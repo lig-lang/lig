@@ -13,7 +13,7 @@ impl Vm {
                     if !self.can_convert(value, &mut HashSet::new()) {
                         return Err("cannot convert a function to str".into());
                     }
-                    return Ok(Value::Str(self.display(value)));
+                    return Ok(Value::string(self.display(value)));
                 }
                 let mut digits = None;
                 let mut separator = None;
@@ -24,18 +24,18 @@ impl Vm {
                         _ => return Err("invalid tostr option".into()),
                     }
                 }
-                return format_number(value, digits, separator.as_deref()).map(Value::Str);
+                return format_number(value, digits, separator.as_deref()).map(Value::string);
             }
             ("pad", [Value::Str(s), Value::Int(n)]) => {
                 let right = match options.as_slice() {
                     [] => false,
-                    [(Some(key), Value::Str(value))] if key == "align" && matches!(value.as_str(), "left" | "right") =>
-                        value == "right",
+                    [(Some(key), Value::Str(value))] if key == "align" && matches!(value.as_ref(), "left" | "right") =>
+                        value.as_ref() == "right",
                     _ => return Err("pad expects align: left or right".into()),
                 };
                 let count = length(*n)?.saturating_sub(s.chars().map(width::width).sum());
                 let padding = " ".repeat(count);
-                return Ok(Value::Str(if right { format!("{padding}{s}") } else { format!("{s}{padding}") }));
+                return Ok(Value::string(if right { format!("{padding}{s}") } else { format!("{s}{padding}") }));
             }
             ("sort" | "min" | "max", [target]) => {
                 let key = match options.as_slice() {
@@ -55,28 +55,28 @@ impl Vm {
                 let parsed = syntax::number(s).and_then(|token| literal_token(&token));
                 if name == "cantonum" { Ok(Value::Bool(parsed.is_ok())) } else { parsed }
             }
-            ("contains", [Value::Str(s), Value::Str(t)]) => Ok(Value::Bool(s.contains(t))),
+            ("contains", [Value::Str(s), Value::Str(t)]) => Ok(Value::Bool(s.contains(t.as_ref()))),
             ("find", [Value::Str(s), Value::Str(t)]) => {
-                let byte = s.find(t).ok_or("text not found")?;
+                let byte = s.find(t.as_ref()).ok_or("text not found")?;
                 Ok(Value::Int(s[..byte].chars().count() as i64))
             }
             ("replace", [Value::Str(s), Value::Str(from), Value::Str(to)]) if !from.is_empty() =>
-                Ok(Value::Str(s.replace(from, to))),
+                Ok(Value::string(s.replace(from.as_ref(), to))),
             ("split", [Value::Str(s), Value::Str(sep)]) if !sep.is_empty() => {
-                Ok(self.vector(s.split(sep).map(|item| (None, Value::Str(item.into()))).collect()))
+                Ok(self.vector(s.split(sep.as_ref()).map(|item| (None, Value::Str(item.into()))).collect()))
             }
             ("join", [Value::Vec(id), Value::Str(sep)]) => {
                 let values = self.vectors[*id].iter().map(|(_, value)| match value {
-                    Value::Str(s) => Ok(s.as_str()),
+                    Value::Str(s) => Ok(s.as_ref()),
                     _ => Err("join expects a vector of strings"),
                 }).collect::<std::result::Result<Vec<_>, _>>()?;
-                Ok(Value::Str(values.join(sep)))
+                Ok(Value::string(values.join(sep)))
             }
-            ("upper", [Value::Str(s)]) => Ok(Value::Str(s.to_uppercase())),
-            ("lower", [Value::Str(s)]) => Ok(Value::Str(s.to_lowercase())),
+            ("upper", [Value::Str(s)]) => Ok(Value::string(s.to_uppercase())),
+            ("lower", [Value::Str(s)]) => Ok(Value::string(s.to_lowercase())),
             ("trim", [Value::Str(s)]) => Ok(Value::Str(s.trim().into())),
-            ("startswith", [Value::Str(s), Value::Str(t)]) => Ok(Value::Bool(s.starts_with(t))),
-            ("endswith", [Value::Str(s), Value::Str(t)]) => Ok(Value::Bool(s.ends_with(t))),
+            ("startswith", [Value::Str(s), Value::Str(t)]) => Ok(Value::Bool(s.starts_with(t.as_ref()))),
+            ("endswith", [Value::Str(s), Value::Str(t)]) => Ok(Value::Bool(s.ends_with(t.as_ref()))),
             ("sum", [Value::Vec(id)]) => {
                 let mut total = Value::Int(0);
                 for (_, value) in &self.vectors[*id] {
@@ -87,7 +87,7 @@ impl Vm {
             ("reverse", [Value::Vec(id)]) => {
                 Ok(self.vector(self.vectors[*id].iter().rev().cloned().collect()))
             }
-            ("reverse", [Value::Str(s)]) => Ok(Value::Str(s.chars().rev().collect())),
+            ("reverse", [Value::Str(s)]) => Ok(Value::string(s.chars().rev().collect())),
             ("set", [Value::Vec(id), index, value]) => {
                 let mut data = self.vectors[*id].clone();
                 match Index::from(index.clone())? {
@@ -106,7 +106,7 @@ impl Vm {
             ("set", [Value::Str(s), Value::Int(index), Value::Str(value)]) if value.chars().count() == 1 => {
                 let offset = normalize_index(*index, s.chars().count())?;
                 let new = value.chars().next().ok_or("expected one character")?;
-                Ok(Value::Str(s.chars().enumerate().map(|(i, c)| if i == offset { new } else { c }).collect()))
+                Ok(Value::string(s.chars().enumerate().map(|(i, c)| if i == offset { new } else { c }).collect()))
             }
             ("append", [Value::Vec(id), value]) => {
                 let mut data = self.vectors[*id].clone();
@@ -114,13 +114,13 @@ impl Vm {
                 Ok(self.vector(data))
             }
             ("append", [Value::Str(s), Value::Str(value)]) if value.chars().count() == 1 => {
-                Ok(Value::Str(format!("{s}{value}")))
+                Ok(Value::string(format!("{s}{value}")))
             }
-            ("exists", [Value::Str(path)]) => Ok(Value::Bool(Path::new(path).is_file())),
+            ("exists", [Value::Str(path)]) => Ok(Value::Bool(Path::new(path.as_ref()).is_file())),
             ("readfile" | "readlines", [Value::Str(path)]) => {
-                let result = fs::read_to_string(path).map(|file| {
+                let result = fs::read_to_string(path.as_ref()).map(|file| {
                     let file = file.strip_prefix('\u{feff}').unwrap_or(&file).replace("\r\n", "\n");
-                    if name == "readfile" { Value::Str(file) }
+                    if name == "readfile" { Value::string(file) }
                     else {
                         let items = file.split_terminator('\n').map(|line| (None, Value::Str(line.into()))).collect();
                         self.vector(items)
@@ -130,9 +130,9 @@ impl Vm {
             }
             ("writefile" | "appendfile", [Value::Str(path), Value::Str(s)]) => {
                 let result = if name == "writefile" {
-                    fs::write(path, s)
+                    fs::write(path.as_ref(), s.as_bytes())
                 } else {
-                    fs::OpenOptions::new().create(true).append(true).open(path)
+                    fs::OpenOptions::new().create(true).append(true).open(path.as_ref())
                         .and_then(|mut file| file.write_all(s.as_bytes()))
                 };
                 Ok(self.io_result(result.map(|_| Value::Bool(true))))
@@ -149,7 +149,7 @@ impl Vm {
                         line.pop();
                         if line.ends_with('\r') { line.pop(); }
                     }
-                    Ok(Value::Str(line))
+                    Ok(Value::string(line))
                 });
                 Ok(self.io_result(input))
             }
@@ -201,7 +201,7 @@ impl Vm {
         let str_input = matches!(target, Value::Str(_));
         let values: Entries = match target {
             Value::Vec(id) => self.vectors[*id].clone(),
-            Value::Str(s) => s.chars().map(|c| (None, Value::Str(c.to_string()))).collect(),
+            Value::Str(s) => s.chars().map(|c| (None, Value::string(c.to_string()))).collect(),
             _ => return Err("expected vec or str".into()),
         };
         let mut ranked: Vec<(Value, (Option<String>, Value))> = Vec::with_capacity(values.len());
@@ -219,11 +219,12 @@ impl Vm {
             ranked.sort_by(|(a, _), (b, _)| rank_cmp(a, b));
             let items: Entries = ranked.into_iter().map(|(_, item)| item).collect();
             if str_input {
-                let value = items.into_iter().map(|(_, v)| match v {
-                    Value::Str(s) => s,
-                    _ => unreachable!("string iteration yields strings"),
-                }).collect();
-                Ok(Value::Str(value))
+                let mut value = String::new();
+                for (_, item) in items {
+                    let Value::Str(character) = item else { unreachable!("string iteration yields strings"); };
+                    value.push_str(&character);
+                }
+                Ok(Value::string(value))
             } else {
                 Ok(self.vector(items))
             }
