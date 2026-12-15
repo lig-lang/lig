@@ -31,7 +31,7 @@ enum Callable {
 enum Value {
     Int(i64),
     Real(f64),
-    Str(String),
+    Str(Rc<str>), // Immutable string contents are shared on assignment.
     Bool(bool),
     Vec(usize),
     Obj(usize),
@@ -40,6 +40,8 @@ enum Value {
 }
 
 impl Value {
+    fn string(text: String) -> Self { Self::Str(Rc::from(text)) }
+
     fn kind(&self) -> &str {
         match self {
             Self::Int(_) | Self::Real(_) => "num",
@@ -113,7 +115,7 @@ impl Index {
     fn from(value: Value) -> Result<Self> {
         match value {
             Value::Int(n) => Ok(Self::Offset(n)),
-            Value::Str(s) => Ok(Self::Key(s)),
+            Value::Str(s) => Ok(Self::Key(s.to_string())),
             _ => Err("index must be an integer or str".into()),
         }
     }
@@ -620,7 +622,7 @@ impl Vm {
                 }
                 let values: Vec<Value> = match self.value(frame, expression)? {
                     Value::Vec(id) => self.vectors[id].iter().map(|(_, value)| value.clone()).collect(),
-                    Value::Str(s) => s.chars().map(|ch| Value::Str(ch.to_string())).collect(),
+                    Value::Str(s) => s.chars().map(|ch| Value::string(ch.to_string())).collect(),
                     _ => return Err("for needs a vec or str".into()),
                 };
                 return self.for_values(frame, name.slot, body, values);
@@ -729,7 +731,7 @@ impl Vm {
                 (None, Expr::Expand(expr)) => {
                     let entries = match self.value(frame, expr)? {
                         Value::Vec(id) => self.vectors[id].clone(),
-                        Value::Str(s) => s.chars().map(|c| (None, Value::Str(c.to_string()))).collect(),
+                        Value::Str(s) => s.chars().map(|c| (None, Value::string(c.to_string()))).collect(),
                         _ => return Err("expansion needs a vec or str".into()),
                     };
                     for (key, value) in entries { insert_literal(&mut data, key, value)?; }
@@ -770,7 +772,7 @@ impl Vm {
                         }
                         Value::Str(s) => {
                             let range = slice_range(first, last, s.chars().count())?;
-                            Ok(Value::Str(s.chars().skip(range.start).take(range.len()).collect()))
+                            Ok(Value::string(s.chars().skip(range.start).take(range.len()).collect()))
                         }
                         _ => Err("a slice needs a vec or str".into()),
                     };
@@ -780,7 +782,7 @@ impl Vm {
                     (Value::Vec(id), index) => element(&self.vectors[id], &index).cloned(),
                     (Value::Str(s), Index::Offset(index)) => {
                         let offset = normalize_index(index, s.chars().count())?;
-                        Ok(Value::Str(s.chars().nth(offset).ok_or("index out of range")?.to_string()))
+                        Ok(Value::string(s.chars().nth(offset).ok_or("index out of range")?.to_string()))
                     }
                     _ => Err("index does not apply to this value".into()),
                 }
@@ -854,7 +856,7 @@ impl Vm {
             if let Some(value) = numeric_binary(name, &left, &right) { return value; }
         }
         match (name, &left, &right) {
-            ("+", Value::Str(a), Value::Str(b)) => return Ok(Value::Str(format!("{a}{b}"))),
+            ("+", Value::Str(a), Value::Str(b)) => return Ok(Value::string(format!("{a}{b}"))),
             ("<" | ">" | "<=" | ">=", Value::Str(a), Value::Str(b)) => return Ok(Value::Bool(compare(name, a.cmp(b)))),
             ("*", Value::Str(s), Value::Int(n)) => {
                 let count = usize::try_from(*n).map_err(|_| "invalid repetition count")?;
@@ -864,7 +866,7 @@ impl Vm {
                 if !s.is_empty() {
                     for _ in 0..count { value.push_str(s); }
                 }
-                return Ok(Value::Str(value));
+                return Ok(Value::string(value));
             }
             ("*", Value::Call(_), Value::Vec(id)) => {
                 return self.call(frame, left, self.vectors[*id].clone());
@@ -961,7 +963,7 @@ impl Vm {
             Value::Real(value) => builtins::format_real(*value),
             Value::Bool(value) => value.to_string(),
             Value::Str(value) if quoted => format!("{value:?}"),
-            Value::Str(value) => value.clone(),
+            Value::Str(value) => value.to_string(),
             Value::Vec(id) => {
                 if !active.insert(*id) { return "[…]".into(); }
                 let elements = self.vectors[*id].iter().map(|(key, element)| {
@@ -983,7 +985,7 @@ impl Vm {
     fn io_result(&mut self, result: io::Result<Value>) -> Value {
         let items = match result {
             Ok(value) => vec![(Some("ok".into()), Value::Bool(true)), (Some("value".into()), value)],
-            Err(err) => vec![(Some("ok".into()), Value::Bool(false)), (Some("reason".into()), Value::Str(builtins::io_reason(&err)))],
+            Err(err) => vec![(Some("ok".into()), Value::Bool(false)), (Some("reason".into()), Value::string(builtins::io_reason(&err)))],
         };
         self.vector(items)
     }
@@ -1012,7 +1014,7 @@ impl Vm {
                 Ok(Value::Obj(next))
             }
             ("args", []) => {
-                let items = self.args.iter().map(|s| (None, Value::Str(s.clone()))).collect();
+                let items = self.args.iter().map(|s| (None, Value::string(s.clone()))).collect();
                 Ok(self.vector(items))
             }
             ("floor" | "ceil" | "round" | "abs" | "sqrt", [v]) if v.numeric().is_some() => {
@@ -1048,13 +1050,13 @@ fn literal_token(token: &Token) -> Result<Value> {
     match token {
         Token::Int(n) => Ok(Value::Int(*n)),
         Token::Real(n) => Ok(Value::Real(*n)),
-        Token::Str(s) => Ok(Value::Str(s.clone())),
+        Token::Str(s) => Ok(Value::string(s.clone())),
         Token::Word(_) | Token::MinimumMagnitude => Err("expected a literal".into()),
     }
 }
 
 fn as_key(value: Value) -> Result<String> {
-    match value { Value::Str(s) => Ok(s), _ => Err("a vector key must be str".into()) }
+    match value { Value::Str(s) => Ok(s.to_string()), _ => Err("a vector key must be str".into()) }
 }
 
 fn insert_literal(data: &mut Entries, name: Option<String>, value: Value) -> Result<()> {
@@ -1130,6 +1132,23 @@ fn equal(a: &Value, b: &Value) -> bool {
         }
         (Value::Call(a), Value::Call(b)) => a == b,
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod value_tests {
+    use super::*;
+
+    #[test]
+    fn string_clones_share_storage_and_equality_compares_content() {
+        let original = Value::string(String::from("taro"));
+        let shared = original.clone();
+        let separate = Value::string(String::from("taro"));
+        let (Value::Str(original_text), Value::Str(shared_text), Value::Str(separate_text)) =
+            (&original, &shared, &separate) else { panic!("expected string values"); };
+        assert!(Rc::ptr_eq(original_text, shared_text));
+        assert!(!Rc::ptr_eq(original_text, separate_text));
+        assert!(equal(&original, &separate));
     }
 }
 

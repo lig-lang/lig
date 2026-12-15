@@ -708,5 +708,10 @@
         "name": "MEMORY.lig"
       }
     ]
+  },
+  {
+    "name": "strings compare by content and keep their value after another binding is reassigned",
+    "out": "true\nfalse\nたろ\nfalse\nfalse\n",
+    "source": "copies-and-values/string-value-equality.lig"
   }
 ]
