@@ -119,7 +119,7 @@ function compare(str, vec) as (op, state)
         scalar = label(state)
         done = label(state)
         code = "    cmpq $3, %rdx\n    jne " + scalar + "\n    cmpq $3, %r9\n    jne " + scalar + "\n"
-        code += "    movq %r8, %rdi\n    movq %rax, %rsi\n    call strcmp@PLT\n    testl %eax, %eax\n    jmp " + done + "\n" + scalar + ":\n"
+        code += "    movq %r8, %rdi\n    movq %rax, %rsi\n    call .Lcompare_text\n    testl %eax, %eax\n    jmp " + done + "\n" + scalar + ":\n"
         return code + "    xorq %r8, %rax\n    xorq %r9, %rdx\n    orq %rdx, %rax\n" + done + ":\n    set" + suffix + " %al\n    movzbq %al, %rax\n    movq $2, %rdx\n"
     if op == "<"
         suffix = "l"
@@ -132,7 +132,7 @@ function compare(str, vec) as (op, state)
     numeric = label(state)
     done = label(state)
     code = "    cmpq $3, %rdx\n    jne " + numeric + "\n    cmpq $3, %r9\n    jne .Ltype\n"
-    code += "    movq %r8, %rdi\n    movq %rax, %rsi\n    call strcmp@PLT\n    testl %eax, %eax\n    jmp " + done + "\n" + numeric + ":\n"
+    code += "    movq %r8, %rdi\n    movq %rax, %rsi\n    call .Lcompare_text\n    testl %eax, %eax\n    jmp " + done + "\n" + numeric + ":\n"
     code += require_tag(1) + "    cmpq $1, %r9\n    jne .Ltype\n    cmpq %rax, %r8\n" + done + ":\n"
     return code + "    set" + suffix + " %al\n    movzbq %al, %rax\n    movq $2, %rdx\n"
 
@@ -372,16 +372,47 @@ function compile_program(vec) as (modules)
             code += global_symbol(moduleid, slot) + ": .zero 16\n"
     code += ".section .rodata\n"
     for i in [0 .. count(state[3]) - 1]
-        code += ".Lstring" + tostr(i) + ": .asciz " + assembly_string(state[3][i]) + "\n"
+        name = ".Lstring" + tostr(i)
+        code += ".p2align 3\n" + name + ": .quad " + name + "_end - " + name + " - 8\n"
+        code += "    .ascii " + assembly_string(state[3][i]) + "\n" + name + "_end: .byte 0\n"
     return code
 
 function assembly_string(str) as (value)
-    value = replace(value, "\\", "\\\\")
-    value = replace(value, "\"", "\\\"")
-    value = replace(value, "\n", "\\n")
-    value = replace(value, "\r", "\\r")
-    value = replace(value, "\t", "\\t")
-    return "\"" + value + "\""
+    encoded = "\""
+    i = 0
+    loop i < count(value)
+        character = value[i]
+        i += 1
+        if character == "\\"
+            escape = value[i]
+            i += 1
+            if escape == "u"
+                scalar = unicode_escape(value, i, 0)
+                encoded += utf8_octal(scalar[0])
+                i = scalar[1]
+            else
+                encoded += "\\" + escape
+        else
+            if character == "\u{0}"
+                encoded += "\\000"
+            else
+                encoded += character
+    return encoded + "\""
+
+function octet(num) as (byte)
+    return "\\" + tostr(floor(byte / 64)) + tostr(floor(byte / 8) % 8) + tostr(byte % 8)
+
+function utf8_octal(num) as (scalar)
+    if scalar < 128
+        return octet(scalar)
+    low = octet(128 + scalar % 64)
+    if scalar < 2048
+        return octet(192 + floor(scalar / 64)) + low
+    middle = octet(128 + floor(scalar / 64) % 64)
+    if scalar < 65536
+        return octet(224 + floor(scalar / 4096)) + middle + low
+    third = octet(128 + floor(scalar / 4096) % 64)
+    return octet(240 + floor(scalar / 262144)) + third + middle + low
 
 function checkio(vec) as (result)
     if not result["ok"]

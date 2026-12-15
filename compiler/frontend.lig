@@ -16,33 +16,56 @@ export function identifier(str) as (name)
             return false
     return true
 
+function hex_value(str) as (character)
+    lowerdigits = "0123456789abcdef"
+    upperdigits = "0123456789ABCDEF"
+    for i in [0 .. 15]
+        if lowerdigits[i] == character or upperdigits[i] == character
+            return i
+    return -1
+
+export function unicode_escape(str, num, num) as (text, open, line)
+    if open >= count(text) or text[open] != "{"
+        fail(line, "expected { after Unicode escape")
+    i = open + 1
+    scalar = 0
+    loop i < count(text) and text[i] != "}"
+        hex = hex_value(text[i])
+        if hex < 0
+            fail(line, "invalid Unicode escape")
+        scalar = scalar * 16 + hex
+        if scalar > 1114111
+            fail(line, "Unicode escape is outside the scalar range")
+        i += 1
+    if i >= count(text) or i == open + 1 or (scalar >= 55296 and scalar <= 57343)
+        fail(line, "invalid Unicode escape")
+    return [scalar, i + 1]
+
 function string_token(str, num, num) as (text, first, line)
     i = first + 1
     value = "@"
     loop i < count(text)
         c = text[i]
         i += 1
-        if c == "\u{0}"
-            fail(line, "NUL in a string is not supported yet")
         if c == "\""
             return [value, i]
+        if c == "\r"
+            fail(line, "unescaped carriage return in string")
         if c == "\\"
             if i >= count(text)
                 fail(line, "unclosed string")
-            c = text[i]
+            escape = text[i]
             i += 1
-            if c == "n"
-                c = "\n"
+            if escape == "u"
+                decoded = unicode_escape(text, i, line)
+                value += "\\u" + text[i .. decoded[1] - 1]
+                i = decoded[1]
             else
-                if c == "r"
-                    c = "\r"
-                else
-                    if c == "t"
-                        c = "\t"
-                    else
-                        if c != "\"" and c != "\\"
-                            fail(line, "unsupported string escape")
-        value += c
+                if not contains("nrt\"\\", escape)
+                    fail(line, "invalid string escape")
+                value += "\\" + escape
+        else
+            value += c
     fail(line, "unclosed string")
 
 function tokenize(str, num) as (text, line)
@@ -348,7 +371,26 @@ function import_path(vec) as (cursor)
     file = take(cursor)
     if not startswith(file, "@") or file == "@"
         fail(cursor[2], "expected a nonempty quoted import path")
-    return file[1 .. count(file) - 1]
+    value = ""
+    i = 1
+    loop i < count(file)
+        c = file[i]
+        i += 1
+        if c == "\\"
+            c = file[i]
+            i += 1
+            if c == "u"
+                fail(cursor[2], "write Unicode import paths as literal UTF-8")
+            if c == "n"
+                c = "\n"
+            if c == "r"
+                c = "\r"
+            if c == "t"
+                c = "\t"
+        if c == "\u{0}"
+            fail(cursor[2], "NUL in import path")
+        value += c
+    return value
 
 function block(vec, num) as (parser, indent)
     statements = []

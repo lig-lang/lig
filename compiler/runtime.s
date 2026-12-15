@@ -11,8 +11,15 @@
     xorl %eax, %eax
     jmp printf@PLT
 .Lprint_string:
-    movq %rax, %rdi
-    jmp puts@PLT
+    subq $8, %rsp
+    movq (%rax), %rdx
+    leaq 8(%rax), %rdi
+    movq $1, %rsi
+    movq stdout(%rip), %rcx
+    call fwrite@PLT
+    addq $8, %rsp
+    movl $10, %edi
+    jmp putchar@PLT
 .Lprint_bool:
     leaq .Lfalse_text(%rip), %rdi
     leaq .Ltrue_text(%rip), %rsi
@@ -28,29 +35,57 @@
     pushq %r14
     movq %r8, %rbx
     movq %rax, %r12
-    movq %rbx, %rdi
-    call strlen@PLT
-    movq %rax, %r13
-    movq %r12, %rdi
-    call strlen@PLT
-    leaq 1(%rax,%r13), %rdi
+    movq (%rbx), %r13
+    movq (%r12), %rax
+    leaq 9(%rax,%r13), %rdi
     call malloc@PLT
     testq %rax, %rax
     je .Lalloc
     movq %rax, %r14
-    movq %rax, %rdi
-    movq %rbx, %rsi
+    movq (%r12), %rax
+    addq %r13, %rax
+    movq %rax, (%r14)
+    movb $0, 8(%r14,%rax)
+    leaq 8(%r14), %rdi
+    leaq 8(%rbx), %rsi
     movq %r13, %rdx
     call memcpy@PLT
-    leaq (%r14,%r13), %rdi
-    movq %r12, %rsi
-    call strcpy@PLT
+    leaq 8(%r14,%r13), %rdi
+    movq (%r12), %rdx
+    leaq 8(%r12), %rsi
+    call memcpy@PLT
     movq %r14, %rax
     movq $3, %rdx
     popq %r14
     popq %r13
     popq %r12
     popq %rbx
+    leave
+    ret
+.Lcompare_text:
+    pushq %rbp
+    movq %rsp, %rbp
+    pushq %r12
+    pushq %r13
+    movq (%rdi), %r12
+    movq (%rsi), %r13
+    movq %r12, %rdx
+    cmpq %r13, %rdx
+    cmovaq %r13, %rdx
+    addq $8, %rdi
+    addq $8, %rsi
+    call memcmp@PLT
+    testl %eax, %eax
+    jne .Lcompare_text_done
+    cmpq %r13, %r12
+    seta %al
+    setb %cl
+    movzbl %al, %eax
+    movzbl %cl, %ecx
+    subl %ecx, %eax
+.Lcompare_text_done:
+    popq %r13
+    popq %r12
     leave
     ret
 .Lmake_vec:
@@ -152,7 +187,7 @@
     pushq %r13
     pushq %r14
     pushq %r15
-    movq %rax, %r12
+    leaq 8(%rax), %r12
     call .Lcount
     movq %rax, %r13
     movq %r13, %rdi
@@ -167,7 +202,7 @@
 .Ltext_snapshot_next:
     testq %r13, %r13
     je .Ltext_snapshot_done
-    movl $5, %edi
+    movl $13, %edi
     call malloc@PLT
     testq %rax, %rax
     je .Lalloc
@@ -183,7 +218,8 @@
     jb .Ltext_snapshot_copy
     movl $4, %ecx
 .Ltext_snapshot_copy:
-    movq %rax, %rdi
+    movq %rcx, (%rax)
+    leaq 8(%rax), %rdi
     movq %r12, %rsi
     rep movsb
     movb $0, (%rdi)
@@ -273,24 +309,26 @@
     movq %r12, %rax
     jmp .Lslice_done
 .Lslice_text:
-    movq %rbx, %rdi
+    leaq 8(%rbx), %rdi
     movq %r12, %rcx
     call .Ltext_position
     movq %rax, %r12
-    movq %rbx, %rdi
+    leaq 8(%rbx), %rdi
     leaq 1(%r13), %rcx
     call .Ltext_position
     subq %r12, %rax
     movq %rax, %r13
-    leaq 1(%rax), %rdi
+    leaq 9(%rax), %rdi
     call malloc@PLT
     testq %rax, %rax
     je .Lalloc
-    movq %rax, %rdi
+    movq %r13, (%rax)
+    leaq 8(%rax), %rdi
     movq %r12, %rsi
     movq %r13, %rdx
     call memcpy@PLT
-    movb $0, (%rax,%r13)
+    subq $8, %rax
+    movb $0, 8(%rax,%r13)
     jmp .Lslice_done
 .Lslice_empty_text:
     leaq .Lempty_text(%rip), %rax
@@ -346,12 +384,14 @@
     je .Lcount_vector
     cmpq $3, %rdx
     jne .Lhelper_type
-    movq %rax, %rcx
+    leaq 8(%rax), %rcx
+    movq (%rax), %r8
+    addq %rcx, %r8
     xorq %rax, %rax
 .Lcount_text:
-    movzbl (%rcx), %esi
-    testl %esi, %esi
+    cmpq %r8, %rcx
     je .Lcount_done
+    movzbl (%rcx), %esi
     andl $192, %esi
     cmpl $128, %esi
     je .Lcount_advance
@@ -407,7 +447,9 @@
     call exit@PLT
     ud2
 .section .rodata
-.Lempty_text: .asciz ""
+.p2align 3
+.Lempty_text: .quad 0
+    .byte 0
 .Linteger: .asciz "%ld\n"
 .Lfalse_text: .asciz "false"
 .Ltrue_text: .asciz "true"

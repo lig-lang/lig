@@ -35,13 +35,13 @@ test "$status" -eq 1
 test ! -e "$work/unsupported"
 grep -q 'unsupported source character' "$work/error"
 printf 'PASS unsupported input is rejected\n'
-printf 'print("a\000b")\n' > "$work/nul.lig"
+printf '%s\n' 'print("\u{d800}")' > "$work/invalid-unicode.lig"
 status=0
-"$root/compiler/build-native.sh" "$lig" "$work/nul.lig" "$work/nul" > "$work/native" 2> "$work/error" || status=$?
+"$root/compiler/build-native.sh" "$lig" "$work/invalid-unicode.lig" "$work/invalid-unicode" > "$work/native" 2> "$work/error" || status=$?
 test "$status" -eq 1
-test ! -e "$work/nul"
-grep -q 'NUL in a string is not supported yet' "$work/error"
-printf 'PASS unsupported NUL is rejected before assembly\n'
+test ! -e "$work/invalid-unicode"
+grep -q 'invalid Unicode escape' "$work/error"
+printf 'PASS surrogate Unicode escape is rejected before assembly\n'
 
 mkdir -- "$work/modules"
 printf 'import "b.lig"\n' > "$work/modules/a.lig"
