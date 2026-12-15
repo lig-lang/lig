@@ -339,6 +339,10 @@ function functions_in(vec) as (body)
     functions = []
     for stmt in body
         if stmt[0] == "function"
+            signature = join(stmt[5], ",")
+            for previous in functions
+                if previous[2] == stmt[2] and join(previous[5], ",") == signature
+                    fail(stmt[1], "duplicate function signature for " + stmt[2])
             functions = append(functions, stmt)
     return functions
 

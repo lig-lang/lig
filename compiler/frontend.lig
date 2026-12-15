@@ -319,13 +319,18 @@ function parameters(vec) as (cursor)
             types = append(types, parameter_type(cursor))
     expect(cursor, ")")
     names = []
-    if count(types) > 0
-        expect(cursor, "as")
+    if peek(cursor) == "as"
+        take(cursor)
         expect(cursor, "(")
-        names = append(names, name_token(cursor))
-        loop peek(cursor) == ","
-            take(cursor)
+        if peek(cursor) != ")"
             names = append(names, name_token(cursor))
+            loop peek(cursor) == ","
+                take(cursor)
+                name = name_token(cursor)
+                for previous in names
+                    if previous == name
+                        fail(cursor[2], "duplicate parameter " + name)
+                names = append(names, name)
         expect(cursor, ")")
     if count(types) != count(names)
         fail(cursor[2], "parameter count does not match the signature")
