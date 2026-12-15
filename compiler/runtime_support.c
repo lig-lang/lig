@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <stdint.h>
+#include <inttypes.h>
 #include <stddef.h>
 #include <float.h>
 #include <math.h>
@@ -639,12 +640,49 @@ int lig_native_compare(Value left, Value right, int ordered) {
     return left.tag != right.tag || left.payload != right.payload;
 }
 
+/* A power of two can have unequal gaps to its neighboring doubles.
+ * The closest decimal may round away while its neighbor rounds back. */
+static int try_neighbor(char *scientific, size_t size, double number) {
+    const char *marker = strchr(scientific, 'e');
+    int exponent = (int)strtol(marker + 1, NULL, 10);
+    uint64_t significand = 0;
+    int digits = 0;
+    for (const char *p = scientific; p < marker; ++p)
+        if (*p >= '0' && *p <= '9') {
+            significand = significand * 10 + (*p - '0');
+            ++digits;
+        }
+    int scale = exponent - digits + 1;
+    const char *sign = number < 0 ? "-" : "";
+    for (int direction = -1; direction <= 1; direction += 2) {
+        if (significand <= 1 && direction < 0)
+            continue;
+        uint64_t neighbor = direction < 0 ? significand - 1 : significand + 1;
+        char candidate[32];
+        snprintf(candidate, sizeof(candidate), "%s%" PRIu64 "e%d", sign, neighbor, scale);
+        if (strtod(candidate, NULL) != number)
+            continue;
+
+        char decimal[DBL_DECIMAL_DIG + 2];
+        int length = snprintf(decimal, sizeof(decimal), "%" PRIu64, neighbor);
+        int normalized = scale + length - 1;
+        while (length > 1 && decimal[length - 1] == '0')
+            decimal[--length] = 0;
+        if (length == 1)
+            snprintf(scientific, size, "%s%ce%d", sign, decimal[0], normalized);
+        else
+            snprintf(scientific, size, "%s%c.%se%d", sign, decimal[0], decimal + 1, normalized);
+        return 1;
+    }
+    return 0;
+}
+
 Value lig_native_format_real(Value value) {
     double number = as_real(value);
     char scientific[32];
     for (int precision = 0; precision < DBL_DECIMAL_DIG; ++precision) {
         snprintf(scientific, sizeof(scientific), "%.*e", precision, number);
-        if (strtod(scientific, NULL) == number)
+        if (strtod(scientific, NULL) == number || try_neighbor(scientific, sizeof(scientific), number))
             break;
     }
 
