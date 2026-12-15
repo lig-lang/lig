@@ -1,0 +1,13 @@
+values = [1, 2, 3]
+for value in values
+    print(value)
+    values[1] = 9
+print(values[1])
+
+for character in "aé🌸"
+    print(character)
+
+series = [3 .. 5]
+print(count(series))
+print(series[-1])
+print(count([2 .. 1]))

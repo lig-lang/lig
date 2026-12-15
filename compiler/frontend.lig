@@ -163,7 +163,13 @@ function primary(vec) as (cursor)
     if token == "["
         values = []
         loop peek(cursor) != "]"
-            values = append(values, expression(cursor, 1))
+            value = expression(cursor, 1)
+            if count(values) == 0 and peek(cursor) == ".."
+                take(cursor)
+                last = expression(cursor, 1)
+                expect(cursor, "]")
+                return ["range", value, last]
+            values = append(values, value)
             if peek(cursor) != ","
                 expect(cursor, "]")
                 return ["vec", values]
@@ -203,8 +209,14 @@ function atom(vec) as (cursor)
     loop peek(cursor) == "["
         take(cursor)
         index = expression(cursor, 1)
-        expect(cursor, "]")
-        value = ["get", value, index]
+        if peek(cursor) == ".."
+            take(cursor)
+            last = expression(cursor, 1)
+            expect(cursor, "]")
+            value = ["slice", value, index, last]
+        else
+            expect(cursor, "]")
+            value = ["get", value, index]
     return value
 
 function expression(vec, num) as (cursor, minimum)
@@ -260,6 +272,22 @@ function nested(vec, num) as (parser, parent)
 function statement(vec, num, vec) as (cursor, indent, parser)
     first = take(cursor)
     row = cursor[2]
+    exported = false
+    if first == "export"
+        if indent != 0
+            fail(row, "export must be at file scope")
+        exported = true
+        first = take(cursor)
+        if first != "function" and (not identifier(first) or peek(cursor) != "=")
+            fail(row, "expected an exported function or variable")
+    if first == "import"
+        if indent != 0 or exported
+            fail(row, "import must be at file scope")
+        file = take(cursor)
+        if not startswith(file, "@") or file == "@"
+            fail(row, "expected a nonempty quoted import path")
+        done(cursor)
+        return ["import", row, file[1 .. count(file) - 1]]
     if first == "if" or first == "loop"
         condition = expression(cursor, 1)
         done(cursor)
@@ -276,20 +304,16 @@ function statement(vec, num, vec) as (cursor, indent, parser)
     if first == "for"
         name = name_token(cursor)
         expect(cursor, "in")
-        expect(cursor, "[")
-        low = expression(cursor, 1)
-        expect(cursor, "..")
-        high = expression(cursor, 1)
-        expect(cursor, "]")
+        values = expression(cursor, 1)
         done(cursor)
-        return ["for", row, name, low, high, nested(parser, indent)]
+        return ["for", row, name, values, nested(parser, indent)]
     if first == "function"
         if indent != 0
             fail(row, "functions must be defined at file scope")
         name = name_token(cursor)
         names = parameters(cursor)
         done(cursor)
-        return ["function", row, name, names[0], nested(parser, indent), names[1]]
+        return ["function", row, name, names[0], nested(parser, indent), names[1], exported]
     if first == "return"
         if peek(cursor) == ""
             return ["return_void", row]
@@ -306,7 +330,7 @@ function statement(vec, num, vec) as (cursor, indent, parser)
         op = take(cursor)
         value = expression(cursor, 1)
         done(cursor)
-        return ["set", row, first, op, value]
+        return ["set", row, first, op, value, exported]
     cursor[1] = 0
     target = expression(cursor, 1)
     if target[0] == "get" and (peek(cursor) == "=" or peek(cursor) == "+=" or peek(cursor) == "-=" or peek(cursor) == "*=")

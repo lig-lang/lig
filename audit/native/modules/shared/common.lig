@@ -1,0 +1,4 @@
+print(1)
+
+export function multiply(num) as (value)
+    return value * 3

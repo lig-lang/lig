@@ -11,7 +11,7 @@ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 
-for sample in "$root/examples/native-sum.lig" "$root"/audit/native/*.lig; do
+for sample in "$root/examples/native-sum.lig" "$root"/audit/native/*.lig "$root/audit/native/modules/main.lig"; do
     "$lig" "$sample" > "$work/direct"
     "$root/compiler/build-native.sh" "$lig" "$sample" "$work/program"
     "$work/program" > "$work/native"
@@ -42,3 +42,43 @@ test "$status" -eq 1
 test ! -e "$work/nul"
 grep -q 'NUL in a string is not supported yet' "$work/error"
 printf 'PASS unsupported NUL is rejected before assembly\n'
+
+mkdir -- "$work/modules"
+printf 'import "b.lig"\n' > "$work/modules/a.lig"
+printf 'import "./a.lig"\n' > "$work/modules/b.lig"
+status=0
+"$root/compiler/build-native.sh" "$lig" "$work/modules/a.lig" "$work/cycle" > "$work/native" 2> "$work/error" || status=$?
+test "$status" -eq 1
+test ! -e "$work/cycle"
+grep -q 'import cycle through' "$work/error"
+printf 'PASS native import cycle\n'
+
+printf 'import "b.lig"\nimport "c.lig"\n' > "$work/modules/a.lig"
+printf 'export same = 1\n' > "$work/modules/b.lig"
+printf 'export same = 2\n' > "$work/modules/c.lig"
+status=0
+"$root/compiler/build-native.sh" "$lig" "$work/modules/a.lig" "$work/duplicate" > "$work/native" 2> "$work/error" || status=$?
+test "$status" -eq 1
+test ! -e "$work/duplicate"
+grep -q 'exported by more than one imported file' "$work/error"
+printf 'PASS native import collision\n'
+
+printf 'import "b.lig"\nprint(secret)\n' > "$work/modules/a.lig"
+printf 'secret = 1\n' > "$work/modules/b.lig"
+"$root/compiler/build-native.sh" "$lig" "$work/modules/a.lig" "$work/private"
+status=0
+"$work/private" > "$work/native" 2> "$work/error" || status=$?
+test "$status" -eq 1
+test ! -s "$work/native"
+grep -q 'name is not defined' "$work/error"
+printf 'PASS private module binding stays private\n'
+
+printf 'import "b.lig"\nfunction check()\n    public_name = 3\n    public_name()\ncheck()\n' > "$work/modules/a.lig"
+printf 'export function public_name()\n    print(99)\n' > "$work/modules/b.lig"
+"$root/compiler/build-native.sh" "$lig" "$work/modules/a.lig" "$work/shadow"
+status=0
+"$work/shadow" > "$work/native" 2> "$work/error" || status=$?
+test "$status" -eq 1
+test ! -s "$work/native"
+grep -q 'value is not callable' "$work/error"
+printf 'PASS local value shadows an imported function\n'
