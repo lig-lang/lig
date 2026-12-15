@@ -17,5 +17,5 @@ work=$(mktemp -d -- "$(dirname -- "$output")/.lig-native.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 
 "$lig" "$compiler_dir/native.lig" "$source_file" "$work/program.s" "$compiler_dir/runtime.s"
-"${CC:-cc}" "$work/program.s" -o "$work/program"
+"${CC:-cc}" "$work/program.s" -o "$work/program" -lm
 ln -T -- "$work/program" "$output"

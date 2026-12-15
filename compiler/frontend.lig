@@ -95,11 +95,11 @@ function tokenize(str, num) as (text, line)
                         i += 1
                     tokens = append(tokens, text[first .. i - 1])
                 else
-                    if pair == "==" or pair == "!=" or pair == "<=" or pair == ">=" or pair == "+=" or pair == "-=" or pair == "*=" or pair == ".."
+                    if pair == "==" or pair == "!=" or pair == "<=" or pair == ">=" or pair == "+=" or pair == "-=" or pair == "*=" or pair == "/=" or pair == ".."
                         tokens = append(tokens, pair)
                         i += 2
                     else
-                        if contains("()[],=+-*<>", c)
+                        if contains("()[],=+-*/%<>", c)
                             tokens = append(tokens, c)
                             i += 1
                         else
@@ -159,7 +159,7 @@ function precedence(str) as (symbol)
         return 3
     if symbol == "+" or symbol == "-"
         return 4
-    if symbol == "*"
+    if symbol == "*" or symbol == "/" or symbol == "%"
         return 5
     return 0
 
@@ -350,14 +350,14 @@ function statement(vec, num, vec) as (cursor, indent, parser)
         expect(cursor, ")")
         done(cursor)
         return ["print", row, value]
-    if identifier(first) and (peek(cursor) == "=" or peek(cursor) == "+=" or peek(cursor) == "-=" or peek(cursor) == "*=")
+    if identifier(first) and (peek(cursor) == "=" or peek(cursor) == "+=" or peek(cursor) == "-=" or peek(cursor) == "*=" or peek(cursor) == "/=")
         op = take(cursor)
         value = expression(cursor, 1)
         done(cursor)
         return ["set", row, first, op, value, exported]
     cursor[1] = 0
     target = expression(cursor, 1)
-    if target[0] == "get" and (peek(cursor) == "=" or peek(cursor) == "+=" or peek(cursor) == "-=" or peek(cursor) == "*=")
+    if target[0] == "get" and (peek(cursor) == "=" or peek(cursor) == "+=" or peek(cursor) == "-=" or peek(cursor) == "*=" or peek(cursor) == "/=")
         op = take(cursor)
         value = expression(cursor, 1)
         done(cursor)

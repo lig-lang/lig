@@ -97,6 +97,10 @@ function require_tag(num) as (tag)
     return "    cmpq $" + tostr(tag) + ", %rdx\n    jne .Ltype\n"
 
 function arithmetic(str, vec) as (op, state)
+    if op == "/"
+        return "    call .Ldivide\n"
+    if op == "%"
+        return "    call .Lremainder\n"
     code = require_tag(1) + "    cmpq $1, %r9\n    jne .Ltype\n"
     if op == "+"
         numeric = label(state)
@@ -142,6 +146,15 @@ function find_function(vec, str) as (functions, name)
             return i
     return -1
 
+function builtin_arity(str) as (name)
+    if name == "args"
+        return 0
+    if name == "count" or name == "warn" or name == "exit" or name == "floor" or name == "tostr"
+        return 1
+    if name == "append" or name == "contains" or name == "startswith" or name == "endswith"
+        return 2
+    return -1
+
 function emit_call(vec, str, vec, bool) as (context, name, args, need_value)
     state = context[0]
     moduleid = context[4]
@@ -165,8 +178,8 @@ function emit_call(vec, str, vec, bool) as (context, name, args, need_value)
             if imported >= 0
                 code += "    cmpq $0, " + globalpos(moduleid, imported, 1) + "\n    jne " + notcallable + "\n"
             slot = find_function(state[1][moduleid], name)
-    builtin = slot < 0 and name == "count"
-    if slot < 0 and not builtin
+    arity = builtin_arity(name)
+    if slot < 0 and arity < 0
         code += "    jmp .Lundefined\n"
     else
         code += "    pushq $0\n    pushq $0\n    jmp " + arguments_label + "\n"
@@ -174,10 +187,17 @@ function emit_call(vec, str, vec, bool) as (context, name, args, need_value)
     for argument in args
         code += emit_expr(context, argument) + "    pushq %rdx\n    pushq %rax\n"
     code += "    cmpq $0, " + tostr(16 * count(args)) + "(%rsp)\n    jne .Lnot_callable\n"
-    if builtin
-        if count(args) != 1
+    if slot < 0 and arity >= 0
+        if count(args) != arity
             return code + "    jmp .Larity\n"
-        return code + "    popq %rax\n    popq %rdx\n    addq $16, %rsp\n    call .Lcount\n"
+        if arity >= 1
+            code += "    popq %rax\n    popq %rdx\n"
+        if arity == 2
+            code += "    popq %r8\n    popq %r9\n"
+        code += "    addq $16, %rsp\n    call .L" + name + "\n"
+        if need_value
+            code += "    testq %rdx, %rdx\n    je .Lvoid\n"
+        return code
     if slot < 0 or count(args) != count(state[1][moduleid][slot][3])
         return code + "    jmp .Larity\n"
     code += "    movq %rsp, %rdi\n    call " + function_symbol(moduleid, slot) + "\n"
@@ -240,7 +260,7 @@ function emit_expr(vec, vec) as (context, expr)
         return code + require_tag(2) + "    testq %rax, %rax\n    " + jump + " " + done + "\n" + emit_expr(context, expr[3]) + require_tag(2) + done + ":\n"
     code += "    pushq %rdx\n    pushq %rax\n" + emit_expr(context, expr[3])
     code += "    popq %r8\n    popq %r9\n"
-    if op == "+" or op == "-" or op == "*"
+    if op == "+" or op == "-" or op == "*" or op == "/" or op == "%"
         return code + arithmetic(op, context[0])
     return code + compare(op, context[0])
 
@@ -356,6 +376,8 @@ function compile_program(vec) as (modules)
         functions = append(functions, functions_in(module[1]))
     state = [globals, functions, 0, [], modules]
     code = ".text\n.globl main\nmain:\n" + prologue(0)
+    code += "    movl %edi, %edi\n    subq $1, %rdi\n    movq %rdi, .Largument_count(%rip)\n"
+    code += "    addq $8, %rsi\n    movq %rsi, .Largument_list(%rip)\n"
     for moduleid in [0 .. count(modules) - 1]
         code += "    call .Lmodule" + tostr(moduleid) + "\n"
     code += "    xorl %eax, %eax\n    leave\n    ret\n"

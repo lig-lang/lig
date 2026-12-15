@@ -4,11 +4,18 @@
     je .Lprint_bool
     cmpq $3, %rdx
     je .Lprint_string
+    cmpq $5, %rdx
+    je .Lprint_real
     cmpq $1, %rdx
     jne .Lhelper_type
     movq %rax, %rsi
     leaq .Linteger(%rip), %rdi
     xorl %eax, %eax
+    jmp printf@PLT
+.Lprint_real:
+    movq %rax, %xmm0
+    leaq .Lreal(%rip), %rdi
+    movl $1, %eax
     jmp printf@PLT
 .Lprint_string:
     subq $8, %rsp
@@ -88,6 +95,325 @@
     popq %r12
     leave
     ret
+.Lcontains:
+    cmpq $3, %r9
+    jne .Lhelper_type
+    cmpq $3, %rdx
+    jne .Lhelper_type
+    movq (%r8), %rsi
+    leaq 8(%r8), %rdi
+    movq (%rax), %rcx
+    leaq 8(%rax), %rdx
+    subq $8, %rsp
+    call memmem@PLT
+    addq $8, %rsp
+    testq %rax, %rax
+    setne %al
+    movzbq %al, %rax
+    movq $2, %rdx
+    ret
+.Lstartswith:
+    xorl %ecx, %ecx
+    jmp .Ltext_edge
+.Lendswith:
+    movl $1, %ecx
+.Ltext_edge:
+    cmpq $3, %r9
+    jne .Lhelper_type
+    cmpq $3, %rdx
+    jne .Lhelper_type
+    movq (%r8), %rdi
+    movq (%rax), %rdx
+    subq %rdx, %rdi
+    jb .Ltext_no_match
+    testl %ecx, %ecx
+    cmoveq %rcx, %rdi
+    leaq 8(%r8,%rdi), %rdi
+    leaq 8(%rax), %rsi
+    subq $8, %rsp
+    call memcmp@PLT
+    addq $8, %rsp
+    testl %eax, %eax
+    sete %al
+    movzbq %al, %rax
+    movq $2, %rdx
+    ret
+.Ltext_no_match:
+    xorl %eax, %eax
+    movq $2, %rdx
+    ret
+.Lappend:
+    cmpq $3, %r9
+    je .Lappend_character
+    cmpq $4, %r9
+    jne .Lhelper_type
+    pushq %rbp
+    movq %rsp, %rbp
+    pushq %r12
+    pushq %r13
+    pushq %r14
+    pushq %r15
+    movq %r8, %r12
+    movq %rax, %r13
+    movq %rdx, %r14
+    movq (%r12), %r15
+    shlq $4, %r15
+    leaq 24(%r15), %rdi
+    call malloc@PLT
+    testq %rax, %rax
+    je .Lalloc
+    movq (%r12), %rcx
+    incq %rcx
+    movq %rcx, (%rax)
+    movq %r13, 8(%rax,%r15)
+    movq %r14, 16(%rax,%r15)
+    leaq 8(%rax), %rdi
+    leaq 8(%r12), %rsi
+    movq %r15, %rdx
+    call memcpy@PLT
+    subq $8, %rax
+    movq $4, %rdx
+    popq %r15
+    popq %r14
+    popq %r13
+    popq %r12
+    leave
+    ret
+.Lappend_character:
+    cmpq $3, %rdx
+    jne .Lhelper_type
+    pushq %r8
+    pushq %rax
+    subq $8, %rsp
+    call .Lcount
+    addq $8, %rsp
+    cmpq $1, %rax
+    popq %rax
+    popq %r8
+    jne .Lhelper_type
+    jmp .Lconcat
+.Largs:
+    pushq %rbp
+    movq %rsp, %rbp
+    pushq %r12
+    pushq %r13
+    pushq %r14
+    pushq %r15
+    movq .Largument_count(%rip), %r12
+    movq .Largument_list(%rip), %r13
+    movq %r12, %rdi
+    shlq $4, %rdi
+    addq $8, %rdi
+    call malloc@PLT
+    testq %rax, %rax
+    je .Lalloc
+    movq %r12, (%rax)
+    movq %rax, %r14
+    leaq 8(%rax), %r15
+.Largs_next:
+    testq %r12, %r12
+    je .Largs_done
+    movq (%r13), %rdi
+    call .Lfrom_c_text
+    movq %rax, (%r15)
+    movq $3, 8(%r15)
+    addq $8, %r13
+    addq $16, %r15
+    decq %r12
+    jmp .Largs_next
+.Largs_done:
+    movq %r14, %rax
+    movq $4, %rdx
+    popq %r15
+    popq %r14
+    popq %r13
+    popq %r12
+    leave
+    ret
+.Lfrom_c_text:
+    pushq %rbp
+    movq %rsp, %rbp
+    pushq %r12
+    pushq %r13
+    movq %rdi, %r12
+    call strlen@PLT
+    movq %rax, %r13
+    leaq 9(%rax), %rdi
+    call malloc@PLT
+    testq %rax, %rax
+    je .Lalloc
+    movq %r13, (%rax)
+    leaq 8(%rax), %rdi
+    movq %r12, %rsi
+    leaq 1(%r13), %rdx
+    call memcpy@PLT
+    subq $8, %rax
+    popq %r13
+    popq %r12
+    leave
+    ret
+.Ltostr:
+    cmpq $3, %rdx
+    je .Ltostr_done
+    cmpq $2, %rdx
+    je .Ltostr_bool
+    cmpq $1, %rdx
+    jne .Lhelper_type
+    subq $40, %rsp
+    movq %rax, %rcx
+    movq %rsp, %rdi
+    movl $32, %esi
+    leaq .Linteger_value(%rip), %rdx
+    xorl %eax, %eax
+    call snprintf@PLT
+    movq %rsp, %rdi
+    call .Lfrom_c_text
+    addq $40, %rsp
+    movq $3, %rdx
+    ret
+.Ltostr_bool:
+    leaq .Lfalse_string(%rip), %rcx
+    leaq .Ltrue_string(%rip), %rsi
+    testq %rax, %rax
+    cmovneq %rsi, %rcx
+    movq %rcx, %rax
+    movq $3, %rdx
+.Ltostr_done:
+    ret
+.Lwarn:
+    subq $8, %rsp
+    movq stderr(%rip), %rcx
+    cmpq $3, %rdx
+    je .Lwarn_string
+    cmpq $2, %rdx
+    je .Lwarn_bool
+    cmpq $1, %rdx
+    jne .Ltype
+    movq %rcx, %rdi
+    movq %rax, %rdx
+    leaq .Linteger(%rip), %rsi
+    xorl %eax, %eax
+    call fprintf@PLT
+    jmp .Lwarn_done
+.Lwarn_bool:
+    leaq .Lfalse_text(%rip), %rdi
+    leaq .Ltrue_text(%rip), %rsi
+    testq %rax, %rax
+    cmovneq %rsi, %rdi
+    movq %rcx, %rsi
+    call fputs@PLT
+    jmp .Lwarn_newline
+.Lwarn_string:
+    movq (%rax), %rdx
+    leaq 8(%rax), %rdi
+    movl $1, %esi
+    call fwrite@PLT
+.Lwarn_newline:
+    movl $10, %edi
+    movq stderr(%rip), %rsi
+    call fputc@PLT
+.Lwarn_done:
+    addq $8, %rsp
+    xorq %rdx, %rdx
+    ret
+.Lexit:
+    cmpq $1, %rdx
+    jne .Lhelper_type
+    cmpq $255, %rax
+    ja .Lexit_invalid
+    movl %eax, %edi
+    jmp exit@PLT
+.Lexit_invalid:
+    subq $8, %rsp
+    leaq .Lexit_text(%rip), %rdi
+    jmp .Lerror
+.Ldivide:
+    cmpq $5, %rdx
+    je .Ldivide_real_right
+    cmpq $1, %rdx
+    jne .Lhelper_type
+    cvtsi2sdq %rax, %xmm1
+    jmp .Ldivide_left
+.Ldivide_real_right:
+    movq %rax, %xmm1
+.Ldivide_left:
+    cmpq $5, %r9
+    je .Ldivide_real_left
+    cmpq $1, %r9
+    jne .Lhelper_type
+    cvtsi2sdq %r8, %xmm0
+    jmp .Ldivide_numeric
+.Ldivide_real_left:
+    movq %r8, %xmm0
+.Ldivide_numeric:
+    pxor %xmm2, %xmm2
+    ucomisd %xmm2, %xmm1
+    je .Lzero_divisor
+    divsd %xmm1, %xmm0
+    movq %xmm0, %rax
+    movq %rax, %rcx
+    shrq $52, %rcx
+    andl $0x7ff, %ecx
+    cmpl $0x7ff, %ecx
+    je .Lnonfinite
+    ucomisd %xmm2, %xmm0
+    movl $0, %ecx
+    cmoveq %rcx, %rax
+    movq $5, %rdx
+    ret
+.Lremainder:
+    cmpq $1, %rdx
+    jne .Lhelper_type
+    cmpq $1, %r9
+    jne .Lhelper_type
+    testq %rax, %rax
+    je .Lzero_divisor
+    cmpq $-1, %rax
+    je .Lremainder_zero
+    movq %rax, %rcx
+    movq %r8, %rax
+    cqto
+    idivq %rcx
+    movq %rdx, %rax
+    testq %rax, %rax
+    je .Lremainder_done
+    xorq %rcx, %rdx
+    jns .Lremainder_done
+    addq %rcx, %rax
+    jmp .Lremainder_done
+.Lremainder_zero:
+    xorl %eax, %eax
+.Lremainder_done:
+    movq $1, %rdx
+    ret
+.Lfloor:
+    cmpq $1, %rdx
+    je .Lfloor_done
+    cmpq $5, %rdx
+    jne .Lhelper_type
+    movq %rax, %xmm0
+    subq $8, %rsp
+    call floor@PLT
+    cvttsd2siq %xmm0, %rax
+    movabsq $0x8000000000000000, %rcx
+    cmpq %rcx, %rax
+    jne .Lfloor_integer
+    cvtsi2sdq %rcx, %xmm1
+    ucomisd %xmm1, %xmm0
+    jne .Loverflow
+.Lfloor_integer:
+    addq $8, %rsp
+    movq $1, %rdx
+.Lfloor_done:
+    ret
+.Lzero_divisor:
+    subq $8, %rsp
+    leaq .Ldivisor_text(%rip), %rdi
+    jmp .Lerror
+.Lnonfinite:
+    subq $8, %rsp
+    leaq .Lnonfinite_text(%rip), %rdi
+    jmp .Lerror
 .Lmake_vec:
     pushq %rbp
     movq %rsp, %rbp
@@ -451,7 +777,13 @@
 .Lempty_text: .quad 0
     .byte 0
 .Linteger: .asciz "%ld\n"
+.Linteger_value: .asciz "%ld"
+.Lreal: .asciz "%.17g\n"
+.p2align 3
+.Lfalse_string: .quad 5
 .Lfalse_text: .asciz "false"
+.p2align 3
+.Ltrue_string: .quad 4
 .Ltrue_text: .asciz "true"
 .Ltype_text: .asciz "Error: operand type mismatch\n"
 .Loverflow_text: .asciz "Error: integer out of range\n"
@@ -464,4 +796,11 @@
 .Lreturn_text: .asciz "Error: return outside a function\n"
 .Lalloc_text: .asciz "Error: memory allocation failed\n"
 .Lindex_text: .asciz "Error: index out of range\n"
+.Lexit_text: .asciz "Error: exit status must be between 0 and 255\n"
+.Ldivisor_text: .asciz "Error: division by zero\n"
+.Lnonfinite_text: .asciz "Error: non-finite result\n"
+.bss
+.p2align 3
+.Largument_count: .zero 8
+.Largument_list: .zero 8
 .section .note.GNU-stack,"",@progbits
