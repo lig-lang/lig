@@ -24,6 +24,7 @@ lig_builtin exists, 1
 lig_builtin tonum, 1
 lig_builtin cantonum, 1
 lig_builtin veccopy, 1
+lig_builtin objcopy, 1
 lig_builtin ceil, 1
 lig_builtin round, 1
 lig_builtin abs, 1
@@ -46,8 +47,8 @@ lig_builtin join, 2
     xorl %edx, %edx
     ret
 .Lprint:
-    cmpq $7, %rdx
-    je .Lprint_callable
+    cmpq $6, %rdx
+    jae .Lprint_reference
     cmpq $2, %rdx
     je .Lprint_bool
     cmpq $3, %rdx
@@ -60,10 +61,11 @@ lig_builtin join, 2
     leaq .Linteger(%rip), %rdi
     xorl %eax, %eax
     jmp printf@PLT
-.Lprint_callable:
+.Lprint_reference:
     subq $8, %rsp
     movq %rax, %rdi
-    call lig_native_callable_text@PLT
+    movq %rdx, %rsi
+    call lig_native_reference_text@PLT
     addq $8, %rsp
     jmp .Lprint_string
 .Lprint_real:
@@ -248,10 +250,11 @@ lig_builtin join, 2
     ret
 .Lwarn:
     subq $8, %rsp
-    cmpq $7, %rdx
-    jne .Lwarn_numeric
+    cmpq $6, %rdx
+    jb .Lwarn_numeric
     movq %rax, %rdi
-    call lig_native_callable_text@PLT
+    movq %rdx, %rsi
+    call lig_native_reference_text@PLT
     jmp .Lwarn_scalar
 .Lwarn_numeric:
     cmpq $5, %rdx
@@ -341,6 +344,11 @@ lig_builtin join, 2
     movq %rdx, %rsi
     jmp lig_native_format_real@PLT
 
+.Lobjcopy:
+    cmpq $6, %rdx
+    jne .Lhelper_type
+    movq %rax, %rdi
+    jmp lig_native_objcopy@PLT
 .Lveccopy:
     cmpq $4, %rdx
     jne .Lhelper_type

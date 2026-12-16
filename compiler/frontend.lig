@@ -106,11 +106,18 @@ function tokenize(str, num) as (text, line)
                                 tokens = append(tokens, pair)
                                 i += 2
                             else
-                                if contains("()[],:=+-*/%^<>!&|~?$", c)
-                                    tokens = append(tokens, c)
-                                    i += 1
+                                if c == "@" and i + 8 < size and text[i + 1 .. i + 8] == "override"
+                                    tail = i + 9
+                                    if tail < size and (letter(text[tail]) or digit(text[tail]) or contains("?!", text[tail]))
+                                        fail(line, "unsupported source character " + c)
+                                    tokens = append(tokens, "@override")
+                                    i = tail
                                 else
-                                    fail(line, "unsupported source character " + c)
+                                    if contains("()[]{},.:=+-*/%^<>!&|~?$", c)
+                                        tokens = append(tokens, c)
+                                        i += 1
+                                    else
+                                        fail(line, "unsupported source character " + c)
     return tokens
 
 function identifier_end(str, num) as (text, first)
@@ -293,23 +300,26 @@ function vector_expression(vec) as (entries)
 
 function atom(vec) as (cursor)
     value = primary(cursor)
-    loop peek(cursor) == "[" or peek(cursor) == "(" or operator_style(cursor[3], peek(cursor)) == "postfix"
+    loop peek(cursor) == "[" or peek(cursor) == "(" or peek(cursor) == "." or operator_style(cursor[3], peek(cursor)) == "postfix"
         opening = take(cursor)
         if opening == "("
             value = ["call", value, read_entries(cursor, ")")]
         else
-            if opening == "["
-                index = expression(cursor, 1)
-                if peek(cursor) == ".."
-                    take(cursor)
-                    last = expression(cursor, 1)
-                    expect(cursor, "]")
-                    value = ["slice", value, index, last]
-                else
-                    expect(cursor, "]")
-                    value = ["get", value, index]
+            if opening == "."
+                value = ["field", value, name_token(cursor)]
             else
-                value = ["custom_unary", opening, value]
+                if opening == "["
+                    index = expression(cursor, 1)
+                    if peek(cursor) == ".."
+                        take(cursor)
+                        last = expression(cursor, 1)
+                        expect(cursor, "]")
+                        value = ["slice", value, index, last]
+                    else
+                        expect(cursor, "]")
+                        value = ["get", value, index]
+                else
+                    value = ["custom_unary", opening, value]
     return value
 
 function expression(vec, num) as (cursor, minimum)
@@ -369,7 +379,7 @@ function parameter_names(vec, vec) as (cursor, types)
 
 function parameter_type(vec) as (cursor)
     name = take(cursor)
-    if name != "num" and name != "bool" and name != "str" and name != "vec" and name != "func"
+    if name != "num" and name != "bool" and name != "str" and name != "vec" and name != "func" and name != "obj"
         fail(cursor[2], "unsupported parameter type " + name)
     return name
 
@@ -408,6 +418,67 @@ function operator_header(vec, str) as (cursor, keyword)
         style = "comparison"
     return [name, style, types]
 
+function object_definition(vec, vec, num, bool) as (cursor, parser, indent, exported)
+    row = cursor[2]
+    if indent != 0
+        fail(row, "objects must be defined at file scope")
+    name = name_token(cursor)
+    parent = ""
+    if peek(cursor) == "from"
+        take(cursor)
+        parent = name_token(cursor)
+    expect(cursor, "{")
+    done(cursor)
+    fields = []
+    methods = []
+    public = false
+    override_method = false
+    loop parser[1] < count(parser[0])
+        member = parser[0][parser[1]]
+        parser[1] += 1
+        reader = [member[2], 0, member[0], cursor[3]]
+        first = peek(reader)
+        if first == "}"
+            take(reader)
+            done(reader)
+            if member[1] != indent or override_method
+                fail(member[0], "invalid object closing brace")
+            return ["object", row, name, parent, fields, methods, exported]
+        if first == "public" or first == "private"
+            take(reader)
+            expect(reader, ":")
+            done(reader)
+            public = first == "public"
+        else
+            if first == "@override"
+                take(reader)
+                done(reader)
+                override_method = true
+            else
+                if first == "function"
+                    take(reader)
+                    method = name
+                    destructor = peek(reader) == "~"
+                    if destructor
+                        take(reader)
+                        method = "~" + name_token(reader)
+                        if method != "~" + name
+                            fail(member[0], "destructor name must match the object")
+                    else
+                        method = name_token(reader)
+                    names = parameters(reader)
+                    done(reader)
+                    if destructor and count(names[0]) != 0
+                        fail(member[0], "destructor must have no arguments")
+                    methods = append(methods, ["function", member[0], method, names[0], nested(parser, member[1]), names[1], public, false, override_method])
+                    override_method = false
+                else
+                    field_type = parameter_type(reader)
+                    field_name = name_token(reader)
+                    done(reader)
+                    fields = append(fields, [field_name, field_type, public])
+    fail(row, "expected a closing brace for object")
+
 function statement(vec, num, vec) as (cursor, indent, parser)
     first = take(cursor)
     row = cursor[2]
@@ -417,7 +488,7 @@ function statement(vec, num, vec) as (cursor, indent, parser)
             fail(row, "export must be at file scope")
         exported = true
         first = take(cursor)
-        if first != "function" and first != "operator" and first != "comparison" and (not identifier(first) or peek(cursor) != "=")
+        if first != "function" and first != "operator" and first != "comparison" and first != "object" and (not identifier(first) or peek(cursor) != "=")
             fail(row, "expected an exported function or variable")
     if first == "import"
         if indent != 0 or exported
@@ -449,6 +520,8 @@ function statement(vec, num, vec) as (cursor, indent, parser)
         values = expression(cursor, 1)
         done(cursor)
         return ["for", row, name, values, nested(parser, indent)]
+    if first == "object"
+        return object_definition(cursor, parser, indent, exported)
     if first == "operator" or first == "comparison"
         if indent != 0
             fail(row, "operators must be defined at file scope")
@@ -488,6 +561,11 @@ function statement(vec, num, vec) as (cursor, indent, parser)
             check_literal(entry[1], row)
         check_literal(result, row)
         return ["one_value", row, target[1][1], target[2], result]
+    if target[0] == "field" and (peek(cursor) == "=" or peek(cursor) == "+=" or peek(cursor) == "-=" or peek(cursor) == "*=" or peek(cursor) == "/=")
+        op = take(cursor)
+        value = expression(cursor, 1)
+        done(cursor)
+        return ["set_field", row, target[1], target[2], op, value]
     if target[0] == "get" and (peek(cursor) == "=" or peek(cursor) == "+=" or peek(cursor) == "-=" or peek(cursor) == "*=" or peek(cursor) == "/=")
         op = take(cursor)
         value = expression(cursor, 1)

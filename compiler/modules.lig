@@ -76,7 +76,7 @@ function load_module(vec, str, vec, num) as (graph, path, active, importline)
         kind = stmt[0]
         if kind != "import"
             body = append(body, stmt)
-            if (kind == "function" and stmt[6]) or (kind == "set" and stmt[5])
+            if ((kind == "function" or kind == "object") and stmt[6]) or (kind == "set" and stmt[5])
                 if not includes(exports, stmt[2])
                     exports = append(exports, stmt[2])
     index = count(graph[0])

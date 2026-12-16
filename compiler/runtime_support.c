@@ -10,7 +10,7 @@
 #include <string.h>
 #include <sys/stat.h>
 
-enum { INTEGER = 1, BOOLEAN = 2, TEXT = 3, VECTOR = 4, REAL = 5, CALLABLE = 7 };
+enum { INTEGER = 1, BOOLEAN = 2, TEXT = 3, VECTOR = 4, REAL = 5, OBJECT = 6, CALLABLE = 7, CLASS = 8, METHOD = 9, SUPER = 10 };
 
 typedef struct {
     uintptr_t payload;
@@ -58,6 +58,52 @@ typedef struct Callable {
     SpecialValue **special;
     Signature signatures[];
 } Callable;
+
+typedef struct Class Class;
+typedef struct Object Object;
+typedef Value (*MethodBody)(const Value *arguments, Object *receiver);
+
+typedef struct {
+    const Text *name;
+    uint64_t tag;
+    uint64_t public;
+} Field;
+
+typedef struct {
+    const Text *name;
+    MethodBody body;
+    size_t arity;
+    const Parameter *parameters;
+    uint64_t public;
+    uint64_t override;
+    uint64_t role;
+} Method;
+
+struct Class {
+    const Class *parent;
+    const Text *name;
+    size_t field_count;
+    const Field *fields;
+    size_t method_count;
+    const Method *methods;
+};
+
+struct Object {
+    const Class *type;
+    Object *previous;
+    Value fields[];
+};
+
+typedef struct {
+    Object *receiver;
+    const Class *start;
+    const Text *name;
+} Member;
+
+enum { REGULAR_METHOD, CONSTRUCTOR, DESTRUCTOR };
+static Object *objects;
+
+_Static_assert(sizeof(Class) == 48 && sizeof(Field) == 24 && sizeof(Method) == 56, "assembly object layout");
 
 _Static_assert(offsetof(Callable, signatures) == 48, "assembly callable layout");
 _Static_assert(sizeof(Signature) == 32 && sizeof(Parameter) == 16, "assembly signature layout");
@@ -718,23 +764,25 @@ static int compare_mixed(int64_t integer, double real) {
 }
 
 static int matches_parameter(uint64_t expected, Value value) {
+    if (expected == CALLABLE)
+        return value.tag >= CALLABLE && value.tag <= SUPER;
     return value.tag == expected || (expected == INTEGER && value.tag == REAL);
 }
 
-static int bind_arguments(const Signature *signature, const Vector *args, Value *bound) {
+static int bind_arguments(size_t arity, const Parameter *parameters, const Vector *args, Value *bound) {
     memset(bound, 0, args->length * sizeof(*bound));
     for (size_t i = 0; i < args->length; ++i) {
         size_t slot = i;
         const Text *key = entry_key(args, i);
         if (key) {
-            for (slot = 0; slot < signature->arity; ++slot) {
-                const Text *name = signature->parameters[slot].name;
+            for (slot = 0; slot < arity; ++slot) {
+                const Text *name = parameters[slot].name;
                 if (name->length == key->length && memcmp(name->bytes, key->bytes, key->length) == 0)
                     break;
             }
         }
-        if (slot == signature->arity || bound[slot].tag ||
-            !matches_parameter(signature->parameters[slot].tag, args->items[i]))
+        if (slot == arity || bound[slot].tag ||
+            !matches_parameter(parameters[slot].tag, args->items[i]))
             return 0;
         bound[slot] = args->items[i];
     }
@@ -763,7 +811,7 @@ void lig_native_register_special(const Callable *group, Vector *args, Value resu
     int matches = 0;
     for (size_t i = 0; i < group->count; ++i) {
         const Signature *signature = &group->signatures[i];
-        if (signature->allows_special && signature->arity == args->length && bind_arguments(signature, args, bound)) {
+        if (signature->allows_special && signature->arity == args->length && bind_arguments(signature->arity, signature->parameters, args, bound)) {
             matches = 1;
             break;
         }
@@ -778,10 +826,207 @@ void lig_native_register_special(const Callable *group, Vector *args, Value resu
     *group->special = entry;
 }
 
-static Value call_value(Value target, const Vector *args, int use_special) {
-    if (target.tag != CALLABLE)
-        fail("value is not callable");
-    const Callable *callable = (const Callable *)target.payload;
+static int text_matches(const Text *a, const Text *b) {
+    return a->length == b->length && memcmp(a->bytes, b->bytes, a->length) == 0;
+}
+
+static const Field *lookup_field(const Class *type, const Text *name, const Class **owner, size_t *slot) {
+    *slot = 0;
+    for (; type; type = type->parent)
+        for (size_t i = 0; i < type->field_count; ++i, ++*slot)
+            if (text_matches(type->fields[i].name, name)) {
+                *owner = type;
+                return &type->fields[i];
+            }
+    return NULL;
+}
+
+static int same_method(const Method *a, const Method *b) {
+    if (a->arity != b->arity || !text_matches(a->name, b->name))
+        return 0;
+    for (size_t i = 0; i < a->arity; ++i)
+        if (a->parameters[i].tag != b->parameters[i].tag)
+            return 0;
+    return 1;
+}
+
+void lig_native_validate_class(const Class *type) {
+    const Class *fast = type, *slow = type;
+    while (fast && fast->parent) {
+        fast = fast->parent->parent;
+        slow = slow->parent;
+        if (fast == slow)
+            fail("inheritance cycle");
+    }
+    for (size_t i = 0; i < type->field_count; ++i) {
+        const Class *owner;
+        size_t slot;
+        lookup_field(type, type->fields[i].name, &owner, &slot);
+        if (slot != i || lookup_field(type->parent, type->fields[i].name, &owner, &slot))
+            fail("duplicate object field");
+    }
+    for (size_t i = 0; i < type->method_count; ++i) {
+        const Method *method = &type->methods[i];
+        for (size_t j = 0; j < method->arity; ++j) {
+            const Class *owner;
+            size_t slot;
+            if (lookup_field(type, method->parameters[j].name, &owner, &slot))
+                fail("method argument conflicts with an object field");
+        }
+        for (size_t j = 0; j < i; ++j)
+            if (same_method(method, &type->methods[j]))
+                fail("duplicate object method");
+        if (method->role != REGULAR_METHOD)
+            continue;
+        int inherited = 0;
+        for (const Class *base = type->parent; base && !inherited; base = base->parent)
+            for (size_t j = 0; j < base->method_count; ++j)
+                if (base->methods[j].role == REGULAR_METHOD && same_method(method, &base->methods[j])) {
+                    inherited = 1;
+                    break;
+                }
+        if (inherited != (int)method->override)
+            fail("invalid @override");
+    }
+}
+
+static Object *new_object(const Class *type, const Object *copied) {
+    size_t count = 0;
+    for (const Class *owner = type; owner; owner = owner->parent)
+        count += owner->field_count;
+    Object *object = allocate(count, sizeof(Value), sizeof(Object));
+    object->type = type;
+    object->previous = objects;
+    objects = object;
+    if (copied)
+        memcpy(object->fields, copied->fields, count * sizeof(Value));
+    else
+        memset(object->fields, 0, count * sizeof(Value));
+    return object;
+}
+
+Value lig_native_objcopy(const Object *object) {
+    return (Value){(uintptr_t)new_object(object->type, object), OBJECT};
+}
+
+static Value member_value(Object *object, const Class *start, const Text *name, uint64_t tag) {
+    Member *member = allocate(1, sizeof(*member), 0);
+    *member = (Member){object, start, name};
+    return (Value){(uintptr_t)member, tag};
+}
+
+Value lig_native_read_field(Object *object, const Class *caller, const Text *name, int optional) {
+    const Class *owner;
+    size_t slot;
+    const Field *field = lookup_field(object->type, name, &owner, &slot);
+    if (!field) {
+        if (optional)
+            return (Value){0, 0};
+        fail("unknown object field");
+    }
+    if (!field->public && owner != caller)
+        fail("object field is private");
+    if (!object->fields[slot].tag)
+        fail("object field is uninitialized");
+    return object->fields[slot];
+}
+
+static Value read_member(Object *object, const Class *start, const Text *name,
+                         const Class *caller, int fields) {
+    if (fields) {
+        Value field = lig_native_read_field(object, caller, name, 1);
+        if (field.tag)
+            return field;
+    }
+    for (const Class *owner = start; owner; owner = owner->parent)
+        for (size_t i = 0; i < owner->method_count; ++i) {
+            const Method *method = &owner->methods[i];
+            if (method->role == REGULAR_METHOD && text_matches(method->name, name) &&
+                (method->public || owner == caller))
+                return member_value(object, start, name, METHOD);
+        }
+    return (Value){0, 0};
+}
+
+Value lig_native_implicit(Object *object, const Class *caller, const Text *name) {
+    if (name->length == 5 && memcmp(name->bytes, "super", 5) == 0) {
+        if (!caller->parent)
+            fail("super has no parent");
+        return member_value(object, caller->parent, NULL, SUPER);
+    }
+    return read_member(object, object->type, name, caller, 1);
+}
+
+Value lig_native_member(Value base, const Text *name, const Class *caller) {
+    Value result = {0, 0};
+    if (base.tag == OBJECT) {
+        Object *object = (Object *)base.payload;
+        result = read_member(object, object->type, name, caller, 1);
+    } else if (base.tag == SUPER) {
+        const Member *member = (const Member *)base.payload;
+        result = read_member(member->receiver, member->start, name, caller, 0);
+    }
+    if (!result.tag)
+        fail("unknown object member");
+    return result;
+}
+
+int lig_native_field_set(Object *object, const Class *caller, const Text *name,
+                         Value value, int optional) {
+    const Class *owner;
+    size_t slot;
+    const Field *field = lookup_field(object->type, name, &owner, &slot);
+    if (!field) {
+        if (optional)
+            return 0;
+        fail("unknown object field");
+    }
+    if (!field->public && owner != caller)
+        fail("object field is private");
+    if (!matches_parameter(field->tag, value))
+        fail("object field type mismatch");
+    object->fields[slot] = value;
+    return 1;
+}
+
+static Value call_object(Value target, const Vector *args, const Class *caller) {
+    const Member *member = target.tag == METHOD ? (const Member *)target.payload : NULL;
+    const Class *type = member ? member->start : (const Class *)target.payload;
+    uint64_t role = member ? REGULAR_METHOD : CONSTRUCTOR;
+    int has_constructor = 0;
+    Value *bound = allocate(args->length ? args->length : 1, sizeof(Value), 0);
+    for (const Class *owner = type; owner; owner = owner->parent)
+        for (size_t i = 0; i < owner->method_count; ++i) {
+            const Method *method = &owner->methods[i];
+            if (method->role != role || (member && !text_matches(member->name, method->name)))
+                continue;
+            has_constructor = 1;
+            if (method->arity != args->length || !bind_arguments(method->arity, method->parameters, args, bound))
+                continue;
+            if (member && !method->public && owner != caller)
+                fail("object method is private");
+            Object *object = member ? member->receiver : new_object(type, NULL);
+            Value result = method->body(bound, object);
+            free(bound);
+            return member ? result : (Value){(uintptr_t)object, OBJECT};
+        }
+    free(bound);
+    if (member)
+        fail("no matching object method");
+    if (has_constructor || args->length)
+        fail("no matching constructor");
+    return (Value){(uintptr_t)new_object(type, NULL), OBJECT};
+}
+
+void lig_native_finalize(void) {
+    for (Object *object = objects; object; object = object->previous)
+        for (const Class *owner = object->type; owner; owner = owner->parent)
+            for (size_t i = 0; i < owner->method_count; ++i)
+                if (owner->methods[i].role == DESTRUCTOR)
+                    owner->methods[i].body(NULL, object);
+}
+
+static Value call_value(Value target, const Vector *args, int use_special, const Class *caller) {
     int named = 0;
     for (size_t i = 0; i < args->length; ++i) {
         if (entry_key(args, i))
@@ -789,6 +1034,14 @@ static Value call_value(Value target, const Vector *args, int use_special) {
         else if (named)
             fail("positional arguments must precede named arguments");
     }
+
+    if (target.tag == CLASS || target.tag == METHOD)
+        return call_object(target, args, caller);
+    if (target.tag == SUPER)
+        fail("super must name a method");
+    if (target.tag != CALLABLE)
+        fail("value is not callable");
+    const Callable *callable = (const Callable *)target.payload;
 
     NativeBody body = NULL;
     Value *bound = NULL;
@@ -801,7 +1054,7 @@ static Value call_value(Value target, const Vector *args, int use_special) {
         for (const Callable *group = callable; group && !body; group = group->fallback)
             for (size_t i = 0; i < group->count; ++i) {
                 const Signature *signature = &group->signatures[i];
-                if (signature->arity == args->length && bind_arguments(signature, args, bound)) {
+                if (signature->arity == args->length && bind_arguments(signature->arity, signature->parameters, args, bound)) {
                     if (use_special && !named && signature->allows_special) {
                         const SpecialValue *entry = find_special(group, bound, args->length);
                         if (entry) {
@@ -825,23 +1078,47 @@ static Value call_value(Value target, const Vector *args, int use_special) {
 Value lig_native_operator(const Callable *callable, size_t arity, Value left, Value right) {
     Value values[] = {left, right};
     Vector args = {arity, values, NULL, arity};
-    return call_value((Value){(uintptr_t)callable, CALLABLE}, &args, 0);
+    return call_value((Value){(uintptr_t)callable, CALLABLE}, &args, 0, NULL);
 }
 
-Value lig_native_call(Value target, Vector *args) {
-    Value result = call_value(target, args, 1);
+Value lig_native_call(Value target, Vector *args, const Class *caller) {
+    Value result = call_value(target, args, 1, caller);
     free(args->items);
     free(args->keys);
     free(args);
     return result;
 }
 
-Value lig_native_callable_text(const Callable *callable) {
-    const Text *name = callable->name;
-    Text *display = new_text(name->length + 11);
-    memcpy(display->bytes, "<function ", 10);
-    memcpy(display->bytes + 10, name->bytes, name->length);
-    display->bytes[name->length + 10] = '>';
+Value lig_native_reference_text(Value value) {
+    const Text *name;
+    const char *prefix;
+    switch (value.tag) {
+    case OBJECT:
+        name = ((const Object *)value.payload)->type->name;
+        prefix = "<";
+        break;
+    case CLASS:
+        name = ((const Class *)value.payload)->name;
+        prefix = "<object ";
+        break;
+    case METHOD:
+        name = ((const Member *)value.payload)->name;
+        prefix = "<function ";
+        break;
+    case CALLABLE:
+        name = ((const Callable *)value.payload)->name;
+        prefix = "<function ";
+        break;
+    case SUPER:
+        return text_value("<super>", 7);
+    default:
+        fail("operand type mismatch");
+    }
+    size_t length = strlen(prefix);
+    Text *display = new_text(length + name->length + 1);
+    memcpy(display->bytes, prefix, length);
+    memcpy(display->bytes + length, name->bytes, name->length);
+    display->bytes[length + name->length] = '>';
     return (Value){(uintptr_t)display, TEXT};
 }
 
@@ -868,6 +1145,11 @@ int lig_native_compare(Value left, Value right, int ordered) {
     if (left.tag == CALLABLE && right.tag == CALLABLE) {
         const Callable *a = (const Callable *)left.payload, *b = (const Callable *)right.payload;
         return a->identity != b->identity;
+    }
+    if (left.tag == right.tag && (left.tag == METHOD || left.tag == SUPER)) {
+        const Member *a = (const Member *)left.payload, *b = (const Member *)right.payload;
+        return a->receiver != b->receiver || a->start != b->start ||
+               (left.tag == METHOD && !text_matches(a->name, b->name));
     }
     return left.tag != right.tag || left.payload != right.payload;
 }
