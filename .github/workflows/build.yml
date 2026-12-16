@@ -263,11 +263,13 @@ jobs:
           mkdir -- "$work/sub"
           printf 'export answer = 7\n' >"$work/雪.lig"
           printf 'import "sub/../\\u{96ea}.lig"\nprint(answer)\nprint(args())\n' >"$work/main.lig"
-          test "$("$lig" "$work/main.lig" --run '雪' | tr -d '\r')" = $'7\n["雪"]'
+          "$lig" "$work/main.lig" --run '雪' >"$work/run.out"
+          printf '%s\n' 7 '["雪"]' | diff -u - "$work/run.out"
           "$lig" "$work/main.lig" --compile
           test "$(head -c 2 "$work/main.exe")" = MZ
           rm -- "$work/main.lig" "$work/雪.lig"
-          test "$("$work/main.exe" '花' | tr -d '\r')" = $'7\n["花"]'
+          PATH=/usr/bin "$work/main.exe" '花' >"$work/standalone.out"
+          printf '%s\n' 7 '["花"]' | diff -u - "$work/standalone.out"
       - name: Rebuild the compiler on Windows and audit native executables
         shell: msys2 {0}
         run: |

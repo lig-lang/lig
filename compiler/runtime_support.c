@@ -18,6 +18,7 @@
 #include <io.h>
 #include <process.h>
 #include <wchar.h>
+#define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #define LIG_ABI __attribute__((sysv_abi))
 #else
@@ -25,7 +26,7 @@
 #define LIG_ABI
 #endif
 
-enum { INTEGER = 1, BOOLEAN = 2, TEXT = 3, VECTOR = 4, REAL = 5, OBJECT = 6, CALLABLE = 7, CLASS = 8, METHOD = 9, SUPER = 10 };
+enum { INTEGER = 1, LIG_BOOL = 2, TEXT = 3, VECTOR = 4, REAL = 5, OBJECT = 6, CALLABLE = 7, CLASS = 8, METHOD = 9, SUPER = 10 };
 
 typedef struct {
     uintptr_t payload;
@@ -354,7 +355,7 @@ LIG_ABI Value lig_native_vec_slice(const Vector *source, int64_t first, int64_t 
 static Value io_result(int ok, Value data) {
     Vector *result = new_vector(2);
     const char *name = ok ? "value" : "reason";
-    push_entry(result, (const Text *)text_value("ok", 2).payload, (Value){ok, BOOLEAN});
+    push_entry(result, (const Text *)text_value("ok", 2).payload, (Value){ok, LIG_BOOL});
     push_entry(result, (const Text *)text_value(name, strlen(name)).payload, data);
     return vector_value(result);
 }
@@ -583,7 +584,7 @@ LIG_ABI Value lig_native_readlines(const Text *path) {
 
 LIG_ABI Value lig_native_exists(const Text *path) {
     int exists = !memchr(path->bytes, 0, path->length) && regular_file(path);
-    return (Value){exists, BOOLEAN};
+    return (Value){exists, LIG_BOOL};
 }
 
 static Value write_text_file(const Text *path, const Text *text, const char *mode) {
@@ -595,7 +596,7 @@ static Value write_text_file(const Text *path, const Text *text, const char *mod
     int error = fwrite(text->bytes, 1, text->length, file) == text->length ? 0 : (errno ? errno : EIO);
     if (fclose(file) != 0 && !error)
         error = errno;
-    return error ? io_error(error) : io_result(1, (Value){1, BOOLEAN});
+    return error ? io_error(error) : io_result(1, (Value){1, LIG_BOOL});
 }
 
 LIG_ABI Value lig_native_writefile(const Text *path, const Text *text) {
@@ -814,7 +815,7 @@ static int parse_number(const Text *text, Value *result) {
 
 LIG_ABI Value lig_native_cantonum(const Text *text) {
     Value result;
-    return (Value){parse_number(text, &result), BOOLEAN};
+    return (Value){parse_number(text, &result), LIG_BOOL};
 }
 
 LIG_ABI Value lig_native_tonum(const Text *text) {
@@ -1169,7 +1170,7 @@ LIG_ABI int lig_native_field_set(Object *object, const Class *caller, const Text
         fail("object field is private");
     if (!matches_parameter(field->tag, value)) {
         static const char *const errors[] = {
-            [INTEGER] = "field expects num", [BOOLEAN] = "field expects bool",
+            [INTEGER] = "field expects num", [LIG_BOOL] = "field expects bool",
             [TEXT] = "field expects str", [VECTOR] = "field expects vec",
             [OBJECT] = "field expects obj", [CALLABLE] = "field expects func"
         };
@@ -1848,7 +1849,7 @@ static void render_value(TextBuffer *out, Value value, const DisplayStack *stack
         char decimal[32];
         int length = snprintf(decimal, sizeof(decimal), "%" PRId64, (int64_t)value.payload);
         buffer_append(out, decimal, length);
-    } else if (value.tag == BOOLEAN) {
+    } else if (value.tag == LIG_BOOL) {
         const char *word = value.payload ? "true" : "false";
         buffer_append(out, word, strlen(word));
     } else if (value.tag) {
@@ -1899,7 +1900,7 @@ LIG_ABI Value lig_native_options_warn(const Vector *args, size_t positional, con
 LIG_ABI Value lig_native_options_cantostr(const Vector *args, size_t positional, const Class *caller) {
     (void)caller;
     reject_options(args, positional);
-    return (Value){convertible(args->items[0], NULL), BOOLEAN};
+    return (Value){convertible(args->items[0], NULL), LIG_BOOL};
 }
 
 LIG_ABI Value lig_native_options_input(const Vector *args, size_t positional, const Class *caller) {
