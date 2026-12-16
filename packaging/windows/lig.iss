@@ -22,9 +22,11 @@ SolidCompression=yes
 
 [Files]
 Source: "..\..\rust\target\release\lig.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\..\dist\toolchain\*"; DestDir: "{app}\toolchain"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\..\stdlib\*"; DestDir: "{app}\stdlib"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "README,README.*"
 Source: "..\..\examples\*"; DestDir: "{app}\examples"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "README,README.*"
+
+Source: "..\..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\THIRD-PARTY-NOTICES"; DestDir: "{app}"; Flags: ignoreversion
 
 [Code]
 function WithoutAppPath(Value: string; Directory: string): string;

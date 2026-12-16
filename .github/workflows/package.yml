@@ -11,6 +11,8 @@ on:
       - rust/**
       - examples/**
       - stdlib/**
+      - LICENSE
+      - THIRD-PARTY-NOTICES
   push:
     tags: ['v*']
 
@@ -33,6 +35,7 @@ jobs:
           docker run --rm -v "$PWD/dist:/dist:ro" debian:12-slim bash -euc '
             apt-get update
             apt-get install -y /dist/lig_*_amd64.deb
+            grep -Fxq "MIT License" /usr/share/doc/lig/copyright
             cd "$(mktemp -d)"
             printf "print(6 * 7)\n" > main.lig
             test "$(lig main.lig)" = 42
@@ -56,17 +59,12 @@ jobs:
         with:
           msystem: UCRT64
           install: mingw-w64-ucrt-x86_64-gcc
-      - name: Stage the Windows GCC toolchain
+      - name: Locate GCC for the Windows compile check
         shell: msys2 {0}
         run: |
           set -euo pipefail
-          mkdir -p dist/toolchain
-          cp -a /ucrt64/. dist/toolchain/
-          pacman -Q | awk '$1 ~ /^mingw-w64-ucrt-x86_64-/ { print }' >dist/toolchain/packages.txt
-          test -s dist/toolchain/packages.txt
-          test -f dist/toolchain/bin/gcc.exe
-          test -f dist/toolchain/include/errno.h
-          test -f dist/toolchain/lib/crt2.o
+          test -f /ucrt64/bin/gcc.exe
+          printf 'LIG_TEST_GCC_BIN=%s\n' "$(cygpath -aw /ucrt64/bin)" >> "$GITHUB_ENV"
       - name: Build Windows installer
         shell: pwsh
         run: |
@@ -88,21 +86,26 @@ jobs:
           $directory = Join-Path $env:LOCALAPPDATA 'Programs\LIG'
           $registryPath = [Environment]::GetEnvironmentVariable('Path', 'User')
           if ($directory -notin ($registryPath -split ';')) { throw 'LIG is missing from user PATH' }
-          $env:Path = "$registryPath;$env:SystemRoot\System32;$env:SystemRoot"
+          $installedPath = "$registryPath;$env:SystemRoot\System32;$env:SystemRoot"
+          $env:Path = $installedPath
           Remove-Item Env:CC -ErrorAction SilentlyContinue
           if ((Get-Command lig.exe).Source -ne (Join-Path $directory 'lig.exe')) {
             throw 'PATH does not select the installed LIG'
           }
           if (Get-Command gcc.exe -ErrorAction SilentlyContinue) { throw 'GCC leaked onto PATH' }
+          if (Test-Path (Join-Path $directory 'toolchain')) { throw 'Installer bundled a toolchain' }
+          if (!(Test-Path (Join-Path $directory 'LICENSE'))) { throw 'Missing MIT license' }
 
           $test = Join-Path $env:RUNNER_TEMP 'lig-package-test'
           New-Item -ItemType Directory -Path $test | Out-Null
           Push-Location $test
           Set-Content -Path main.lig -Value 'print(6 * 7)' -Encoding ascii
           if ((lig main.lig) -ne '42' -or $LASTEXITCODE -ne 0) { throw 'Direct execution failed' }
+          $env:Path = "$env:LIG_TEST_GCC_BIN;$installedPath"
           if ((lig main.lig --run) -ne '42' -or $LASTEXITCODE -ne 0) { throw 'Compile and run failed' }
           lig main.lig --compile
           if ($LASTEXITCODE -ne 0) { throw 'Compile failed' }
+          $env:Path = $installedPath
           Remove-Item main.lig
           if ((.\main.exe) -ne '42' -or $LASTEXITCODE -ne 0) { throw 'Standalone execution failed' }
           Pop-Location
