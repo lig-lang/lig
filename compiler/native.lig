@@ -164,7 +164,7 @@ function find_function(vec, str) as (functions, name)
     return -1
 
 function builtin_names()
-    return [["args"], ["print", "count", "warn", "exit", "floor", "tostr", "readfile", "readlines", "exists", "tonum", "cantonum", "veccopy", "objcopy", "ceil", "round", "abs", "sqrt"], ["append", "contains", "startswith", "endswith", "writefile", "appendfile", "split", "join"]]
+    return [["args"], ["print", "count", "warn", "exit", "floor", "tostr", "readfile", "readlines", "exists", "tonum", "cantonum", "veccopy", "objcopy", "ceil", "round", "abs", "sqrt", "sort", "min", "max"], ["pad", "append", "contains", "startswith", "endswith", "writefile", "appendfile", "split", "join"]]
 
 function builtin_arity(str) as (name)
     lists = builtin_names()
@@ -510,7 +510,13 @@ function emit_descriptors(vec) as (state)
     for arity in [0 .. count(lists) - 1]
         for name in lists[arity]
             descriptor = ".Lbuiltin_descriptor_" + name
-            code += descriptor + ": .quad " + descriptor + ", " + tostr(arity) + ", .Lbuiltin_" + name + ", 0, " + constant_text(state, name) + ", 0\n"
+            builtin = ".Lbuiltin_" + name
+            options = "0"
+            if name == "tostr" or name == "pad" or name == "sort" or name == "min" or name == "max"
+                options = "lig_native_options_" + name
+                if name != "tostr"
+                    builtin = "0"
+            code += descriptor + ": .quad " + descriptor + ", " + tostr(arity) + ", " + builtin + ", 0, " + constant_text(state, name) + ", 0, " + options + "\n"
     for moduleid in [0 .. count(state[1]) - 1]
         functions = state[1][moduleid]
         for slot in [0 .. count(functions) - 1]
@@ -546,7 +552,7 @@ function emit_group(vec, num, num, bool) as (state, moduleid, slot, public_only)
             if declaration[7]
                 eligible = "0"
             body += "    .quad " + function_symbol(moduleid, i) + ", " + tostr(count(declaration[3])) + ", " + signature_symbol(moduleid, i) + ", " + eligible + "\n"
-    return group_symbol(moduleid, slot, public_only) + ": .quad " + canonical + ", " + tostr(total) + ", 0, " + fallback + ", " + constant_text(state, name) + ", " + special_symbol(moduleid, slot) + "\n" + body
+    return group_symbol(moduleid, slot, public_only) + ": .quad " + canonical + ", " + tostr(total) + ", 0, " + fallback + ", " + constant_text(state, name) + ", " + special_symbol(moduleid, slot) + ", 0\n" + body
 
 function special_symbol(num, num) as (moduleid, slot)
     return group_symbol(moduleid, slot, false) + "_special"

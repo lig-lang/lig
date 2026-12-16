@@ -29,7 +29,9 @@ typedef struct {
     size_t capacity;
 } Vector;
 
+typedef struct Class Class;
 typedef Value (*NativeBody)(const Value *arguments);
+typedef Value (*OptionBuiltin)(const Vector *args, size_t positional, const Class *caller);
 
 typedef struct {
     const Text *name;
@@ -56,10 +58,10 @@ typedef struct Callable {
     const struct Callable *fallback;
     const Text *name;
     SpecialValue **special;
+    OptionBuiltin options;
     Signature signatures[];
 } Callable;
 
-typedef struct Class Class;
 typedef struct Object Object;
 typedef Value (*MethodBody)(const Value *arguments, Object *receiver);
 
@@ -105,7 +107,7 @@ static Object *objects;
 
 _Static_assert(sizeof(Class) == 48 && sizeof(Field) == 24 && sizeof(Method) == 56, "assembly object layout");
 
-_Static_assert(offsetof(Callable, signatures) == 48, "assembly callable layout");
+_Static_assert(offsetof(Callable, signatures) == 56, "assembly callable layout");
 _Static_assert(sizeof(Signature) == 32 && sizeof(Parameter) == 16, "assembly signature layout");
 
 _Static_assert(sizeof(Value) == 16, "assembly value layout");
@@ -1028,10 +1030,13 @@ void lig_native_finalize(void) {
 
 static Value call_value(Value target, const Vector *args, int use_special, const Class *caller) {
     int named = 0;
+    size_t positional = args->length;
     for (size_t i = 0; i < args->length; ++i) {
-        if (entry_key(args, i))
+        if (entry_key(args, i)) {
+            if (!named)
+                positional = i;
             named = 1;
-        else if (named)
+        } else if (named)
             fail("positional arguments must precede named arguments");
     }
 
@@ -1042,6 +1047,12 @@ static Value call_value(Value target, const Vector *args, int use_special, const
     if (target.tag != CALLABLE)
         fail("value is not callable");
     const Callable *callable = (const Callable *)target.payload;
+
+    if (callable->options && (named || !callable->builtin)) {
+        if (positional != callable->count)
+            fail("no matching function signature");
+        return callable->options(args, positional, caller);
+    }
 
     NativeBody body = NULL;
     Value *bound = NULL;
@@ -1191,7 +1202,7 @@ static int try_neighbor(char *scientific, size_t size, double number) {
     return 0;
 }
 
-Value lig_native_format_real(Value value) {
+static Value format_real(Value value, int fixed) {
     double number = as_real(value);
     char scientific[32];
     for (int precision = 0; precision < DBL_DECIMAL_DIG; ++precision) {
@@ -1203,9 +1214,9 @@ Value lig_native_format_real(Value value) {
     char *marker = strchr(scientific, 'e');
     int exponent = (int)strtol(marker + 1, NULL, 10);
     *marker = 0;
-    char formatted[40];
+    char formatted[384];
     double magnitude = fabs(number);
-    if (magnitude != 0 && (magnitude < 1e-4 || magnitude >= 1e16)) {
+    if (!fixed && magnitude != 0 && (magnitude < 1e-4 || magnitude >= 1e16)) {
         int length = snprintf(formatted, sizeof(formatted), "%se%d", scientific, exponent);
         return text_value(formatted, length);
     }
@@ -1240,4 +1251,297 @@ Value lig_native_format_real(Value value) {
         *out++ = '0';
     }
     return text_value(formatted, out - formatted);
+}
+
+Value lig_native_format_real(Value value) {
+    return format_real(value, 0);
+}
+
+static int key_is(const Text *key, const char *literal) {
+    size_t length = strlen(literal);
+    return key->length == length && memcmp(key->bytes, literal, length) == 0;
+}
+
+static size_t option_length(Value value) {
+    if (value.tag != INTEGER || value.payload > 1000000)
+        fail("size out of range");
+    return (size_t)value.payload;
+}
+
+/* Every finite binary64 has at most 1074 fractional decimal digits. */
+static Text *fixed_digits(Value value, size_t digits) {
+    char exact[1390];
+    int negative;
+    if (value.tag == INTEGER) {
+        int64_t integer = (int64_t)value.payload;
+        negative = integer < 0;
+        uint64_t magnitude = negative ? 0 - (uint64_t)integer : (uint64_t)integer;
+        snprintf(exact, sizeof(exact), "%" PRIu64, magnitude);
+    } else {
+        double number = as_real(value);
+        negative = number < 0;
+        snprintf(exact, sizeof(exact), "%.1074f", fabs(number));
+    }
+
+    char *point = strchr(exact, '.');
+    size_t whole = point ? (size_t)(point - exact) : strlen(exact);
+    const char *fraction = point ? point + 1 : "";
+    size_t available = strlen(fraction);
+    size_t kept = digits < available ? digits : available;
+    size_t length = whole + digits;
+    char *rounded = allocate(length, 1, 1);
+    rounded[0] = '0';
+    memcpy(rounded + 1, exact, whole);
+    memcpy(rounded + 1 + whole, fraction, kept);
+    memset(rounded + 1 + whole + kept, '0', digits - kept);
+
+    if (digits < available && fraction[digits] >= '5')
+        for (size_t i = length + 1; i != 0;) {
+            --i;
+            if (rounded[i] == '9')
+                rounded[i] = '0';
+            else {
+                ++rounded[i];
+                break;
+            }
+        }
+
+    const char *start = rounded;
+    if (rounded[0] == '0')
+        ++start;
+    else {
+        ++whole;
+        ++length;
+    }
+    size_t index = 0;
+    while (index < length && start[index] == '0')
+        ++index;
+    negative = negative && index != length;
+    Text *text = new_text(length + negative + (digits != 0));
+    unsigned char *out = text->bytes;
+    if (negative)
+        *out++ = '-';
+    memcpy(out, start, whole);
+    if (digits) {
+        out[whole] = '.';
+        memcpy(out + whole + 1, start + whole, digits);
+    }
+    free(rounded);
+    return text;
+}
+
+static Text *group_decimal(const Text *text, const Text *separator) {
+    size_t first = text->bytes[0] == '-';
+    const unsigned char *point = memchr(text->bytes, '.', text->length);
+    size_t end = point ? (size_t)(point - text->bytes) : text->length;
+    size_t groups = (end - first - 1) / 3;
+    if (groups && separator->length > (SIZE_MAX - text->length) / groups)
+        fail("result too large");
+    Text *result = new_text(text->length + groups * separator->length);
+    unsigned char *out = result->bytes;
+    for (size_t i = 0; i < end; ++i) {
+        if (i > first && (end - i) % 3 == 0) {
+            memcpy(out, separator->bytes, separator->length);
+            out += separator->length;
+        }
+        *out++ = text->bytes[i];
+    }
+    memcpy(out, text->bytes + end, text->length - end);
+    return result;
+}
+
+Value lig_native_options_tostr(const Vector *args, size_t positional, const Class *caller) {
+    (void)caller;
+    Value value = args->items[0];
+    if (!is_number(value))
+        fail("tostr formatting needs a number");
+    const Text *separator = NULL;
+    size_t digits = 0;
+    int fixed = 0;
+    for (size_t i = positional; i < args->length; ++i) {
+        const Text *key = entry_key(args, i);
+        Value option = args->items[i];
+        if (key_is(key, "digits") && option.tag == INTEGER) {
+            digits = option_length(option);
+            fixed = 1;
+        } else if (key_is(key, "sep") && option.tag == TEXT && ((const Text *)option.payload)->length) {
+            separator = (const Text *)option.payload;
+        } else {
+            fail("invalid tostr option");
+        }
+    }
+
+    Text *text;
+    if (fixed)
+        text = fixed_digits(value, digits);
+    else if (value.tag == REAL)
+        text = (Text *)format_real(value, 1).payload;
+    else {
+        char decimal[32];
+        int length = snprintf(decimal, sizeof(decimal), "%" PRId64, (int64_t)value.payload);
+        text = (Text *)text_value(decimal, length).payload;
+    }
+    if (separator) {
+        Text *grouped = group_decimal(text, separator);
+        free(text);
+        text = grouped;
+    }
+    return (Value){(uintptr_t)text, TEXT};
+}
+
+typedef struct { uint32_t first, last; } CodeRange;
+#include "runtime_width.h"
+
+static int in_ranges(const CodeRange *ranges, size_t count, uint32_t code) {
+    size_t start = 0;
+    while (start < count) {
+        size_t middle = start + (count - start) / 2;
+        if (ranges[middle].last < code)
+            start = middle + 1;
+        else if (ranges[middle].first > code)
+            count = middle;
+        else
+            return 1;
+    }
+    return 0;
+}
+
+static size_t display_width(const Text *text) {
+    size_t width = 0;
+    for (size_t i = 0; i < text->length;) {
+        uint32_t code = text->bytes[i++];
+        if (code >= 0x80) {
+            size_t extra = code < 0xe0 ? 1 : code < 0xf0 ? 2 : 3;
+            code &= (1u << (6 - extra)) - 1;
+            for (size_t j = 0; j < extra; ++j)
+                code = (code << 6) | (text->bytes[i++] & 0x3f);
+        }
+        if (!in_ranges(width_zero, sizeof(width_zero) / sizeof(*width_zero), code))
+            width += in_ranges(width_wide, sizeof(width_wide) / sizeof(*width_wide), code) ? 2 : 1;
+    }
+    return width;
+}
+
+Value lig_native_options_pad(const Vector *args, size_t positional, const Class *caller) {
+    (void)caller;
+    if (args->items[0].tag != TEXT)
+        fail("pad expects text");
+    const Text *text = (const Text *)args->items[0].payload;
+    int right = 0;
+    if (args->length != positional) {
+        Value option = args->items[positional];
+        if (args->length != positional + 1 || !key_is(entry_key(args, positional), "align") || option.tag != TEXT)
+            fail("pad expects align: left or right");
+        const Text *alignment = (const Text *)option.payload;
+        right = key_is(alignment, "right");
+        if (!right && !key_is(alignment, "left"))
+            fail("pad expects align: left or right");
+    }
+    size_t requested = option_length(args->items[1]);
+    size_t width = display_width(text);
+    if (requested <= width)
+        return args->items[0];
+    size_t padding = requested - width;
+    if (padding > SIZE_MAX - text->length)
+        fail("result too large");
+    Text *result = new_text(text->length + padding);
+    memset(result->bytes + (right ? 0 : text->length), ' ', padding);
+    memcpy(result->bytes + (right ? padding : 0), text->bytes, text->length);
+    return (Value){(uintptr_t)result, TEXT};
+}
+
+typedef struct {
+    Value value;
+    Value rank;
+    const Text *key;
+    size_t index;
+} Ranked;
+
+static int compare_ranked(const void *left, const void *right) {
+    const Ranked *a = left, *b = right;
+    int order = lig_native_compare(a->rank, b->rank, 1);
+    return order ? order : (a->index > b->index) - (a->index < b->index);
+}
+
+static void free_vector(Vector *vector) {
+    free(vector->keys);
+    free(vector->items);
+    free(vector);
+}
+
+static Value rank_values(const Vector *args, size_t positional, const Class *caller, int select) {
+    Value key_function = {0, 0};
+    if (args->length != positional) {
+        key_function = args->items[positional];
+        if (args->length != positional + 1 || !key_is(entry_key(args, positional), "key") ||
+            !matches_parameter(CALLABLE, key_function))
+            fail("expected a function passed as a named key argument");
+    }
+    Value target = args->items[0];
+    Vector *snapshot;
+    if (target.tag == VECTOR) {
+        const Vector *source = (const Vector *)target.payload;
+        snapshot = copy_vector(source, 0, source->length, 0);
+    } else if (target.tag == TEXT) {
+        snapshot = (Vector *)lig_native_text_snapshot((const Text *)target.payload).payload;
+    } else {
+        fail("expected vec or str");
+    }
+    size_t count = snapshot->length;
+    if (select && !count)
+        fail("cannot select from an empty sequence");
+    Ranked *ranking = allocate(count ? count : 1, sizeof(*ranking), 0);
+    uint64_t kind = 0;
+    for (size_t i = 0; i < count; ++i) {
+        Value value = snapshot->items[i];
+        Value rank = value;
+        if (key_function.tag) {
+            Vector single = {1, &value, NULL, 1};
+            rank = call_value(key_function, &single, 1, caller);
+        }
+        uint64_t current = is_number(rank) ? INTEGER : rank.tag;
+        if ((current != INTEGER && current != TEXT) || (i && current != kind))
+            fail("ordering keys must be all num or all str");
+        kind = current;
+        ranking[i] = (Ranked){value, rank, entry_key(snapshot, i), i};
+    }
+    free_vector(snapshot);
+
+    Value result;
+    if (select) {
+        size_t best = 0;
+        for (size_t i = 1; i < count; ++i) {
+            int order = lig_native_compare(ranking[i].rank, ranking[best].rank, 1);
+            if ((select < 0 && order < 0) || (select > 0 && order > 0))
+                best = i;
+        }
+        result = ranking[best].value;
+    } else {
+        qsort(ranking, count, sizeof(*ranking), compare_ranked);
+        Vector *sorted = new_vector(count);
+        for (size_t i = 0; i < count; ++i)
+            push_entry(sorted, ranking[i].key, ranking[i].value);
+        if (target.tag == TEXT) {
+            Text *empty = new_text(0);
+            result = lig_native_join(sorted, empty);
+            free(empty);
+            free_vector(sorted);
+        } else {
+            result = vector_value(sorted);
+        }
+    }
+    free(ranking);
+    return result;
+}
+
+Value lig_native_options_sort(const Vector *args, size_t positional, const Class *caller) {
+    return rank_values(args, positional, caller, 0);
+}
+
+Value lig_native_options_min(const Vector *args, size_t positional, const Class *caller) {
+    return rank_values(args, positional, caller, -1);
+}
+
+Value lig_native_options_max(const Vector *args, size_t positional, const Class *caller) {
+    return rank_values(args, positional, caller, 1);
 }
