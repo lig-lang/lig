@@ -13,6 +13,19 @@ jobs:
       - uses: actions/checkout@v5
       - run: rustup toolchain install stable --profile minimal
       - run: timeout 300 cargo +stable build --manifest-path rust/Cargo.toml
+      - name: Check LIG native compiler output
+        run: timeout 180 bash audit/native/check.sh rust/target/debug/lig
+      - name: Rebuild the LIG compiler and audit native executables
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          timeout 300 compiler/build-native.sh rust/target/debug/lig compiler/native.lig "$work/stage1"
+          timeout 180 compiler/build-native.sh --native "$work/stage1" compiler/native.lig "$work/stage2"
+          timeout 180 compiler/build-native.sh --native "$work/stage2" compiler/native.lig "$work/stage3"
+          cmp "$work/stage2" "$work/stage3"
+          timeout 180 python3 audit/run.py "$work/stage3" audit/cases.json --native
       - name: Run the battle example
         shell: bash
         run: |
@@ -228,3 +241,53 @@ jobs:
           printf '%s\n' '["one", "two"]' hello data | diff -u - arguments.actual
       - name: Run the language specification audit
         run: timeout 180 python3 audit/run.py rust/target/debug/lig audit/cases.json
+  windows-native:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build Windows bootstrap
+        run: cargo build --manifest-path rust/Cargo.toml
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          install: diffutils mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-python
+          inherit-path: true
+      - name: Verify Windows native CLI and standalone PE
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          export CC=gcc
+          lig="$PWD/rust/target/debug/lig.exe"
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          mkdir -- "$work/sub"
+          printf 'export answer = 7\n' >"$work/雪.lig"
+          printf 'import "sub/../\\u{96ea}.lig"\nprint(answer)\nprint(args())\n' >"$work/main.lig"
+          "$lig" "$work/main.lig" --run '雪' >"$work/run.out"
+          printf '%s\n' 7 '["雪"]' | diff -u - "$work/run.out"
+          "$lig" "$work/main.lig" --compile
+          test "$(head -c 2 "$work/main.exe")" = MZ
+          rm -- "$work/main.lig" "$work/雪.lig"
+          PATH=/usr/bin "$work/main.exe" '花' >"$work/standalone.out"
+          printf '%s\n' 7 '["花"]' | diff -u - "$work/standalone.out"
+          printf '%s\n' 'import "sub/failed.lig"' >"$work/diagnostic.lig"
+          printf '%s\n' 'print(unknown)' >"$work/sub/failed.lig"
+          "$lig" "$work/diagnostic.lig" --compile
+          rm -- "$work/diagnostic.lig" "$work/sub/failed.lig"
+          status=0
+          "$work/diagnostic.exe" 2>"$work/diagnostic.err" || status=$?
+          test "$status" -eq 1
+          grep -Fx 'Error: sub/failed.lig (line 1): name is not defined' "$work/diagnostic.err"
+      - name: Rebuild the compiler on Windows and audit native executables
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          export CC=gcc
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          timeout 300 compiler/build-native.sh rust/target/debug/lig.exe compiler/native.lig "$work/stage1.exe"
+          timeout 240 compiler/build-native.sh --native "$work/stage1.exe" compiler/native.lig "$work/stage2.exe"
+          timeout 240 compiler/build-native.sh --native "$work/stage2.exe" compiler/native.lig "$work/stage3.exe"
+          cmp "$work/stage2.exe" "$work/stage3.exe"
+          export LIG_AUDIT_BASH="$(cygpath -aw "$(command -v bash)")"
+          PYTHONUTF8=1 timeout 240 python audit/run.py "$work/stage3.exe" audit/cases.json --native

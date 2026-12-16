@@ -1,0 +1,5 @@
+import "shared/../shared/common.lig"
+
+private_value = 10
+export function run_right(num) as (value)
+    return multiply(value) + private_value

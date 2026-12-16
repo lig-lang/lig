@@ -1143,6 +1143,7 @@ const BUILTINS: &[&str] = &[
     "split", "join", "upper", "lower", "trim", "startswith", "endswith", "pad", "min",
     "max", "sum", "sort", "reverse", "random", "randint", "seed", "set", "append",
     "mlexp", "mllog", "mldot", "mlmatvec",
+    "lig_compiler_scalar", "lig_compiler_path",
 ];
 
 fn literal_token(token: &Token) -> Result<Value> {

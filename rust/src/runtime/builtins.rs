@@ -55,6 +55,21 @@ impl Vm {
                 let parsed = syntax::number(s).and_then(|token| literal_token(&token));
                 if name == "cantonum" { Ok(Value::Bool(parsed.is_ok())) } else { parsed }
             }
+            ("lig_compiler_scalar", [Value::Int(value)]) => {
+                let character = u32::try_from(*value).ok().and_then(char::from_u32)
+                    .ok_or("invalid Unicode scalar")?;
+                Ok(Value::string(character.to_string()))
+            }
+            ("lig_compiler_path", [Value::Str(path)]) => {
+                let result = fs::canonicalize(&*compiler_path_name(path)).and_then(|path| {
+                    path.into_os_string().into_string().map(|path| {
+                        if cfg!(windows) { Value::string(path.replace('\\', "/")) } else { Value::string(path) }
+                    }).map_err(|_| {
+                        io::Error::new(io::ErrorKind::InvalidData, "path is not valid UTF-8")
+                    })
+                });
+                Ok(self.io_result(result))
+            }
             ("contains", [Value::Str(s), Value::Str(t)]) => Ok(Value::Bool(s.contains(t.as_ref()))),
             ("find", [Value::Str(s), Value::Str(t)]) => {
                 let byte = s.find(t.as_ref()).ok_or("text not found")?;
@@ -120,7 +135,7 @@ impl Vm {
             }
             ("exists", [Value::Str(path)]) => Ok(Value::Bool(Path::new(path.as_ref()).is_file())),
             ("readfile" | "readlines", [Value::Str(path)]) => {
-                let result = fs::read_to_string(path.as_ref()).map(|file| {
+                let result = fs::read_to_string(&*compiler_path_name(path)).map(|file| {
                     let file = file.strip_prefix('\u{feff}').unwrap_or(&file).replace("\r\n", "\n");
                     if name == "readfile" { Value::string(file) }
                     else {
@@ -241,6 +256,14 @@ impl Vm {
             }
             Ok((best.1).1)
         }
+    }
+}
+
+fn compiler_path_name(path: &str) -> std::borrow::Cow<'_, str> {
+    if cfg!(windows) && path.starts_with("//?/") {
+        std::borrow::Cow::Owned(path.replace('/', "\\"))
+    } else {
+        std::borrow::Cow::Borrowed(path)
     }
 }
 

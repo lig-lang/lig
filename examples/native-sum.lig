@@ -1,0 +1,11 @@
+bias = 1
+function square(num) as (x)
+    return x * x + bias
+
+total = 0
+for i in [1 .. 5]
+    total += square(i)
+if total > 50 and not false
+    print(total)
+else
+    print(0)

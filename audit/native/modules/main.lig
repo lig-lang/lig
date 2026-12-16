@@ -1,0 +1,10 @@
+import "left.lig", "right.lig"
+import "./left.lig"
+
+private_value = 100
+print(run_left(2))
+print(run_right(2))
+print(public_value)
+public_value = 9
+print(public_value)
+print(private_value)
