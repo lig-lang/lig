@@ -733,7 +733,7 @@ static int bind_arguments(const Signature *signature, const Vector *args, Value 
     return 1;
 }
 
-Value lig_native_call(Value target, Vector *args) {
+static Value call_value(Value target, const Vector *args) {
     if (target.tag != CALLABLE)
         fail("value is not callable");
     const Callable *callable = (const Callable *)target.payload;
@@ -767,6 +767,17 @@ Value lig_native_call(Value target, Vector *args) {
 
     Value result = body(bound ? bound : args->items);
     free(bound);
+    return result;
+}
+
+Value lig_native_operator(const Callable *callable, size_t arity, Value left, Value right) {
+    Value values[] = {left, right};
+    Vector args = {arity, values, NULL, arity};
+    return call_value((Value){(uintptr_t)callable, CALLABLE}, &args);
+}
+
+Value lig_native_call(Value target, Vector *args) {
+    Value result = call_value(target, args);
     free(args->items);
     free(args->keys);
     free(args);

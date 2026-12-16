@@ -171,6 +171,63 @@ function emit_call(vec, vec, vec, bool) as (context, target, args, need_value)
         code += require_value()
     return code
 
+function operator_descriptor(vec, str) as (context, name)
+    state = context[0]
+    moduleid = context[4]
+    slot = find_function(state[1][moduleid], name)
+    if slot >= 0
+        return group_symbol(moduleid, slot, false)
+    dependency = imported_module(state[4], moduleid, name)
+    if dependency >= 0
+        slot = find_function(state[1][dependency], name)
+        if slot >= 0
+            return group_symbol(dependency, slot, true)
+    return ""
+
+function custom_operator(str, num) as (descriptor, arity)
+    if descriptor == ""
+        return "    jmp .Lundefined\n"
+    code = ""
+    if arity == 1
+        code = "    movq %rax, %r8\n    movq %rdx, %r9\n"
+    return code + "    leaq " + descriptor + "(%rip), %rdi\n    movl $" + tostr(arity) + ", %esi\n    movq %rdx, %r11\n    movq %r8, %rdx\n    movq %r9, %rcx\n    movq %rax, %r8\n    movq %r11, %r9\n    call lig_native_operator@PLT\n"
+
+function binary_fallback(vec, str, str) as (context, op, standard)
+    descriptor = operator_descriptor(context, op)
+    if descriptor == "" or op == "==" or op == "!="
+        return standard
+    state = context[0]
+    builtin = label(state)
+    check_right = label(state)
+    fallback = label(state)
+    done = label(state)
+    code = "    cmpq $1, %r9\n    je " + check_right + "\n    cmpq $5, %r9\n    je " + check_right + "\n"
+    if op == "+" or op == "<" or op == "<=" or op == ">" or op == ">=" or op == "*"
+        code += "    cmpq $3, %r9\n    jne " + fallback + "\n"
+        right_tag = "3"
+        if op == "*"
+            right_tag = "1"
+        code += "    cmpq $" + right_tag + ", %rdx\n    je " + builtin + "\n"
+    code += "    jmp " + fallback + "\n" + check_right + ":\n"
+    code += "    cmpq $1, %rdx\n    je " + builtin + "\n    cmpq $5, %rdx\n    je " + builtin + "\n"
+    return code + fallback + ":\n" + custom_operator(descriptor, 2) + "    jmp " + done + "\n" + builtin + ":\n" + standard + done + ":\n"
+
+function relation_code(vec, str) as (context, op)
+    if op == "==" or op == "!=" or op == "<" or op == "<=" or op == ">" or op == ">="
+        return binary_fallback(context, op, compare(op))
+    return custom_operator(operator_descriptor(context, op), 2)
+
+function unary_code(vec, str, bool) as (context, op, custom_only)
+    descriptor = operator_descriptor(context, op)
+    if custom_only
+        return custom_operator(descriptor, 1)
+    code = "    movl $'" + op + "', %ecx\n    call .Lnumeric_unary\n"
+    if descriptor == ""
+        return code
+    numeric = label(context[0])
+    done = label(context[0])
+    return "    cmpq $1, %rdx\n    je " + numeric + "\n    cmpq $5, %rdx\n    je " + numeric + "\n" + custom_operator(descriptor, 1) + "    jmp " + done + "\n" + numeric + ":\n" + code + done + ":\n"
+
 function emit_vector_entry(vec, vec) as (context, entry)
     kind = entry[0]
     code = emit_expr(context, entry[1])
@@ -226,18 +283,21 @@ function emit_expression(vec, vec, bool) as (context, expr, need_value)
         return "    xorq %rax, %rax\n    movq $2, %rdx\n"
     if kind == "call"
         return emit_call(context, expr[1], expr[2], need_value)
-    if kind == "unary"
+    if kind == "unary" or kind == "custom_unary"
         code = emit_expr(context, expr[2])
         if expr[1] == "not"
             return code + require_tag(2) + "    xorq $1, %rax\n"
-        return code + "    movl $'" + expr[1] + "', %ecx\n    call .Lnumeric_unary\n"
+        code += unary_code(context, expr[1], kind == "custom_unary")
+        if need_value
+            code += require_value()
+        return code
     if kind == "chain"
         done = label(context[0])
         code = emit_expr(context, expr[1])
         for relation in expr[2]
             code += "    pushq %rdx\n    pushq %rax\n" + emit_expr(context, relation[1])
             code += "    popq %r8\n    popq %r9\n    pushq %rdx\n    pushq %rax\n"
-            code += compare(relation[0]) + "    popq %rcx\n    popq %r11\n"
+            code += relation_code(context, relation[0]) + require_tag(2) + "    popq %rcx\n    popq %r11\n"
             code += "    testq %rax, %rax\n    je " + done + "\n    movq %rcx, %rax\n    movq %r11, %rdx\n"
         return code + "    movq $1, %rax\n    movq $2, %rdx\n" + done + ":\n"
     op = expr[1]
@@ -251,8 +311,12 @@ function emit_expression(vec, vec, bool) as (context, expr, need_value)
     code += "    pushq %rdx\n    pushq %rax\n" + emit_expr(context, expr[3])
     code += "    popq %r8\n    popq %r9\n"
     if op == "+" or op == "-" or op == "*" or op == "/" or op == "%" or op == "^"
-        return code + arithmetic(op, context[0])
-    fail(0, "unknown binary operator " + op)
+        code += binary_fallback(context, op, arithmetic(op, context[0]))
+    else
+        code += custom_operator(operator_descriptor(context, op), 2)
+    if need_value
+        code += require_value()
+    return code
 
 function emit_for(vec, vec) as (context, stmt)
     row = tostr(stmt[1])
@@ -278,7 +342,7 @@ function emit_statement(vec, vec) as (context, stmt)
     if kind == "set"
         if stmt[3] == "="
             return emit_expr(context, stmt[4]) + write_name(context, stmt[2])
-        return read_name(context, stmt[2]) + "    pushq %rdx\n    pushq %rax\n" + emit_expr(context, stmt[4]) + "    popq %r8\n    popq %r9\n" + arithmetic(stmt[3][0], context[0]) + write_name(context, stmt[2])
+        return read_name(context, stmt[2]) + "    pushq %rdx\n    pushq %rax\n" + emit_expr(context, stmt[4]) + "    popq %r8\n    popq %r9\n" + binary_fallback(context, stmt[3][0], arithmetic(stmt[3][0], context[0])) + require_value() + write_name(context, stmt[2])
     if kind == "expr_stmt"
         return emit_expression(context, stmt[2], false)
     if kind == "set_index"
@@ -311,7 +375,7 @@ function emit_index_assignment(vec, vec) as (context, stmt)
     if stmt[4] != "="
         code += "    movq 16(%rsp), %r8\n    movq 24(%rsp), %r9\n    call .Lget_vec\n"
         code += "    pushq %rdx\n    pushq %rax\n" + emit_expr(context, stmt[5])
-        code += "    popq %r8\n    popq %r9\n" + arithmetic(stmt[4][0], context[0])
+        code += "    popq %r8\n    popq %r9\n" + binary_fallback(context, stmt[4][0], arithmetic(stmt[4][0], context[0])) + require_value()
     else
         code += emit_expr(context, stmt[5])
     code += "    movq %rax, %rcx\n    movq %rdx, %r8\n"

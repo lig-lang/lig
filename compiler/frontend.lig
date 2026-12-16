@@ -12,7 +12,7 @@ export function identifier(str) as (name)
     if name == "" or not letter(name[0])
         return false
     for c in name
-        if not letter(c) and not digit(c)
+        if not letter(c) and not digit(c) and not contains("?!", c)
             return false
     return true
 
@@ -98,22 +98,31 @@ function tokenize(str, num) as (text, line)
                         i = end
                     else
                         if letter(c)
-                            first = i
-                            i += 1
-                            loop i < size and (letter(text[i]) or digit(text[i]))
-                                i += 1
-                            tokens = append(tokens, text[first .. i - 1])
+                            end = identifier_end(text, i)
+                            tokens = append(tokens, text[i .. end - 1])
+                            i = end
                         else
                             if pair == "==" or pair == "!=" or pair == "<=" or pair == ">=" or pair == "+=" or pair == "-=" or pair == "*=" or pair == "/=" or pair == ".."
                                 tokens = append(tokens, pair)
                                 i += 2
                             else
-                                if contains("()[],:=+-*/%^<>", c)
+                                if contains("()[],:=+-*/%^<>!&|~?$", c)
                                     tokens = append(tokens, c)
                                     i += 1
                                 else
                                     fail(line, "unsupported source character " + c)
     return tokens
+
+function identifier_end(str, num) as (text, first)
+    i = first + 1
+    loop i < count(text)
+        c = text[i]
+        if not letter(c) and not digit(c) and not contains("?!", c)
+            return i
+        if c == "!" and i + 1 < count(text) and text[i + 1] == "="
+            return i
+        i += 1
+    return i
 
 function number_end(str, num) as (text, first)
     i = first + 1
@@ -179,7 +188,13 @@ function done(vec) as (cursor)
     if peek(cursor) != ""
         fail(cursor[2], "unexpected token " + peek(cursor))
 
-function precedence(str) as (symbol)
+export function operator_style(vec, str) as (operators, name)
+    for entry in operators
+        if entry[0] == name
+            return entry[1]
+    return ""
+
+function precedence(str, vec) as (symbol, operators)
     if symbol == "or"
         return 1
     if symbol == "and"
@@ -187,11 +202,16 @@ function precedence(str) as (symbol)
     if symbol == "==" or symbol == "!=" or symbol == "<" or symbol == ">" or symbol == "<=" or symbol == ">="
         return 3
     if symbol == "+" or symbol == "-"
-        return 4
-    if symbol == "*" or symbol == "/" or symbol == "%"
         return 5
+    if symbol == "*" or symbol == "/" or symbol == "%"
+        return 6
     if symbol == "^"
-        return 7
+        return 8
+    style = operator_style(operators, symbol)
+    if style == "comparison"
+        return 3
+    if style == "infix"
+        return 4
     return 0
 
 function number_token(str) as (token)
@@ -225,7 +245,9 @@ function primary(vec) as (cursor)
             if cantonum(number) and (cursor[1] + 1 >= count(cursor[0]) or cursor[0][cursor[1] + 1] != "^")
                 take(cursor)
                 return ["int", tostr(tonum(number))]
-        return ["unary", token, expression(cursor, 6)]
+        return ["unary", token, expression(cursor, 7)]
+    if operator_style(cursor[3], token) == "prefix"
+        return ["custom_unary", token, expression(cursor, 7)]
     if number_token(token)
         if not cantonum(token)
             fail(cursor[2], "invalid number " + token)
@@ -271,26 +293,29 @@ function vector_expression(vec) as (entries)
 
 function atom(vec) as (cursor)
     value = primary(cursor)
-    loop peek(cursor) == "[" or peek(cursor) == "("
+    loop peek(cursor) == "[" or peek(cursor) == "(" or operator_style(cursor[3], peek(cursor)) == "postfix"
         opening = take(cursor)
         if opening == "("
             value = ["call", value, read_entries(cursor, ")")]
         else
-            index = expression(cursor, 1)
-            if peek(cursor) == ".."
-                take(cursor)
-                last = expression(cursor, 1)
-                expect(cursor, "]")
-                value = ["slice", value, index, last]
+            if opening == "["
+                index = expression(cursor, 1)
+                if peek(cursor) == ".."
+                    take(cursor)
+                    last = expression(cursor, 1)
+                    expect(cursor, "]")
+                    value = ["slice", value, index, last]
+                else
+                    expect(cursor, "]")
+                    value = ["get", value, index]
             else
-                expect(cursor, "]")
-                value = ["get", value, index]
+                value = ["custom_unary", opening, value]
     return value
 
 function expression(vec, num) as (cursor, minimum)
     left = atom(cursor)
     symbol = peek(cursor)
-    power = precedence(symbol)
+    power = precedence(symbol, cursor[3])
     loop power >= minimum
         take(cursor)
         next_power = power + 1
@@ -299,17 +324,17 @@ function expression(vec, num) as (cursor, minimum)
         right = expression(cursor, next_power)
         if power == 3
             chain = [[symbol, right]]
-            loop precedence(peek(cursor)) == 3
+            loop precedence(peek(cursor), cursor[3]) == 3
                 relation = take(cursor)
                 chain = append(chain, [relation, expression(cursor, 4)])
             left = ["chain", left, chain]
         else
             left = ["binary", symbol, left, right]
         symbol = peek(cursor)
-        power = precedence(symbol)
+        power = precedence(symbol, cursor[3])
     return left
 
-function parameters(vec) as (cursor)
+function type_list(vec) as (cursor)
     expect(cursor, "(")
     types = []
     if peek(cursor) != ")"
@@ -318,6 +343,12 @@ function parameters(vec) as (cursor)
             take(cursor)
             types = append(types, parameter_type(cursor))
     expect(cursor, ")")
+    return types
+
+function parameters(vec) as (cursor)
+    return parameter_names(cursor, type_list(cursor))
+
+function parameter_names(vec, vec) as (cursor, types)
     names = []
     if peek(cursor) == "as"
         take(cursor)
@@ -350,6 +381,33 @@ function nested(vec, num) as (parser, parent)
         fail(row[0], "expected an indented block")
     return block(parser, row[1])
 
+function operator_header(vec, str) as (cursor, keyword)
+    types = []
+    style = "prefix"
+    if peek(cursor) == "("
+        types = type_list(cursor)
+        if count(types) != 1
+            fail(cursor[2], "expected one left operand type")
+        style = "postfix"
+    name = take(cursor)
+    if startswith(name, "@") or number_token(name) or contains("()[],:=", name)
+        fail(cursor[2], "expected an operator name")
+    if peek(cursor) == "("
+        types_after = type_list(cursor)
+        if count(types_after) != 1
+            fail(cursor[2], "expected one right operand type")
+        types = append(types, types_after[0])
+        if style == "postfix"
+            style = "infix"
+    else
+        if style == "prefix"
+            fail(cursor[2], "expected a right operand type")
+    if keyword == "comparison"
+        if style != "infix"
+            fail(cursor[2], "comparison requires two operands")
+        style = "comparison"
+    return [name, style, types]
+
 function statement(vec, num, vec) as (cursor, indent, parser)
     first = take(cursor)
     row = cursor[2]
@@ -359,7 +417,7 @@ function statement(vec, num, vec) as (cursor, indent, parser)
             fail(row, "export must be at file scope")
         exported = true
         first = take(cursor)
-        if first != "function" and (not identifier(first) or peek(cursor) != "=")
+        if first != "function" and first != "operator" and first != "comparison" and (not identifier(first) or peek(cursor) != "=")
             fail(row, "expected an exported function or variable")
     if first == "import"
         if indent != 0 or exported
@@ -385,10 +443,19 @@ function statement(vec, num, vec) as (cursor, indent, parser)
         return [first, row, condition, yes, no]
     if first == "for"
         name = name_token(cursor)
+        if operator_style(cursor[3], name) != ""
+            fail(row, "iteration variable cannot share an operator name")
         expect(cursor, "in")
         values = expression(cursor, 1)
         done(cursor)
         return ["for", row, name, values, nested(parser, indent)]
+    if first == "operator" or first == "comparison"
+        if indent != 0
+            fail(row, "operators must be defined at file scope")
+        header = operator_header(cursor, first)
+        names = parameter_names(cursor, header[2])
+        done(cursor)
+        return ["function", row, header[0], names[0], nested(parser, indent), names[1], exported]
     if first == "function"
         if indent != 0
             fail(row, "functions must be defined at file scope")
@@ -451,8 +518,33 @@ function block(vec, num) as (parser, indent)
         if row[1] != indent
             fail(row[0], "unexpected indentation")
         parser[1] += 1
-        statements = append(statements, statement([row[2], 0, row[0]], indent, parser))
+        statements = append(statements, statement([row[2], 0, row[0], parser[2]], indent, parser))
     return statements
 
-export function parse(str) as (source)
-    return block([sourcelines(source), 0], 0)
+export function scan(vec, str) as (headers, source)
+    rows = sourcelines(source)
+    seen_body = false
+    for row in rows
+        cursor = [row[2], 0, row[0], []]
+        first = take(cursor)
+        if first == "import"
+            if seen_body or row[1] != 0
+                fail(row[0], "import must be at the start of the file")
+            headers[0] = append(headers[0], statement([row[2], 0, row[0], []], 0, []))
+        else
+            seen_body = true
+            exported = first == "export"
+            if exported
+                first = take(cursor)
+            if first == "operator" or first == "comparison"
+                if row[1] != 0
+                    fail(row[0], "operators must be defined at file scope")
+                definition = operator_header(cursor, first)
+                previous = operator_style(headers[1], definition[0])
+                if previous != "" and previous != definition[1]
+                    fail(row[0], "operator has more than one placement")
+                headers[1] = append(headers[1], [definition[0], definition[1], exported])
+    return rows
+
+export function parse(vec, vec) as (rows, operators)
+    return block([rows, 0, operators], 0)

@@ -53,28 +53,34 @@ function load_module(vec, str, vec, num) as (graph, path, active, importline)
     dependencies = []
     exports = []
     imported = []
-    for stmt in parse(result["value"])
+    headers = [[], []]
+    rows = scan(headers, result["value"])
+    operators = headers[1]
+    for import_stmt in headers[0]
+        for requested in import_stmt[2]
+            dependency = load_module(graph, resolve_path(path, requested), append(active, path), import_stmt[1])
+            fresh = true
+            for included in dependencies
+                if included == dependency
+                    fresh = false
+            if fresh
+                for name in graph[0][dependency][3]
+                    if includes(imported, name)
+                        fail(import_stmt[1], name + " is exported by more than one imported file")
+                    imported = append(imported, name)
+                dependencies = append(dependencies, dependency)
+                for entry in graph[0][dependency][4]
+                    if entry[2] and operator_style(operators, entry[0]) == ""
+                        operators = append(operators, entry)
+    for stmt in parse(rows, operators)
         kind = stmt[0]
-        if kind == "import"
-            for requested in stmt[2]
-                dependency = load_module(graph, resolve_path(path, requested), append(active, path), stmt[1])
-                fresh = true
-                for included in dependencies
-                    if included == dependency
-                        fresh = false
-                if fresh
-                    for name in graph[0][dependency][3]
-                        if includes(imported, name)
-                            fail(stmt[1], name + " is exported by more than one imported file")
-                        imported = append(imported, name)
-                    dependencies = append(dependencies, dependency)
-        else
+        if kind != "import"
             body = append(body, stmt)
             if (kind == "function" and stmt[6]) or (kind == "set" and stmt[5])
                 if not includes(exports, stmt[2])
                     exports = append(exports, stmt[2])
     index = count(graph[0])
-    graph[0] = append(graph[0], [path, body, dependencies, exports])
+    graph[0] = append(graph[0], [path, body, dependencies, exports, headers[1]])
     return index
 
 export function load_program(str) as (path)
