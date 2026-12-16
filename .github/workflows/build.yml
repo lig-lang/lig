@@ -250,7 +250,7 @@ jobs:
       - uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
-          install: diffutils mingw-w64-ucrt-x86_64-gcc
+          install: diffutils mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-python
           inherit-path: true
       - name: Verify Windows native CLI and standalone PE
         shell: msys2 {0}
