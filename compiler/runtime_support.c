@@ -9,6 +9,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
 
 enum { INTEGER = 1, BOOLEAN = 2, TEXT = 3, VECTOR = 4, REAL = 5, OBJECT = 6, CALLABLE = 7, CLASS = 8, METHOD = 9, SUPER = 10 };
 
@@ -1049,7 +1051,7 @@ static Value call_value(Value target, const Vector *args, int use_special, const
     const Callable *callable = (const Callable *)target.payload;
 
     if (callable->options && (named || !callable->builtin)) {
-        if (positional != callable->count)
+        if (callable->count != SIZE_MAX && positional != callable->count)
             fail("no matching function signature");
         return callable->options(args, positional, caller);
     }
@@ -1100,7 +1102,7 @@ Value lig_native_call(Value target, Vector *args, const Class *caller) {
     return result;
 }
 
-Value lig_native_reference_text(Value value) {
+static Value reference_text(Value value) {
     const Text *name;
     const char *prefix;
     switch (value.tag) {
@@ -1253,10 +1255,6 @@ static Value format_real(Value value, int fixed) {
     return text_value(formatted, out - formatted);
 }
 
-Value lig_native_format_real(Value value) {
-    return format_real(value, 0);
-}
-
 static int key_is(const Text *key, const char *literal) {
     size_t length = strlen(literal);
     return key->length == length && memcmp(key->bytes, literal, length) == 0;
@@ -1350,9 +1348,13 @@ static Text *group_decimal(const Text *text, const Text *separator) {
     return result;
 }
 
+static Value display_value(Value value, int convert);
+
 Value lig_native_options_tostr(const Vector *args, size_t positional, const Class *caller) {
     (void)caller;
     Value value = args->items[0];
+    if (args->length == positional)
+        return display_value(value, 1);
     if (!is_number(value))
         fail("tostr formatting needs a number");
     const Text *separator = NULL;
@@ -1406,16 +1408,12 @@ static int in_ranges(const CodeRange *ranges, size_t count, uint32_t code) {
     return 0;
 }
 
+static uint32_t decode_character(const Text *text, size_t *index);
+
 static size_t display_width(const Text *text) {
     size_t width = 0;
     for (size_t i = 0; i < text->length;) {
-        uint32_t code = text->bytes[i++];
-        if (code >= 0x80) {
-            size_t extra = code < 0xe0 ? 1 : code < 0xf0 ? 2 : 3;
-            code &= (1u << (6 - extra)) - 1;
-            for (size_t j = 0; j < extra; ++j)
-                code = (code << 6) | (text->bytes[i++] & 0x3f);
-        }
+        uint32_t code = decode_character(text, &i);
         if (!in_ranges(width_zero, sizeof(width_zero) / sizeof(*width_zero), code))
             width += in_ranges(width_wide, sizeof(width_wide) / sizeof(*width_wide), code) ? 2 : 1;
     }
@@ -1544,4 +1542,569 @@ Value lig_native_options_min(const Vector *args, size_t positional, const Class 
 
 Value lig_native_options_max(const Vector *args, size_t positional, const Class *caller) {
     return rank_values(args, positional, caller, 1);
+}
+
+static void reject_options(const Vector *args, size_t positional) {
+    if (args->length != positional)
+        fail("unexpected named argument");
+}
+
+static const Text *as_text(Value value) {
+    if (value.tag != TEXT)
+        fail("expected str");
+    return (const Text *)value.payload;
+}
+
+static const Vector *as_vector(Value value) {
+    if (value.tag != VECTOR)
+        fail("expected vec");
+    return (const Vector *)value.payload;
+}
+
+typedef struct {
+    unsigned char *bytes;
+    size_t length;
+    size_t capacity;
+} TextBuffer;
+
+static void buffer_append(TextBuffer *out, const void *bytes, size_t length) {
+    if (length > SIZE_MAX - out->length)
+        fail("result too large");
+    size_t needed = out->length + length;
+    if (needed > out->capacity) {
+        size_t capacity = out->capacity <= SIZE_MAX / 2 ? out->capacity * 2 : SIZE_MAX;
+        if (capacity < needed)
+            capacity = needed;
+        unsigned char *grown = realloc(out->bytes, capacity);
+        if (!grown)
+            fail("memory allocation failed");
+        out->bytes = grown;
+        out->capacity = capacity;
+    }
+    if (length)
+        memcpy(out->bytes + out->length, bytes, length);
+    out->length = needed;
+}
+
+static Value buffer_text(TextBuffer *out) {
+    Value text = out->length ? text_value(out->bytes, out->length) : text_value("", 0);
+    free(out->bytes);
+    return text;
+}
+
+static uint32_t decode_character(const Text *text, size_t *index) {
+    uint32_t code = text->bytes[(*index)++];
+    if (code < 0x80)
+        return code;
+    size_t extra = code < 0xe0 ? 1 : code < 0xf0 ? 2 : 3;
+    code &= (1u << (6 - extra)) - 1;
+    for (size_t i = 0; i < extra; ++i)
+        code = (code << 6) | (text->bytes[(*index)++] & 0x3f);
+    return code;
+}
+
+typedef struct DisplayStack {
+    const Vector *vector;
+    const struct DisplayStack *previous;
+} DisplayStack;
+
+static int is_active(const DisplayStack *stack, const Vector *vector) {
+    for (; stack; stack = stack->previous)
+        if (stack->vector == vector)
+            return 1;
+    return 0;
+}
+
+static int convertible(Value value, const DisplayStack *stack) {
+    if (matches_parameter(CALLABLE, value))
+        return 0;
+    if (value.tag != VECTOR)
+        return 1;
+    const Vector *vector = (const Vector *)value.payload;
+    if (is_active(stack, vector))
+        return 1;
+    DisplayStack frame = {vector, stack};
+    for (size_t i = 0; i < vector->length; ++i)
+        if (!convertible(vector->items[i], &frame))
+            return 0;
+    return 1;
+}
+
+static void append_quoted(TextBuffer *out, const Text *text);
+
+static void render_value(TextBuffer *out, Value value, const DisplayStack *stack, int quoted) {
+    if (value.tag == VECTOR) {
+        const Vector *vector = (const Vector *)value.payload;
+        if (is_active(stack, vector)) {
+            buffer_append(out, "[…]", sizeof("[…]") - 1);
+            return;
+        }
+        DisplayStack frame = {vector, stack};
+        buffer_append(out, "[", 1);
+        for (size_t i = 0; i < vector->length; ++i) {
+            if (i)
+                buffer_append(out, ", ", 2);
+            const Text *key = entry_key(vector, i);
+            if (key) {
+                append_quoted(out, key);
+                buffer_append(out, ": ", 2);
+            }
+            render_value(out, vector->items[i], &frame, 1);
+        }
+        buffer_append(out, "]", 1);
+    } else if (value.tag == TEXT) {
+        const Text *text = as_text(value);
+        if (quoted)
+            append_quoted(out, text);
+        else
+            buffer_append(out, text->bytes, text->length);
+    } else if (value.tag == INTEGER) {
+        char decimal[32];
+        int length = snprintf(decimal, sizeof(decimal), "%" PRId64, (int64_t)value.payload);
+        buffer_append(out, decimal, length);
+    } else if (value.tag == BOOLEAN) {
+        const char *word = value.payload ? "true" : "false";
+        buffer_append(out, word, strlen(word));
+    } else if (value.tag) {
+        Value formatted = value.tag == REAL ? format_real(value, 0) : reference_text(value);
+        Text *text = (Text *)formatted.payload;
+        buffer_append(out, text->bytes, text->length);
+        free(text);
+    }
+}
+
+static Value display_value(Value value, int convert) {
+    if (convert && !convertible(value, NULL))
+        fail("cannot convert a function to str");
+    if (value.tag == TEXT)
+        return value;
+    TextBuffer out = {0};
+    render_value(&out, value, NULL, 0);
+    return buffer_text(&out);
+}
+
+static Value write_display(const Vector *args, size_t positional, FILE *stream, int newline) {
+    reject_options(args, positional);
+    Value value = display_value(args->items[0], 0);
+    const Text *text = as_text(value);
+    if (fwrite(text->bytes, 1, text->length, stream) != text->length ||
+        (newline && fputc('\n', stream) == EOF) || fflush(stream) == EOF)
+        fail("could not write output");
+    if (args->items[0].tag != TEXT)
+        free((Text *)value.payload);
+    return (Value){0, 0};
+}
+
+Value lig_native_options_print(const Vector *args, size_t positional, const Class *caller) {
+    (void)caller;
+    return write_display(args, positional, stdout, 1);
+}
+
+Value lig_native_options_put(const Vector *args, size_t positional, const Class *caller) {
+    (void)caller;
+    return write_display(args, positional, stdout, 0);
+}
+
+Value lig_native_options_warn(const Vector *args, size_t positional, const Class *caller) {
+    (void)caller;
+    return write_display(args, positional, stderr, 1);
+}
+
+Value lig_native_options_cantostr(const Vector *args, size_t positional, const Class *caller) {
+    (void)caller;
+    reject_options(args, positional);
+    return (Value){convertible(args->items[0], NULL), BOOLEAN};
+}
+
+Value lig_native_options_input(const Vector *args, size_t positional, const Class *caller) {
+    (void)caller;
+    reject_options(args, positional);
+    if (positional > 1)
+        fail("invalid arguments to input");
+    if (positional) {
+        as_text(args->items[0]);
+        write_display(args, positional, stdout, 0);
+    }
+    char *line = NULL;
+    size_t capacity = 0;
+    errno = 0;
+    ssize_t read_length = getline(&line, &capacity, stdin);
+    if (read_length < 0) {
+        free(line);
+        if (feof(stdin))
+            return io_result(0, text_value("end of input", sizeof("end of input") - 1));
+        return io_error(errno ? errno : EIO);
+    }
+    size_t length = (size_t)read_length;
+    if (!valid_utf8((const unsigned char *)line, length)) {
+        free(line);
+        return io_error(EILSEQ);
+    }
+    if (length && line[length - 1] == '\n') {
+        --length;
+        if (length && line[length - 1] == '\r')
+            --length;
+    }
+    Value text = text_value(line, length);
+    free(line);
+    return io_result(1, text);
+}
+
+Value lig_native_options_find(const Vector *args, size_t positional, const Class *caller) {
+    (void)caller;
+    reject_options(args, positional);
+    const Text *text = as_text(args->items[0]), *needle = as_text(args->items[1]);
+    const unsigned char *match = memmem(text->bytes, text->length, needle->bytes, needle->length);
+    if (!match)
+        fail("text not found");
+    uint64_t index = 0;
+    for (const unsigned char *p = text->bytes; p < match; ++p)
+        if ((*p & 0xc0) != 0x80)
+            ++index;
+    return (Value){index, INTEGER};
+}
+
+Value lig_native_options_replace(const Vector *args, size_t positional, const Class *caller) {
+    (void)caller;
+    reject_options(args, positional);
+    const Text *text = as_text(args->items[0]), *from = as_text(args->items[1]), *to = as_text(args->items[2]);
+    if (!from->length)
+        fail("invalid arguments to replace");
+    TextBuffer out = {0};
+    const unsigned char *cursor = text->bytes, *end = cursor + text->length, *match;
+    while ((match = memmem(cursor, end - cursor, from->bytes, from->length))) {
+        buffer_append(&out, cursor, match - cursor);
+        buffer_append(&out, to->bytes, to->length);
+        cursor = match + from->length;
+    }
+    buffer_append(&out, cursor, end - cursor);
+    return buffer_text(&out);
+}
+
+Value lig_native_options_set(const Vector *args, size_t positional, const Class *caller) {
+    (void)caller;
+    reject_options(args, positional);
+    Value target = args->items[0], index = args->items[1], item = args->items[2];
+    if (target.tag == VECTOR) {
+        const Vector *source = as_vector(target);
+        size_t slot = entry_index(source, index);
+        if (slot == source->length)
+            fail("unknown key");
+        Vector *copy = copy_vector(source, 0, source->length, 0);
+        copy->items[slot] = item;
+        return vector_value(copy);
+    }
+    const Text *text = as_text(target), *replacement = as_text(item);
+    size_t length = 0, replacement_end = 0;
+    if (index.tag != INTEGER || !replacement->length)
+        fail("invalid arguments to set");
+    decode_character(replacement, &replacement_end);
+    if (replacement_end != replacement->length)
+        fail("invalid arguments to set");
+    for (size_t i = 0; i < text->length; ++length)
+        decode_character(text, &i);
+    int64_t location = (int64_t)index.payload;
+    if (location < 0)
+        location += (int64_t)length;
+    if (location < 0 || (uint64_t)location >= length)
+        fail("index out of range");
+    size_t start = 0;
+    for (int64_t i = 0; i < location; ++i)
+        decode_character(text, &start);
+    size_t end = start;
+    decode_character(text, &end);
+    TextBuffer out = {0};
+    buffer_append(&out, text->bytes, start);
+    buffer_append(&out, replacement->bytes, replacement->length);
+    buffer_append(&out, text->bytes + end, text->length - end);
+    return buffer_text(&out);
+}
+
+Value lig_native_options_reverse(const Vector *args, size_t positional, const Class *caller) {
+    (void)caller;
+    reject_options(args, positional);
+    if (args->items[0].tag == VECTOR) {
+        const Vector *source = as_vector(args->items[0]);
+        Vector *result = new_vector(source->length);
+        for (size_t i = source->length; i != 0; --i)
+            push_entry(result, entry_key(source, i - 1), source->items[i - 1]);
+        return vector_value(result);
+    }
+    const Text *text = as_text(args->items[0]);
+    Text *result = new_text(text->length);
+    size_t position = text->length;
+    for (size_t i = 0; i < text->length;) {
+        size_t start = i;
+        decode_character(text, &i);
+        position -= i - start;
+        memcpy(result->bytes + position, text->bytes + start, i - start);
+    }
+    return (Value){(uintptr_t)result, TEXT};
+}
+
+Value lig_native_options_sum(const Vector *args, size_t positional, const Class *caller) {
+    (void)caller;
+    reject_options(args, positional);
+    const Vector *source = as_vector(args->items[0]);
+    Value result = {0, INTEGER};
+    for (size_t i = 0; i < source->length; ++i) {
+        if (!is_number(source->items[i]))
+            fail("sum expects numbers");
+        result = lig_native_arithmetic(result, source->items[i], '+');
+    }
+    return result;
+}
+
+typedef struct {
+    uint32_t first, last, stride;
+    int32_t difference;
+} CaseRange;
+
+typedef struct {
+    uint32_t source, mapped[3];
+} CaseExpansion;
+
+#include "runtime_unicode.h"
+
+#define ARRAY_LENGTH(a) (sizeof(a) / sizeof(*(a)))
+
+static void append_character(TextBuffer *out, uint32_t code) {
+    unsigned char bytes[4];
+    size_t count;
+    if (code < 0x80) {
+        bytes[0] = code;
+        count = 1;
+    } else {
+        count = code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
+        for (size_t i = count - 1; i != 0; --i) {
+            bytes[i] = 0x80 | (code & 0x3f);
+            code >>= 6;
+        }
+        static const unsigned char lead[] = {0, 0, 0xc0, 0xe0, 0xf0};
+        bytes[0] = lead[count] | code;
+    }
+    buffer_append(out, bytes, count);
+}
+
+static void append_quoted(TextBuffer *out, const Text *text) {
+    buffer_append(out, "\"", 1);
+    for (size_t i = 0; i < text->length;) {
+        size_t start = i;
+        uint32_t code = decode_character(text, &i);
+        const char *escape = NULL;
+        switch (code) {
+        case 0: escape = "\\0"; break;
+        case '\t': escape = "\\t"; break;
+        case '\r': escape = "\\r"; break;
+        case '\n': escape = "\\n"; break;
+        case '"': escape = "\\\""; break;
+        case '\\': escape = "\\\\"; break;
+        }
+        if (escape)
+            buffer_append(out, escape, 2);
+        else if (in_ranges(debug_escape, ARRAY_LENGTH(debug_escape), code)) {
+            char encoded[16];
+            int length = snprintf(encoded, sizeof(encoded), "\\u{%" PRIx32 "}", code);
+            buffer_append(out, encoded, length);
+        } else {
+            buffer_append(out, text->bytes + start, i - start);
+        }
+    }
+    buffer_append(out, "\"", 1);
+}
+
+static int has_cased_after(const Text *text, size_t index) {
+    while (index < text->length) {
+        uint32_t code = decode_character(text, &index);
+        if (!in_ranges(case_ignorable, ARRAY_LENGTH(case_ignorable), code))
+            return in_ranges(effective_cased, ARRAY_LENGTH(effective_cased), code);
+    }
+    return 0;
+}
+
+static void convert_character(TextBuffer *out, uint32_t code, int upper) {
+    const CaseRange *ranges = upper ? upper_ranges : lower_ranges;
+    size_t high = upper ? ARRAY_LENGTH(upper_ranges) : ARRAY_LENGTH(lower_ranges);
+    size_t low = 0;
+    while (low < high) {
+        size_t middle = low + (high - low) / 2;
+        CaseRange range = ranges[middle];
+        if (code < range.first)
+            high = middle;
+        else if (code > range.last)
+            low = middle + 1;
+        else {
+            if ((code - range.first) % range.stride == 0) {
+                append_character(out, (uint32_t)((int32_t)code + range.difference));
+                return;
+            }
+            break;
+        }
+    }
+    const CaseExpansion *expansions = upper ? upper_expansions : lower_expansions;
+    size_t count = upper ? ARRAY_LENGTH(upper_expansions) : ARRAY_LENGTH(lower_expansions);
+    for (size_t i = 0; i < count; ++i)
+        if (expansions[i].source == code) {
+            for (size_t j = 0; j < ARRAY_LENGTH(expansions[i].mapped) && expansions[i].mapped[j]; ++j)
+                append_character(out, expansions[i].mapped[j]);
+            return;
+        }
+    append_character(out, code);
+}
+
+static Value change_case(const Text *text, int upper) {
+    TextBuffer out = {0};
+    int previous_cased = 0;
+    for (size_t i = 0; i < text->length;) {
+        uint32_t code = decode_character(text, &i);
+        if (!upper && code == 0x03a3 && previous_cased && !has_cased_after(text, i))
+            append_character(&out, 0x03c2);
+        else
+            convert_character(&out, code, upper);
+        if (!in_ranges(case_ignorable, ARRAY_LENGTH(case_ignorable), code))
+            previous_cased = in_ranges(effective_cased, ARRAY_LENGTH(effective_cased), code);
+    }
+    return buffer_text(&out);
+}
+
+Value lig_native_options_upper(const Vector *args, size_t positional, const Class *caller) {
+    (void)caller;
+    reject_options(args, positional);
+    return change_case(as_text(args->items[0]), 1);
+}
+
+Value lig_native_options_lower(const Vector *args, size_t positional, const Class *caller) {
+    (void)caller;
+    reject_options(args, positional);
+    return change_case(as_text(args->items[0]), 0);
+}
+
+Value lig_native_options_trim(const Vector *args, size_t positional, const Class *caller) {
+    (void)caller;
+    reject_options(args, positional);
+    const Text *text = as_text(args->items[0]);
+    static const CodeRange whitespace[] = {
+        {0x09, 0x0d}, {0x20, 0x20}, {0x85, 0x85}, {0xa0, 0xa0}, {0x1680, 0x1680},
+        {0x2000, 0x200a}, {0x2028, 0x2029}, {0x202f, 0x202f}, {0x205f, 0x205f}, {0x3000, 0x3000}
+    };
+    size_t first = text->length, last = text->length;
+    for (size_t i = 0; i < text->length;) {
+        size_t start = i;
+        uint32_t code = decode_character(text, &i);
+        if (!in_ranges(whitespace, ARRAY_LENGTH(whitespace), code)) {
+            if (first == text->length)
+                first = start;
+            last = i;
+        }
+    }
+    return text_value(text->bytes + first, last - first);
+}
+
+static uint64_t random_state[4];
+static int random_initialized;
+
+static void seed_random(uint64_t seed) {
+    for (size_t i = 0; i < ARRAY_LENGTH(random_state); ++i) {
+        seed += UINT64_C(0x9e3779b97f4a7c15);
+        uint64_t mix = (seed ^ (seed >> 30)) * UINT64_C(0xbf58476d1ce4e5b9);
+        mix = (mix ^ (mix >> 27)) * UINT64_C(0x94d049bb133111eb);
+        random_state[i] = mix ^ (mix >> 31);
+    }
+    random_initialized = 1;
+}
+
+static uint64_t rotate_left(uint64_t value, unsigned shift) {
+    return (value << shift) | (value >> (64 - shift));
+}
+
+static uint64_t draw_random(void) {
+    if (!random_initialized) {
+        struct timespec now = {0, 0};
+        timespec_get(&now, TIME_UTC);
+        seed_random(((uint64_t)now.tv_sec * UINT64_C(1000000000) + now.tv_nsec) ^ (uint64_t)getpid());
+    }
+    uint64_t result = rotate_left(random_state[1] * 5, 7) * 9;
+    uint64_t shifted = random_state[1] << 17;
+    random_state[2] ^= random_state[0];
+    random_state[3] ^= random_state[1];
+    random_state[1] ^= random_state[2];
+    random_state[0] ^= random_state[3];
+    random_state[2] ^= shifted;
+    random_state[3] = rotate_left(random_state[3], 45);
+    return result;
+}
+
+Value lig_native_options_seed(const Vector *args, size_t positional, const Class *caller) {
+    (void)caller;
+    reject_options(args, positional);
+    if (args->items[0].tag != INTEGER)
+        fail("seed expects an integer");
+    seed_random(args->items[0].payload);
+    return (Value){0, 0};
+}
+
+Value lig_native_options_random(const Vector *args, size_t positional, const Class *caller) {
+    (void)caller;
+    reject_options(args, positional);
+    return real_value((double)(draw_random() >> 11) * 0x1p-53);
+}
+
+Value lig_native_options_randint(const Vector *args, size_t positional, const Class *caller) {
+    (void)caller;
+    reject_options(args, positional);
+    Value first = args->items[0], last = args->items[1];
+    if (first.tag != INTEGER || last.tag != INTEGER || (int64_t)first.payload > (int64_t)last.payload)
+        fail("invalid arguments to randint");
+    uint64_t span = last.payload - first.payload + 1;
+    if (!span)
+        return (Value){draw_random(), INTEGER};
+    uint64_t discarded = (0 - span) % span;
+    uint64_t draw;
+    do {
+        draw = draw_random();
+    } while (discarded && draw > UINT64_MAX - discarded);
+    return (Value){first.payload + draw % span, INTEGER};
+}
+
+Value lig_native_options_mlexp(const Vector *args, size_t positional, const Class *caller) {
+    (void)caller;
+    reject_options(args, positional);
+    return real_value(exp(as_real(args->items[0])));
+}
+
+Value lig_native_options_mllog(const Vector *args, size_t positional, const Class *caller) {
+    (void)caller;
+    reject_options(args, positional);
+    double value = as_real(args->items[0]);
+    if (value <= 0)
+        fail("log requires a positive number");
+    return real_value(log(value));
+}
+
+static Value dot_product(const Vector *left, const Vector *right) {
+    if (left->length != right->length)
+        fail("vector dimension mismatch");
+    double result = 0;
+    for (size_t i = 0; i < left->length; ++i)
+        result += as_real(left->items[i]) * as_real(right->items[i]);
+    return real_value(result);
+}
+
+Value lig_native_options_mldot(const Vector *args, size_t positional, const Class *caller) {
+    (void)caller;
+    reject_options(args, positional);
+    return dot_product(as_vector(args->items[0]), as_vector(args->items[1]));
+}
+
+Value lig_native_options_mlmatvec(const Vector *args, size_t positional, const Class *caller) {
+    (void)caller;
+    reject_options(args, positional);
+    const Vector *matrix = as_vector(args->items[0]), *input = as_vector(args->items[1]);
+    for (size_t i = 0; i < input->length; ++i)
+        if (!is_number(input->items[i]))
+            fail("matvec requires numeric values");
+    Vector *result = new_vector(matrix->length);
+    for (size_t i = 0; i < matrix->length; ++i)
+        push_entry(result, NULL, dot_product(as_vector(matrix->items[i]), input));
+    return vector_value(result);
 }

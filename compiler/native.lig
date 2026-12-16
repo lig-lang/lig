@@ -164,7 +164,14 @@ function find_function(vec, str) as (functions, name)
     return -1
 
 function builtin_names()
-    return [["args"], ["print", "count", "warn", "exit", "floor", "tostr", "readfile", "readlines", "exists", "tonum", "cantonum", "veccopy", "objcopy", "ceil", "round", "abs", "sqrt", "sort", "min", "max"], ["pad", "append", "contains", "startswith", "endswith", "writefile", "appendfile", "split", "join"]]
+    zero = ["args", "input", "random"]
+    one = ["print", "put", "warn", "count", "exit", "floor", "tostr", "cantostr", "readfile", "readlines", "exists", "tonum", "cantonum", "veccopy", "objcopy", "ceil", "round", "abs", "sqrt", "sort", "min", "max", "upper", "lower", "trim", "sum", "reverse", "seed", "mlexp", "mllog"]
+    two = ["pad", "append", "contains", "find", "startswith", "endswith", "writefile", "appendfile", "split", "join", "randint", "mldot", "mlmatvec"]
+    three = ["replace", "set"]
+    return [zero, one, two, three]
+
+function c_builtins()
+    return ["print", "put", "warn", "tostr", "cantostr", "pad", "sort", "min", "max", "input", "random", "seed", "randint", "upper", "lower", "trim", "reverse", "find", "replace", "set", "sum", "mlexp", "mllog", "mldot", "mlmatvec"]
 
 function builtin_arity(str) as (name)
     lists = builtin_names()
@@ -507,16 +514,19 @@ function signature_symbol(num, num) as (moduleid, slot)
 function emit_descriptors(vec) as (state)
     code = ".section .data.rel.ro\n.p2align 3\n"
     lists = builtin_names()
+    handlers = c_builtins()
     for arity in [0 .. count(lists) - 1]
         for name in lists[arity]
             descriptor = ".Lbuiltin_descriptor_" + name
             builtin = ".Lbuiltin_" + name
             options = "0"
-            if name == "tostr" or name == "pad" or name == "sort" or name == "min" or name == "max"
+            count_text = tostr(arity)
+            if indexof(handlers, name) >= 0
                 options = "lig_native_options_" + name
-                if name != "tostr"
-                    builtin = "0"
-            code += descriptor + ": .quad " + descriptor + ", " + tostr(arity) + ", " + builtin + ", 0, " + constant_text(state, name) + ", 0, " + options + "\n"
+                builtin = "0"
+            if name == "input"
+                count_text = "-1"
+            code += descriptor + ": .quad " + descriptor + ", " + count_text + ", " + builtin + ", 0, " + constant_text(state, name) + ", 0, " + options + "\n"
     for moduleid in [0 .. count(state[1]) - 1]
         functions = state[1][moduleid]
         for slot in [0 .. count(functions) - 1]

@@ -14,10 +14,8 @@
 .endm
 lig_builtin args, 0
 lig_builtin count, 1
-lig_builtin warn, 1
 lig_builtin exit, 1
 lig_builtin floor, 1
-lig_builtin tostr, 1
 lig_builtin readfile, 1
 lig_builtin readlines, 1
 lig_builtin exists, 1
@@ -37,57 +35,6 @@ lig_builtin writefile, 2
 lig_builtin appendfile, 2
 lig_builtin split, 2
 lig_builtin join, 2
-.Lbuiltin_print:
-    movq (%rdi), %rax
-    movq 8(%rdi), %rdx
-    subq $8, %rsp
-    call .Lprint
-    addq $8, %rsp
-    xorl %eax, %eax
-    xorl %edx, %edx
-    ret
-.Lprint:
-    cmpq $6, %rdx
-    jae .Lprint_reference
-    cmpq $2, %rdx
-    je .Lprint_bool
-    cmpq $3, %rdx
-    je .Lprint_string
-    cmpq $5, %rdx
-    je .Lprint_real
-    cmpq $1, %rdx
-    jne .Lhelper_type
-    movq %rax, %rsi
-    leaq .Linteger(%rip), %rdi
-    xorl %eax, %eax
-    jmp printf@PLT
-.Lprint_reference:
-    subq $8, %rsp
-    movq %rax, %rdi
-    movq %rdx, %rsi
-    call lig_native_reference_text@PLT
-    addq $8, %rsp
-    jmp .Lprint_string
-.Lprint_real:
-    subq $8, %rsp
-    call .Lformat_real
-    addq $8, %rsp
-.Lprint_string:
-    subq $8, %rsp
-    movq (%rax), %rdx
-    leaq 8(%rax), %rdi
-    movq $1, %rsi
-    movq stdout(%rip), %rcx
-    call fwrite@PLT
-    addq $8, %rsp
-    movl $10, %edi
-    jmp putchar@PLT
-.Lprint_bool:
-    leaq .Lfalse_text(%rip), %rdi
-    leaq .Ltrue_text(%rip), %rsi
-    testq %rax, %rax
-    cmovneq %rsi, %rdi
-    jmp puts@PLT
 .Lconcat:
     pushq %rbp
     movq %rsp, %rbp
@@ -196,105 +143,6 @@ lig_builtin join, 2
     movq .Largument_count(%rip), %rdi
     movq .Largument_list(%rip), %rsi
     jmp lig_native_args@PLT
-.Lfrom_c_text:
-    pushq %rbp
-    movq %rsp, %rbp
-    pushq %r12
-    pushq %r13
-    movq %rdi, %r12
-    call strlen@PLT
-    movq %rax, %r13
-    leaq 9(%rax), %rdi
-    call malloc@PLT
-    testq %rax, %rax
-    je .Lalloc
-    movq %r13, (%rax)
-    leaq 8(%rax), %rdi
-    movq %r12, %rsi
-    leaq 1(%r13), %rdx
-    call memcpy@PLT
-    subq $8, %rax
-    popq %r13
-    popq %r12
-    leave
-    ret
-.Ltostr:
-    cmpq $5, %rdx
-    je .Lformat_real
-    cmpq $3, %rdx
-    je .Ltostr_done
-    cmpq $2, %rdx
-    je .Ltostr_bool
-    cmpq $1, %rdx
-    jne .Lhelper_type
-    subq $40, %rsp
-    movq %rax, %rcx
-    movq %rsp, %rdi
-    movl $32, %esi
-    leaq .Linteger_value(%rip), %rdx
-    xorl %eax, %eax
-    call snprintf@PLT
-    movq %rsp, %rdi
-    call .Lfrom_c_text
-    addq $40, %rsp
-    movq $3, %rdx
-    ret
-.Ltostr_bool:
-    leaq .Lfalse_string(%rip), %rcx
-    leaq .Ltrue_string(%rip), %rsi
-    testq %rax, %rax
-    cmovneq %rsi, %rcx
-    movq %rcx, %rax
-    movq $3, %rdx
-.Ltostr_done:
-    ret
-.Lwarn:
-    subq $8, %rsp
-    cmpq $6, %rdx
-    jb .Lwarn_numeric
-    movq %rax, %rdi
-    movq %rdx, %rsi
-    call lig_native_reference_text@PLT
-    jmp .Lwarn_scalar
-.Lwarn_numeric:
-    cmpq $5, %rdx
-    jne .Lwarn_scalar
-    call .Lformat_real
-.Lwarn_scalar:
-    movq stderr(%rip), %rcx
-    cmpq $3, %rdx
-    je .Lwarn_string
-    cmpq $2, %rdx
-    je .Lwarn_bool
-    cmpq $1, %rdx
-    jne .Ltype
-    movq %rcx, %rdi
-    movq %rax, %rdx
-    leaq .Linteger(%rip), %rsi
-    xorl %eax, %eax
-    call fprintf@PLT
-    jmp .Lwarn_done
-.Lwarn_bool:
-    leaq .Lfalse_text(%rip), %rdi
-    leaq .Ltrue_text(%rip), %rsi
-    testq %rax, %rax
-    cmovneq %rsi, %rdi
-    movq %rcx, %rsi
-    call fputs@PLT
-    jmp .Lwarn_newline
-.Lwarn_string:
-    movq (%rax), %rdx
-    leaq 8(%rax), %rdi
-    movl $1, %esi
-    call fwrite@PLT
-.Lwarn_newline:
-    movl $10, %edi
-    movq stderr(%rip), %rsi
-    call fputc@PLT
-.Lwarn_done:
-    addq $8, %rsp
-    xorq %rdx, %rdx
-    ret
 .Lexit:
     cmpq $1, %rdx
     jne .Lhelper_type
@@ -339,11 +187,6 @@ lig_builtin join, 2
     movq %rdx, %rsi
     movl %ecx, %edx
     jmp lig_native_numeric_unary@PLT
-.Lformat_real:
-    movq %rax, %rdi
-    movq %rdx, %rsi
-    jmp lig_native_format_real@PLT
-
 .Lobjcopy:
     cmpq $6, %rdx
     jne .Lhelper_type
@@ -579,14 +422,6 @@ lig_builtin join, 2
 .p2align 3
 .Lempty_text: .quad 0
     .byte 0
-.Linteger: .asciz "%ld\n"
-.Linteger_value: .asciz "%ld"
-.p2align 3
-.Lfalse_string: .quad 5
-.Lfalse_text: .asciz "false"
-.p2align 3
-.Ltrue_string: .quad 4
-.Ltrue_text: .asciz "true"
 .Ltype_text: .asciz "Error: operand type mismatch\n"
 .Lundefined_text: .asciz "Error: name is not defined\n"
 .Lreserved_name_text: .asciz "Error: name is reserved by another definition\n"
