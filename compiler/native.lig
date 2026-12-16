@@ -114,10 +114,13 @@ function write_name(vec, str) as (context, name)
     code += "    testl %eax, %eax\n    popq %rax\n    popq %rdx\n    jne " + done + "\n"
     return code + write_binding(context, name) + done + ":\n"
 
+function reserved_name(vec, num, str) as (state, moduleid, name)
+    return find_function(state[1][moduleid], name) >= 0 or find_class(state[4][moduleid][1], name, false) >= 0 or indexof(["num", "bool", "str", "vec", "obj", "func"], name) >= 0
+
 function write_binding(vec, str) as (context, name)
     if iteration_slot(context, name) >= 0
         return "    jmp .Lreadonly\n"
-    if find_function(context[0][1][context[4]], name) >= 0 or find_class(context[0][4][context[4]][1], name, false) >= 0
+    if reserved_name(context[0], context[4], name) or builtin_arity(name) >= 0
         return "    jmp .Lreserved_name\n"
     if context[2]
         slot = indexof(context[1], name)
@@ -165,13 +168,13 @@ function find_function(vec, str) as (functions, name)
 
 function builtin_names()
     zero = ["args", "input", "random"]
-    one = ["print", "put", "warn", "count", "exit", "floor", "tostr", "cantostr", "readfile", "readlines", "exists", "tonum", "cantonum", "veccopy", "objcopy", "ceil", "round", "abs", "sqrt", "sort", "min", "max", "upper", "lower", "trim", "sum", "reverse", "seed", "mlexp", "mllog"]
+    one = ["print", "put", "warn", "count", "exit", "floor", "tostr", "cantostr", "readfile", "readlines", "exists", "tonum", "cantonum", "veccopy", "objcopy", "ceil", "round", "abs", "sqrt", "sort", "min", "max", "upper", "lower", "trim", "sum", "reverse", "seed", "mlexp", "mllog", "lig_compiler_scalar", "lig_compiler_path"]
     two = ["pad", "append", "contains", "find", "startswith", "endswith", "writefile", "appendfile", "split", "join", "randint", "mldot", "mlmatvec"]
     three = ["replace", "set"]
     return [zero, one, two, three]
 
 function c_builtins()
-    return ["print", "put", "warn", "tostr", "cantostr", "pad", "sort", "min", "max", "input", "random", "seed", "randint", "upper", "lower", "trim", "reverse", "find", "replace", "set", "sum", "mlexp", "mllog", "mldot", "mlmatvec"]
+    return ["print", "put", "warn", "tostr", "cantostr", "pad", "sort", "min", "max", "input", "random", "seed", "randint", "upper", "lower", "trim", "reverse", "find", "replace", "set", "sum", "mlexp", "mllog", "mldot", "mlmatvec", "lig_compiler_scalar", "lig_compiler_path"]
 
 function builtin_arity(str) as (name)
     lists = builtin_names()
@@ -375,7 +378,7 @@ function emit_for(vec, vec) as (context, stmt)
     code += "    cmpq (%r8), %rcx\n    jae " + done + "\n"
     code += "    shlq $4, %rcx\n    movq 8(%r8), %r8\n    movq (%r8,%rcx), %rax\n    movq 8(%r8,%rcx), %rdx\n"
     code += savepair(localpos(counter, 0), localpos(counter, 1))
-    inner = [context[0], context[1], context[2], append(context[3], [stmt[2], counter]), context[4], context[5]]
+    inner = [context[0], context[1], context[2], append(context[3], [stmt[2], counter]), context[4], context[5], context[6]]
     code += emit_block(inner, stmt[4])
     return code + "    incq " + offset + "\n    jmp " + repeat + "\n" + done + ":\n"
 
@@ -396,17 +399,19 @@ function emit_statement(vec, vec) as (context, stmt)
     if kind == "return_void"
         if not context[2]
             return "    jmp .Lreturn\n"
-        return "    xorq %rdx, %rdx\n    leave\n    ret\n"
+        return "    xorq %rdx, %rdx\n" + return_code(context[6])
     if kind == "return"
         if not context[2]
             return emit_expr(context, stmt[2]) + "    jmp .Lreturn\n"
-        return emit_expr(context, stmt[2]) + "    leave\n    ret\n"
+        return emit_expr(context, stmt[2]) + return_code(context[6])
     if kind == "for"
+        if reserved_name(context[0], context[4], stmt[2])
+            fail(stmt[1], "iteration variable is reserved by another definition: " + stmt[2])
         return emit_for(context, stmt)
     begin = label(context[0])
     next = label(context[0])
     done = label(context[0])
-    code = begin + ":\n" + emit_expr(context, stmt[2]) + require_tag(2)
+    code = begin + ":\n" + statement_location(context, stmt[1]) + emit_expr(context, stmt[2]) + require_tag(2)
     code += "    testq %rax, %rax\n    je " + next + "\n" + emit_block(context, stmt[3])
     if kind == "loop"
         return code + "    jmp " + begin + "\n" + next + ":\n"
@@ -455,8 +460,22 @@ function emit_index_assignment(vec, vec) as (context, stmt)
 function emit_block(vec, vec) as (context, body)
     code = ""
     for stmt in body
+        if stmt[0] != "function" and stmt[0] != "object" and stmt[0] != "one_value" and stmt[0] != "loop" and stmt[0] != "if"
+            code += statement_location(context, stmt[1])
         code += emit_statement(context, stmt)
     return code
+
+function statement_location(vec, num) as (context, line)
+    state = context[0]
+    moduleid = context[4]
+    location = ".Llocation" + tostr(count(state[5]))
+    state[5] = append(state[5], [moduleid, line])
+    return "    leaq " + location + "(%rip), %r11\n    movq %r11, lig_native_location(%rip)\n"
+
+function return_code(str) as (saved)
+    if saved == ""
+        return "    leave\n    ret\n"
+    return "    movq " + saved + ", %r11\n    movq %r11, lig_native_location(%rip)\n    leave\n    ret\n"
 
 function prologue(num) as (slots)
     code = "    pushq %rbp\n    movq %rsp, %rbp\n"
@@ -469,21 +488,23 @@ function emit_function(vec, vec, num, str, str) as (state, stmt, moduleid, symbo
     body = stmt[4]
     params = stmt[3]
     for name in params
-        if find_function(state[1][moduleid], name) >= 0 or find_class(state[4][moduleid][1], name, false) >= 0
+        if reserved_name(state, moduleid, name)
             fail(stmt[1], "parameter is reserved by another definition: " + name)
     locals = bindings(body, bindings(body, params, false), true)
     receiver = []
     if owner != ""
         receiver = [owner, localpos(count(locals), 0)]
         locals = append(locals, "$receiver")
-    code = symbol + ":\n" + prologue(count(locals))
+    saved = localpos(count(locals), 0)
+    code = symbol + ":\n" + prologue(count(locals) + 1)
+    code += "    movq lig_native_location(%rip), %r11\n    movq %r11, " + saved + "\n"
     if count(receiver) > 0
         code += "    movq %rsi, " + receiver[1] + "\n"
     for i in [0 .. count(params) - 1]
         offset = 16 * i
         code += loadpair(tostr(offset) + "(%r10)", tostr(offset + 8) + "(%r10)")
         code += savepair(localpos(i, 0), localpos(i, 1))
-    return code + emit_block([state, locals, true, [], moduleid, receiver], body) + "    xorq %rdx, %rdx\n    leave\n    ret\n"
+    return code + emit_block([state, locals, true, [], moduleid, receiver, saved], body) + "    xorq %rdx, %rdx\n" + return_code(saved)
 
 function functions_in(vec) as (body)
     functions = []
@@ -492,7 +513,7 @@ function functions_in(vec) as (body)
             signature = join(stmt[5], ",")
             for previous in functions
                 if previous[2] == stmt[2] and join(previous[5], ",") == signature
-                    fail(stmt[1], "duplicate function signature for " + stmt[2])
+                    fail_conflict(previous[1], stmt[1], "duplicate function signature for " + stmt[2])
             functions = append(functions, stmt)
         if stmt[0] == "one_value"
             found = false
@@ -569,12 +590,12 @@ function special_symbol(num, num) as (moduleid, slot)
 
 function emit_specials(vec, num) as (state, moduleid)
     code = ""
-    context = [state, [], false, [], moduleid, []]
+    context = [state, [], false, [], moduleid, [], ""]
     for stmt in state[4][moduleid][1]
         if stmt[0] == "one_value"
             slot = find_function(state[1][moduleid], stmt[2])
             descriptor = group_symbol(moduleid, slot, false)
-            code += emit_entries(context, stmt[3]) + "    pushq %rdx\n    pushq %rax\n"
+            code += statement_location(context, stmt[1]) + emit_entries(context, stmt[3]) + "    pushq %rdx\n    pushq %rax\n"
             code += emit_expr(context, stmt[4])
             code += "    movq %rdx, %rcx\n    movq %rax, %rdx\n    popq %rsi\n    addq $8, %rsp\n"
             code += "    leaq " + descriptor + "(%rip), %rdi\n    call lig_native_register_special@PLT\n"
@@ -650,9 +671,10 @@ function compile_program(vec) as (modules)
     globals = []
     functions = []
     for module in modules
+        diagnostic_source(module[0], module[5])
         globals = append(globals, bindings(module[1], [], false))
         functions = append(functions, functions_in(module[1]))
-    state = [globals, functions, 0, [], modules]
+    state = [globals, functions, 0, [], modules, []]
     code = ".text\n.globl main\nmain:\n" + prologue(0)
     code += "    movl %edi, %edi\n    subq $1, %rdi\n    movq %rdi, .Largument_count(%rip)\n"
     code += "    addq $8, %rsi\n    movq %rsi, .Largument_list(%rip)\n"
@@ -661,8 +683,14 @@ function compile_program(vec) as (modules)
         for slot in [0 .. count(body) - 1]
             declaration = body[slot]
             if declaration[0] == "object"
-                if find_class(body, declaration[2], false) != slot or find_function(functions[moduleid], declaration[2]) >= 0
-                    fail(declaration[1], "duplicate object definition for " + declaration[2])
+                diagnostic_source(modules[moduleid][0], modules[moduleid][5])
+                prior_class = find_class(body, declaration[2], false)
+                if prior_class != slot
+                    fail_conflict(body[prior_class][1], declaration[1], "duplicate object definition for " + declaration[2])
+                prior_function = find_function(functions[moduleid], declaration[2])
+                if prior_function >= 0
+                    fail_conflict(functions[moduleid][prior_function][1], declaration[1], "duplicate definition for " + declaration[2])
+                code += statement_location([state, [], false, [], moduleid, [], ""], declaration[1])
                 code += "    leaq " + class_symbol(moduleid, slot) + "(%rip), %rdi\n    call lig_native_validate_class@PLT\n"
     for moduleid in [0 .. count(modules) - 1]
         code += emit_specials(state, moduleid)
@@ -670,10 +698,11 @@ function compile_program(vec) as (modules)
         code += "    call .Lmodule" + tostr(moduleid) + "\n"
     code += "    call lig_native_finalize@PLT\n    xorl %eax, %eax\n    leave\n    ret\n"
     for moduleid in [0 .. count(modules) - 1]
+        diagnostic_source(modules[moduleid][0], modules[moduleid][5])
         body = modules[moduleid][1]
         locals = bindings(body, [], true)
         code += ".Lmodule" + tostr(moduleid) + ":\n" + prologue(count(locals))
-        code += emit_block([state, locals, false, [], moduleid, []], body) + "    leave\n    ret\n"
+        code += emit_block([state, locals, false, [], moduleid, [], ""], body) + "    leave\n    ret\n"
         for slot in [0 .. count(functions[moduleid]) - 1]
             code += emit_function(state, functions[moduleid][slot], moduleid, function_symbol(moduleid, slot), "")
         for slot in [0 .. count(body) - 1]
@@ -692,12 +721,23 @@ function compile_program(vec) as (modules)
         for slot in [0 .. count(body) - 1]
             if body[slot][0] == "object"
                 code += emit_class_descriptor(state, moduleid, slot)
+    for i in [0 .. count(state[5]) - 1]
+        location = state[5][i]
+        module = modules[location[0]]
+        line = location[1]
+        raw = module[6][line - 1]
+        code += ".Llocation" + tostr(i) + ": .quad " + constant_text(state, escape_source(module[0])) + ", " + tostr(line) + ", " + constant_text(state, escape_source(raw)) + "\n"
     code += ".section .rodata\n"
     for i in [0 .. count(state[3]) - 1]
         name = ".Lstring" + tostr(i)
         code += ".p2align 3\n" + name + ": .quad " + name + "_end - " + name + " - 8\n"
         code += "    .ascii " + assembly_string(state[3][i]) + "\n" + name + "_end: .byte 0\n"
     return code
+
+function escape_source(str) as (text)
+    escaped = replace(replace(text, "\\", "\\\\"), "\"", "\\\"")
+    escaped = replace(escaped, "\t", "\\t")
+    return replace(replace(escaped, "\r", "\\r"), "\n", "\\n")
 
 function assembly_string(str) as (value)
     encoded = "\""

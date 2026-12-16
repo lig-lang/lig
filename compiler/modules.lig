@@ -1,32 +1,12 @@
 import "frontend.lig"
 
-function normalize_path(str) as (path)
-    absolute = startswith(path, "/")
-    parts = []
-    for part in split(path, "/")
-        if part != "" and part != "."
-            if part == ".." and count(parts) > 0 and parts[-1] != ".."
-                if count(parts) == 1
-                    parts = []
-                else
-                    parts = parts[0 .. count(parts) - 2]
-            else
-                if part != ".." or not absolute
-                    parts = append(parts, part)
-    clean = join(parts, "/")
-    if absolute
-        return "/" + clean
-    if clean == ""
-        return "."
-    return clean
-
 function resolve_path(str, str) as (source, requested)
     if startswith(requested, "/")
-        return normalize_path(requested)
+        return requested
     parts = split(source, "/")
     if count(parts) == 1
-        return normalize_path(requested)
-    return normalize_path(join(parts[0 .. count(parts) - 2], "/") + "/" + requested)
+        return requested
+    return join(parts[0 .. count(parts) - 2], "/") + "/" + requested
 
 function find_module(vec, str) as (modules, path)
     for i in [0 .. count(modules) - 1]
@@ -40,7 +20,11 @@ function includes(vec, str) as (items, name)
             return true
     return false
 
-function load_module(vec, str, vec, num) as (graph, path, active, importline)
+function load_module(vec, str, vec, num) as (graph, requested_path, active, importline)
+    resolved = lig_compiler_path(requested_path)
+    if not resolved["ok"]
+        fail(importline, "cannot read " + requested_path + ": " + resolved["reason"])
+    path = resolved["value"]
     previous = find_module(graph[0], path)
     if previous >= 0
         return previous
@@ -53,25 +37,32 @@ function load_module(vec, str, vec, num) as (graph, path, active, importline)
     dependencies = []
     exports = []
     imported = []
+    import_lines = []
     headers = [[], []]
+    diagnostic_source(path, result["value"])
     rows = scan(headers, result["value"])
     operators = headers[1]
     for import_stmt in headers[0]
         for requested in import_stmt[2]
+            diagnostic_source(path, result["value"])
             dependency = load_module(graph, resolve_path(path, requested), append(active, path), import_stmt[1])
+            diagnostic_source(path, result["value"])
             fresh = true
             for included in dependencies
                 if included == dependency
                     fresh = false
             if fresh
                 for name in graph[0][dependency][3]
-                    if includes(imported, name)
-                        fail(import_stmt[1], name + " is exported by more than one imported file")
+                    for index in [0 .. count(imported) - 1]
+                        if imported[index] == name
+                            fail_conflict(import_lines[index], import_stmt[1], name + " is exported by more than one imported file")
                     imported = append(imported, name)
+                    import_lines = append(import_lines, import_stmt[1])
                 dependencies = append(dependencies, dependency)
                 for entry in graph[0][dependency][4]
                     if entry[2] and operator_style(operators, entry[0]) == ""
                         operators = append(operators, entry)
+    diagnostic_source(path, result["value"])
     for stmt in parse(rows, operators)
         kind = stmt[0]
         if kind != "import"
@@ -80,12 +71,12 @@ function load_module(vec, str, vec, num) as (graph, path, active, importline)
                 if not includes(exports, stmt[2])
                     exports = append(exports, stmt[2])
     index = count(graph[0])
-    graph[0] = append(graph[0], [path, body, dependencies, exports, headers[1]])
+    graph[0] = append(graph[0], [path, body, dependencies, exports, headers[1], result["value"], split(result["value"], "\n")])
     return index
 
 export function load_program(str) as (path)
     graph = [[]]
-    load_module(graph, normalize_path(path), [], 0)
+    load_module(graph, path, [], 0)
     return graph[0]
 
 export function imported_module(vec, num, str) as (modules, importer, name)

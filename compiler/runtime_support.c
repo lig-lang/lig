@@ -115,9 +115,28 @@ _Static_assert(sizeof(Signature) == 32 && sizeof(Parameter) == 16, "assembly sig
 _Static_assert(sizeof(Value) == 16, "assembly value layout");
 _Static_assert(offsetof(Vector, items) == 8, "assembly vector layout");
 
-static _Noreturn void fail(const char *reason) {
+typedef struct {
+    const Text *path;
+    uint64_t line;
+    const Text *source;
+} SourceLocation;
+
+const SourceLocation *lig_native_location;
+
+_Noreturn void lig_native_fail(const char *reason) {
     fprintf(stderr, "Error: %s\n", reason);
+    if (lig_native_location) {
+        const SourceLocation *location = lig_native_location;
+        fwrite(location->path->bytes, 1, location->path->length, stderr);
+        fprintf(stderr, " (line %" PRIu64 ") ", location->line);
+        fwrite(location->source->bytes, 1, location->source->length, stderr);
+        fputc('\n', stderr);
+    }
     exit(1);
+}
+
+static _Noreturn void fail(const char *reason) {
+    lig_native_fail(reason);
 }
 
 static void *allocate(size_t count, size_t unit, size_t overhead) {
@@ -2107,4 +2126,35 @@ Value lig_native_options_mlmatvec(const Vector *args, size_t positional, const C
     for (size_t i = 0; i < matrix->length; ++i)
         push_entry(result, NULL, dot_product(as_vector(matrix->items[i]), input));
     return vector_value(result);
+}
+
+Value lig_native_options_lig_compiler_scalar(const Vector *args, size_t positional, const Class *caller) {
+    (void)caller;
+    reject_options(args, positional);
+    Value scalar = args->items[0];
+    if (scalar.tag != INTEGER || scalar.payload > 0x10ffff ||
+        (scalar.payload >= 0xd800 && scalar.payload <= 0xdfff))
+        fail("invalid Unicode scalar");
+    TextBuffer text = {0};
+    append_character(&text, (uint32_t)scalar.payload);
+    return buffer_text(&text);
+}
+
+Value lig_native_options_lig_compiler_path(const Vector *args, size_t positional, const Class *caller) {
+    (void)caller;
+    reject_options(args, positional);
+    const Text *path = as_text(args->items[0]);
+    if (memchr(path->bytes, 0, path->length))
+        return io_error(EINVAL);
+    char *canonical = realpath((const char *)path->bytes, NULL);
+    if (!canonical)
+        return io_error(errno);
+    size_t length = strlen(canonical);
+    if (!valid_utf8((const unsigned char *)canonical, length)) {
+        free(canonical);
+        return io_error(EILSEQ);
+    }
+    Value value = text_value(canonical, length);
+    free(canonical);
+    return io_result(1, value);
 }

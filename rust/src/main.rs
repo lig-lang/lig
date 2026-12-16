@@ -2,36 +2,76 @@ mod compiler;
 mod runtime;
 mod syntax;
 
-use std::{env, ffi::OsString, path::Path, process::ExitCode};
+use std::{env, ffi::OsString, path::Path, process::{self, ExitStatus}};
 
-const USAGE: &str = "Usage: lig program.lig [arguments…]\n       lig compile program.lig [-o executable]";
+const USAGE: &str = "Usage: lig program.lig [--] [arguments…]\n       lig program.lig --compile\n       lig program.lig --run [--] [arguments…]\n       lig compile program.lig [-o executable]";
 
-fn main() -> ExitCode {
+fn main() {
+    match run() {
+        Ok(0) => {}
+        Ok(code) => process::exit(code),
+        Err(error) => {
+            eprintln!("Error: {error}");
+            process::exit(1);
+        }
+    }
+}
+
+fn run() -> syntax::Result<i32> {
     let mut args = env::args_os().skip(1);
     let Some(command) = args.next() else {
         eprintln!("{USAGE}");
-        return ExitCode::FAILURE;
+        return Ok(1);
     };
     if command == "--help" || command == "-h" {
         println!("{USAGE}");
-        return ExitCode::SUCCESS;
+        return Ok(0);
+    }
+    if command == "compile" {
+        compile_command(args.collect())?;
+        return Ok(0);
     }
 
-    let result = if command == "compile" {
-        compile_command(args.collect())
-    } else {
-        runtime::run(
-            Path::new(&command),
-            args.map(|arg| arg.to_string_lossy().into_owned()).collect(),
-        )
-    };
-    match result {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            eprintln!("Error: {error}");
-            ExitCode::FAILURE
+    let source = Path::new(&command);
+    let mut args = args.peekable();
+    match args.peek().and_then(|arg| arg.to_str()) {
+        Some("--compile") => {
+            args.next();
+            if args.next().is_some() {
+                return Err(USAGE.into());
+            }
+            compiler::compile_native(source, &source.with_extension("exe"))?;
+            Ok(0)
+        }
+        Some("--run") => {
+            args.next();
+            if args.peek().is_some_and(|arg| arg == "--") {
+                args.next();
+            }
+            compiler::compile_and_run(source, args).map(exit_code)
+        }
+        _ => {
+            if args.peek().is_some_and(|arg| arg == "--") {
+                args.next();
+            }
+            runtime::run(source, args.map(|arg| arg.to_string_lossy().into_owned()).collect())?;
+            Ok(0)
         }
     }
+}
+
+fn exit_code(status: ExitStatus) -> i32 {
+    if let Some(code) = status.code() {
+        return code;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        if let Some(signal) = status.signal() {
+            return 128 + signal;
+        }
+    }
+    1
 }
 
 fn compile_command(args: Vec<OsString>) -> syntax::Result<()> {

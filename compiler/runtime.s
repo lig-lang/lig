@@ -413,24 +413,21 @@ lig_builtin join, 2
 .Lreturn:
     leaq .Lreturn_text(%rip), %rdi
 .Lerror:
-    movq stderr(%rip), %rsi
-    call fputs@PLT
-    movl $1, %edi
-    call exit@PLT
+    call lig_native_fail@PLT
     ud2
 .section .rodata
 .p2align 3
 .Lempty_text: .quad 0
     .byte 0
-.Ltype_text: .asciz "Error: operand type mismatch\n"
-.Lundefined_text: .asciz "Error: name is not defined\n"
-.Lreserved_name_text: .asciz "Error: name is reserved by another definition\n"
-.Lreadonly_text: .asciz "Error: iteration variable is read-only\n"
-.Lvoid_text: .asciz "Error: expression produced no value\n"
-.Lreturn_text: .asciz "Error: return outside a function\n"
-.Lalloc_text: .asciz "Error: memory allocation failed\n"
-.Lindex_text: .asciz "Error: index out of range\n"
-.Lexit_text: .asciz "Error: exit status must be between 0 and 255\n"
+.Ltype_text: .asciz "operand type mismatch"
+.Lundefined_text: .asciz "name is not defined"
+.Lreserved_name_text: .asciz "name is reserved by another definition"
+.Lreadonly_text: .asciz "iteration variable is read-only"
+.Lvoid_text: .asciz "expression produced no value"
+.Lreturn_text: .asciz "return outside a function"
+.Lalloc_text: .asciz "memory allocation failed"
+.Lindex_text: .asciz "index out of range"
+.Lexit_text: .asciz "exit status must be between 0 and 255"
 .bss
 .p2align 3
 .Largument_count: .zero 8

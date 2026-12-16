@@ -55,6 +55,19 @@ impl Vm {
                 let parsed = syntax::number(s).and_then(|token| literal_token(&token));
                 if name == "cantonum" { Ok(Value::Bool(parsed.is_ok())) } else { parsed }
             }
+            ("lig_compiler_scalar", [Value::Int(value)]) => {
+                let character = u32::try_from(*value).ok().and_then(char::from_u32)
+                    .ok_or("invalid Unicode scalar")?;
+                Ok(Value::string(character.to_string()))
+            }
+            ("lig_compiler_path", [Value::Str(path)]) => {
+                let result = fs::canonicalize(path.as_ref()).and_then(|path| {
+                    path.into_os_string().into_string().map(Value::string).map_err(|_| {
+                        io::Error::new(io::ErrorKind::InvalidData, "path is not valid UTF-8")
+                    })
+                });
+                Ok(self.io_result(result))
+            }
             ("contains", [Value::Str(s), Value::Str(t)]) => Ok(Value::Bool(s.contains(t.as_ref()))),
             ("find", [Value::Str(s), Value::Str(t)]) => {
                 let byte = s.find(t.as_ref()).ok_or("text not found")?;

@@ -2,9 +2,9 @@ mod emit;
 
 use crate::{runtime, syntax::Result};
 use std::{
-    env, fs, io,
+    env, ffi::OsString, fs, io,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, ExitStatus},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -54,6 +54,78 @@ pub fn compile(source: &Path, output: &Path) -> Result<()> {
     // The hard link fails if another process has already created the output.
     fs::hard_link(&executable, &output)
         .map_err(|err| format!("cannot create {}: {err}", output.display()))
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub fn compile_native(source: &Path, output: &Path) -> Result<()> {
+    const SOURCES: &[(&str, &[u8])] = &[
+        ("native.lig", include_bytes!("../../compiler/native.lig")),
+        ("frontend.lig", include_bytes!("../../compiler/frontend.lig")),
+        ("modules.lig", include_bytes!("../../compiler/modules.lig")),
+        ("runtime.s", include_bytes!("../../compiler/runtime.s")),
+        ("runtime_support.c", include_bytes!("../../compiler/runtime_support.c")),
+        ("runtime_width.h", include_bytes!("../../compiler/runtime_width.h")),
+        ("runtime_unicode.h", include_bytes!("../../compiler/runtime_unicode.h")),
+    ];
+    let output = env::current_dir().map_err(|err| err.to_string())?.join(output);
+    if fs::symlink_metadata(&output).is_ok() {
+        return Err(format!("output already exists: {}", output.display()));
+    }
+    let parent = output.parent().ok_or("invalid output path")?;
+    let scratch = BuildDirectory::create(parent).map_err(|err| {
+        format!("cannot create build directory in {}: {err}", parent.display())
+    })?;
+    for (name, bytes) in SOURCES {
+        fs::write(scratch.0.join(name), bytes)
+            .map_err(|err| format!("cannot write compiler source {name}: {err}"))?;
+    }
+
+    let assembly = scratch.0.join("program.s");
+    let bootstrap = env::current_exe().map_err(|err| err.to_string())?;
+    let result = Command::new(bootstrap)
+        .arg(scratch.0.join("native.lig"))
+        .arg("--")
+        .arg(source)
+        .arg(&assembly)
+        .arg(scratch.0.join("runtime.s"))
+        .output().map_err(|err| format!("cannot start LIG compiler: {err}"))?;
+    if !result.status.success() {
+        let diagnostic = String::from_utf8_lossy(&result.stderr);
+        let diagnostic = diagnostic.trim_end();
+        return Err(diagnostic.strip_prefix("Error: ").unwrap_or(diagnostic).to_owned());
+    }
+
+    let executable = scratch.0.join("program");
+    let cc = env::var_os("CC").unwrap_or_else(|| "cc".into());
+    let result = Command::new(&cc)
+        .arg(&assembly)
+        .arg(scratch.0.join("runtime_support.c"))
+        .arg("-o").arg(&executable)
+        .arg("-lm")
+        .output().map_err(|err| format!("cannot run C compiler {cc:?}: {err}"))?;
+    if !result.status.success() {
+        return Err(format!("native link failed ({}):\n{}", result.status,
+            String::from_utf8_lossy(&result.stderr).trim_end()));
+    }
+    fs::hard_link(&executable, &output)
+        .map_err(|err| format!("cannot create {}: {err}", output.display()))
+}
+
+#[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+pub fn compile_native(_source: &Path, _output: &Path) -> Result<()> {
+    Err("native compilation requires x86-64 Linux".into())
+}
+
+pub fn compile_and_run(source: &Path, args: impl IntoIterator<Item = OsString>) -> Result<ExitStatus> {
+    let temp = env::current_dir().map_err(|err| err.to_string())?.join(env::temp_dir());
+    let scratch = BuildDirectory::create(&temp)
+        .map_err(|err| format!("cannot create temporary directory in {}: {err}", temp.display()))?;
+    let executable = scratch.0.join(format!("run{}", env::consts::EXE_SUFFIX));
+    compile_native(source, &executable)?;
+    Command::new(&executable)
+        .args(args)
+        .status()
+        .map_err(|err| format!("cannot run compiled program: {err}"))
 }
 
 pub fn default_output(source: &Path) -> Result<PathBuf> {

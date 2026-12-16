@@ -91,3 +91,32 @@ fi
 (cd -- "$work/modules" && "$root/compiler/build-native.sh" "$lig" a.lig "$work/path-alias")
 test "$("$work/path-alias")" = $'1\n2'
 printf 'PASS relative and absolute imports share initialization\n'
+
+mkdir -- "$work/v03-cli"
+cli="$work/v03-cli"
+printf 'export function amount()\n    return 7\nprint("once")\n' > "$cli/雪.lig"
+ln -s -- '雪.lig' "$cli/alias.lig"
+cat > "$cli/main.lig" <<'LIG'
+import "\u{96ea}.lig", "alias.lig"
+/* コメント
+*/ print(amount())
+print(args())
+LIG
+test "$("$lig" "$cli/main.lig" --run hello)" = $'once\n7\n["hello"]'
+test ! -e "$cli/main.exe"
+"$lig" "$cli/main.lig" --compile
+rm -- "$cli/main.lig" "$cli/alias.lig" "$cli/雪.lig"
+test "$("$cli/main.exe" world)" = $'once\n7\n["world"]'
+printf 'PASS native CLI build and run with canonical Unicode imports\n'
+
+cat > "$cli/error.lig" <<'LIG'
+function amount()
+    return 7
+print(amount() + unknown)
+LIG
+status=0
+"$lig" "$cli/error.lig" --run >"$work/native" 2>"$work/error" || status=$?
+test "$status" -eq 1
+test ! -s "$work/native"
+grep -Fq '(line 3) print(amount() + unknown)' "$work/error"
+printf 'PASS native CLI runtime diagnostic restores the caller location\n'

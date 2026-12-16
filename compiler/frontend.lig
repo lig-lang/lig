@@ -1,5 +1,26 @@
+diagnostic = ["", []]
+
+export function diagnostic_source(str, str) as (path, source)
+    diagnostic[0] = path
+    diagnostic[1] = split(source, "\n")
+
+export function source_line(num) as (line)
+    if line > 0 and line <= count(diagnostic[1])
+        warn(diagnostic[0] + " (line " + tostr(line) + ") " + diagnostic[1][line - 1])
+
 export function fail(num, str) as (line, reason)
-    warn("Error: line " + tostr(line) + ": " + reason)
+    warn("Error: " + reason)
+    if line > 0 and diagnostic[0] == ""
+        warn("(line " + tostr(line) + ")")
+    else
+        source_line(line)
+    exit(1)
+
+export function fail_conflict(num, num, str) as (first, last, reason)
+    warn("Error: " + reason)
+    source_line(first)
+    if first != last
+        source_line(last)
     exit(1)
 
 function digit(str) as (c)
@@ -68,7 +89,7 @@ function string_token(str, num, num) as (text, first, line)
             value += c
     fail(line, "unclosed string")
 
-function tokenize(str, num) as (text, line)
+function tokenize(str, num, vec) as (text, line, comment)
     tokens = []
     i = 0
     size = count(text)
@@ -78,46 +99,57 @@ function tokenize(str, num) as (text, line)
         if i + 1 < size
             next = text[i + 1]
         pair = c + next
-        if pair == "//"
-            return tokens
-        if pair == ".." and i + 2 < size and text[i + 2] == "."
-            tokens = append(tokens, "...")
-            i += 3
-        else
-            if c == " " or c == "\t" or c == "\r"
-                i += 1
+        if comment[0] != 0
+            if pair == "*/"
+                comment[0] = 0
+                i += 2
             else
-                if c == "\""
-                    quoted = string_token(text, i, line)
-                    tokens = append(tokens, quoted[0])
-                    i = quoted[1]
+                i += 1
+        else
+            if pair == "/*"
+                comment[0] = line
+                i += 2
+            else
+                if pair == "//"
+                    return tokens
+                if pair == ".." and i + 2 < size and text[i + 2] == "."
+                    tokens = append(tokens, "...")
+                    i += 3
                 else
-                    if digit(c)
-                        end = number_end(text, i)
-                        tokens = append(tokens, text[i .. end - 1])
-                        i = end
+                    if c == " " or c == "\t" or c == "\r"
+                        i += 1
                     else
-                        if letter(c)
-                            end = identifier_end(text, i)
-                            tokens = append(tokens, text[i .. end - 1])
-                            i = end
+                        if c == "\""
+                            quoted = string_token(text, i, line)
+                            tokens = append(tokens, quoted[0])
+                            i = quoted[1]
                         else
-                            if pair == "==" or pair == "!=" or pair == "<=" or pair == ">=" or pair == "+=" or pair == "-=" or pair == "*=" or pair == "/=" or pair == ".."
-                                tokens = append(tokens, pair)
-                                i += 2
+                            if digit(c)
+                                end = number_end(text, i)
+                                tokens = append(tokens, text[i .. end - 1])
+                                i = end
                             else
-                                if c == "@" and i + 8 < size and text[i + 1 .. i + 8] == "override"
-                                    tail = i + 9
-                                    if tail < size and (letter(text[tail]) or digit(text[tail]) or contains("?!", text[tail]))
-                                        fail(line, "unsupported source character " + c)
-                                    tokens = append(tokens, "@override")
-                                    i = tail
+                                if letter(c)
+                                    end = identifier_end(text, i)
+                                    tokens = append(tokens, text[i .. end - 1])
+                                    i = end
                                 else
-                                    if contains("()[]{},.:=+-*/%^<>!&|~?$", c)
-                                        tokens = append(tokens, c)
-                                        i += 1
+                                    if pair == "==" or pair == "!=" or pair == "<=" or pair == ">=" or pair == "+=" or pair == "-=" or pair == "*=" or pair == "/=" or pair == ".."
+                                        tokens = append(tokens, pair)
+                                        i += 2
                                     else
-                                        fail(line, "unsupported source character " + c)
+                                        if c == "@" and i + 8 < size and text[i + 1 .. i + 8] == "override"
+                                            tail = i + 9
+                                            if tail < size and (letter(text[tail]) or digit(text[tail]) or contains("?!", text[tail]))
+                                                fail(line, "unsupported source character " + c)
+                                            tokens = append(tokens, "@override")
+                                            i = tail
+                                        else
+                                            if contains("()[]{},.:=+-*/%^<>!&|~?$", c)
+                                                tokens = append(tokens, c)
+                                                i += 1
+                                            else
+                                                fail(line, "unsupported source character " + c)
     return tokens
 
 function identifier_end(str, num) as (text, first)
@@ -154,6 +186,7 @@ function number_end(str, num) as (text, first)
 function sourcelines(str) as (source)
     rows = []
     number = 0
+    comment = [0]
     for text in split(source, "\n")
         number += 1
         indent = 0
@@ -164,9 +197,11 @@ function sourcelines(str) as (source)
             else
                 indent += 1
             i += 1
-        tokens = tokenize(text, number)
+        tokens = tokenize(text, number, comment)
         if count(tokens) > 0
             rows = append(rows, [number, indent, tokens])
+    if comment[0] != 0
+        fail(comment[0], "unfinished block comment")
     return rows
 
 function peek(vec) as (cursor)
@@ -618,7 +653,9 @@ function import_path(vec) as (cursor)
             c = file[i]
             i += 1
             if c == "u"
-                fail(cursor[2], "write Unicode import paths as literal UTF-8")
+                decoded = unicode_escape(file, i, cursor[2])
+                c = lig_compiler_scalar(decoded[0])
+                i = decoded[1]
             if c == "n"
                 c = "\n"
             if c == "r"
