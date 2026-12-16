@@ -17,15 +17,14 @@ ArchitecturesInstallIn64BitMode=x64compatible
 ChangesEnvironment=yes
 OutputDir=..\..\dist
 OutputBaseFilename=lig-{#AppVersion}-windows-x86_64-setup
-Compression=lzma2
+Compression=lzma2/fast
 SolidCompression=yes
 
 [Files]
 Source: "..\..\rust\target\release\lig.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\dist\toolchain\*"; DestDir: "{app}\toolchain"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "..\..\stdlib\*"; DestDir: "{app}\stdlib"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "..\..\examples\*"; DestDir: "{app}\examples"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "..\..\README.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\stdlib\*"; DestDir: "{app}\stdlib"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "README,README.*"
+Source: "..\..\examples\*"; DestDir: "{app}\examples"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "README,README.*"
 
 [Code]
 function WithoutAppPath(Value: string; Directory: string): string;

@@ -13,12 +13,12 @@ test "$(dpkg --print-architecture)" = amd64
 mkdir -p -- "$2"
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
-install -d "$stage/DEBIAN" "$stage/usr/share/lig" "$stage/usr/share/doc/lig"
+install -d "$stage/DEBIAN" "$stage/usr/share/lig"
 # mktemp creates a private directory. The installed package root must be readable by users.
 chmod 755 "$stage"
 install -Dm755 "$1" "$stage/usr/bin/lig"
-install -m644 "$root/README.md" "$stage/usr/share/doc/lig/README.md"
 cp -R -- "$root/stdlib" "$root/examples" "$stage/usr/share/lig/"
+find "$stage/usr/share/lig" -type f \( -iname readme -o -iname 'readme.*' \) -delete
 cat > "$stage/DEBIAN/control" <<CONTROL
 Package: lig
 Version: $version

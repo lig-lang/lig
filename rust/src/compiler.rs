@@ -99,11 +99,7 @@ pub fn compile_native(source: &Path, output: &Path) -> Result<()> {
     }
 
     let executable = scratch.0.join(format!("program{}", env::consts::EXE_SUFFIX));
-    let (cc, linker_path) = native_linker()?;
-    let mut linker = Command::new(&cc);
-    if let Some(path) = linker_path {
-        linker.env("PATH", path);
-    }
+    let mut linker = native_linker()?;
     if cfg!(windows) {
         linker.args(["-municode", "-mno-red-zone", "-Wl,--no-insert-timestamp"]);
     }
@@ -111,7 +107,7 @@ pub fn compile_native(source: &Path, output: &Path) -> Result<()> {
         .arg(scratch.0.join("runtime_support.c"))
         .arg("-o").arg(&executable)
         .arg("-lm")
-        .output().map_err(|err| format!("cannot run C compiler {cc:?}: {err}"))?;
+        .output().map_err(|err| format!("cannot run C compiler {:?}: {err}", linker.get_program()))?;
     if !result.status.success() {
         return Err(format!("native link failed ({}):\n{}", result.status,
             String::from_utf8_lossy(&result.stderr).trim_end()));
@@ -121,25 +117,32 @@ pub fn compile_native(source: &Path, output: &Path) -> Result<()> {
 }
 
 #[cfg(all(any(target_os = "linux", target_os = "windows"), target_arch = "x86_64"))]
-fn native_linker() -> Result<(OsString, Option<OsString>)> {
+fn native_linker() -> Result<Command> {
     if let Some(cc) = env::var_os("CC") {
-        return Ok((cc, None));
+        return Ok(Command::new(cc));
     }
     if cfg!(windows) {
         let lig = env::current_exe().map_err(|err| err.to_string())?;
         if let Some(directory) = lig.parent() {
-            let bin = directory.join("toolchain").join("bin");
+            let toolchain = directory.join("toolchain");
+            let bin = toolchain.join("bin");
             let gcc = bin.join("gcc.exe");
             if gcc.is_file() {
                 let inherited = env::var_os("PATH").unwrap_or_default();
                 let search_path = std::iter::once(bin).chain(env::split_paths(&inherited));
                 let path = env::join_paths(search_path).map_err(|err| err.to_string())?;
-                return Ok((gcc.into_os_string(), Some(path)));
+                let mut libraries = toolchain.join("lib").into_os_string();
+                libraries.push("/");
+                let mut command = Command::new(gcc);
+                command.env("PATH", path)
+                    .arg("-isystem").arg(toolchain.join("include"))
+                    .arg("-B").arg(libraries);
+                return Ok(command);
             }
         }
-        return Ok(("gcc".into(), None));
+        return Ok(Command::new("gcc"));
     }
-    Ok(("cc".into(), None))
+    Ok(Command::new("cc"))
 }
 
 #[cfg(not(all(any(target_os = "linux", target_os = "windows"), target_arch = "x86_64")))]
