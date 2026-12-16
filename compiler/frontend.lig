@@ -16,6 +16,20 @@ export function fail(num, str) as (line, reason)
         source_line(line)
     exit(1)
 
+function fail_else(num, vec) as (line, tail)
+    raw = diagnostic[1][line - 1]
+    prefix = "(line " + tostr(line) + ") "
+    before = raw[0 .. tail[0] - 1]
+    marked = raw[tail[0] .. tail[1] - 1]
+    path = diagnostic[0]
+    if startswith(path, "//?/")
+        path = replace(path, "/", "\\")
+    warn("Error: expected a block after else")
+    warn(prefix + replace(raw, "\t", "    "))
+    warn(" " * (count(prefix) + count(replace(before, "\t", "    "))) + "^" * count(replace(marked, "\t", "    ")))
+    warn("(" + path + ")")
+    exit(1)
+
 export function fail_conflict(num, num, str) as (first, last, reason)
     warn("Error: " + reason + " (lines " + tostr(first) + " and " + tostr(last) + ")")
     source_line(first)
@@ -89,11 +103,13 @@ function string_token(str, num, num) as (text, first, line)
             value += c
     fail(line, "unclosed string")
 
-function tokenize(str, num, vec) as (text, line, comment)
+function tokenize(str, num, vec, vec) as (text, line, comment, else_tail)
     tokens = []
     i = 0
     size = count(text)
     loop i < size
+        start = i
+        previous_count = count(tokens)
         c = text[i]
         next = ""
         if i + 1 < size
@@ -150,6 +166,10 @@ function tokenize(str, num, vec) as (text, line, comment)
                                                 i += 1
                                             else
                                                 fail(line, "unsupported source character " + c)
+        if previous_count > 0 and count(tokens) > previous_count and tokens[0] == "else"
+            if previous_count == 1
+                else_tail[0] = start
+            else_tail[1] = i
     return tokens
 
 function identifier_end(str, num) as (text, first)
@@ -197,9 +217,10 @@ function sourcelines(str) as (source)
             else
                 indent += 1
             i += 1
-        tokens = tokenize(text, number, comment)
+        else_tail = [0, 0]
+        tokens = tokenize(text, number, comment, else_tail)
         if count(tokens) > 0
-            rows = append(rows, [number, indent, tokens])
+            rows = append(rows, [number, indent, tokens, else_tail])
     if comment[0] != 0
         fail(comment[0], "unfinished block comment")
     return rows
@@ -514,6 +535,26 @@ function object_definition(vec, vec, num, bool) as (cursor, parser, indent, expo
                     fields = append(fields, [field_name, field_type, public])
     fail(row, "expected a closing brace for object")
 
+function if_branch(vec, num, vec) as (cursor, indent, parser)
+    row = cursor[2]
+    condition = expression(cursor, 1)
+    done(cursor)
+    yes = nested(parser, indent)
+    no = []
+    if parser[1] < count(parser[0])
+        next = parser[0][parser[1]]
+        if next[1] == indent
+            if next[2][0] == "elif"
+                parser[1] += 1
+                no = [if_branch([next[2], 1, next[0], parser[2]], indent, parser)]
+            else
+                if next[2][0] == "else"
+                    if count(next[2]) != 1
+                        fail_else(next[0], next[3])
+                    parser[1] += 1
+                    no = nested(parser, indent)
+    return ["if", row, condition, yes, no]
+
 function statement(vec, num, vec) as (cursor, indent, parser)
     first = take(cursor)
     row = cursor[2]
@@ -534,19 +575,14 @@ function statement(vec, num, vec) as (cursor, indent, parser)
             paths = append(paths, import_path(cursor))
         done(cursor)
         return ["import", row, paths]
-    if first == "if" or first == "loop"
+    if first == "if"
+        return if_branch(cursor, indent, parser)
+    if first == "elif"
+        fail(row, "elif must follow an if or elif block")
+    if first == "loop"
         condition = expression(cursor, 1)
         done(cursor)
-        yes = nested(parser, indent)
-        no = []
-        if first == "if" and parser[1] < count(parser[0])
-            next = parser[0][parser[1]]
-            if next[1] == indent and next[2][0] == "else"
-                if count(next[2]) != 1
-                    fail(next[0], "expected else on a line by itself")
-                parser[1] += 1
-                no = nested(parser, indent)
-        return [first, row, condition, yes, no]
+        return [first, row, condition, nested(parser, indent), []]
     if first == "for"
         name = name_token(cursor)
         if operator_style(cursor[3], name) != ""

@@ -1,0 +1,6 @@
+i = 3
+
+if i % 2 == 0
+    print("even")
+else i % 3 == 0
+    print("three")

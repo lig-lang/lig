@@ -272,7 +272,13 @@ impl Vm {
         let mut imports = Vec::new();
         for (line, name) in syntax::imports(&lines).map_err(annotate)? {
             let dep = self.load(&path.parent().unwrap_or(Path::new(".")).join(name))
-                .map_err(|e| annotate(format!("{e} (import line {line})")))?;
+                .map_err(|e| {
+                    if e.contains('\n') {
+                        format!("{e}\n({} import line {line})", path.display())
+                    } else {
+                        annotate(format!("{e} (import line {line})"))
+                    }
+                })?;
             if !imports.contains(&dep) { imports.push(dep); }
         }
         self.loading.pop();
@@ -296,7 +302,20 @@ impl Vm {
                 }
             }
         }
-        let program = syntax::parse(&lines, &ops).map_err(annotate)?;
+        let program = syntax::parse(&lines, &ops).map_err(|error| match error {
+            syntax::ParseError::Message(message) => annotate(message),
+            syntax::ParseError::ElseArguments { line, start, end } => {
+                let raw = source.lines().nth(line - 1).unwrap_or_default();
+                let prefix = format!("(line {line}) ");
+                let spaces = prefix.len() + raw.chars().take(start)
+                    .map(|c| if c == '\t' { 4 } else { 1 }).sum::<usize>();
+                let carets = raw.chars().skip(start).take(end - start)
+                    .map(|c| if c == '\t' { 4 } else { 1 }).sum::<usize>();
+                let raw = raw.replace('\t', "    ");
+                format!("expected a block after else\n{prefix}{raw}\n{}{}\n({})",
+                    " ".repeat(spaces), "^".repeat(carets), path.display())
+            }
+        })?;
         let id = self.register_module(path.clone(), imports, program, all)?;
         self.seen.insert(path, id);
         Ok(id)

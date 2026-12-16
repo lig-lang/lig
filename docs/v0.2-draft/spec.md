@@ -337,6 +337,19 @@ if remaining > 0 and not false
 print(remaining)                  // 0
 ```
 
+### elif
+
+`if` の直後に、同じインデントで `elif 条件` を複数書ける。条件を上から評価し、最初に真になった節の本体だけを実行する。その後の条件は評価しない。どの条件も偽なら、末尾に `else` がある場合にその本体を実行する。`else` 自体は単独の行に書く。`elif` の条件にも `if` と同じ真偽値の規則を適用する。
+
+```lig
+if x > 0
+    print("正")
+elif x == 0
+    print("ゼロ")
+else
+    print("負")
+```
+
 ### 制御構文と変数
 ```lig
 item = 99
