@@ -541,7 +541,7 @@ impl Parser<'_> {
     fn statement(&mut self, c: &mut Cursor<'_>, line: &Line, export: bool) -> ParseResult<Stmt> {
         let kind = match c.peek() {
             Some("if") if !export => self.if_branch(c, line.indent)?,
-            Some("elif") if !export => return Err("elif must follow an if or elif block".into()),
+            Some("elif") => return Err("elif must follow an if or elif block".into()),
             Some("loop") if !export => {
                 c.pos += 1;
                 let cond = c.expr(0)?;
