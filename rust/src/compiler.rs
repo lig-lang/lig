@@ -140,9 +140,15 @@ struct BuildDirectory(PathBuf);
 impl BuildDirectory {
     fn create(parent: &Path) -> io::Result<Self> {
         let timestamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
         for attempt in 0..32 {
             let path = parent.join(format!(".lig-build-{}-{timestamp}-{attempt}", std::process::id()));
-            match fs::create_dir(&path) {
+            match builder.create(&path) {
                 Ok(()) => return Ok(Self(path)),
                 Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
                 Err(err) => return Err(err),

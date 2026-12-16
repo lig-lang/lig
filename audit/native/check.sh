@@ -94,10 +94,10 @@ printf 'PASS relative and absolute imports share initialization\n'
 
 mkdir -- "$work/v03-cli"
 cli="$work/v03-cli"
-printf 'export function amount()\n    return 7\nprint("once")\n' > "$cli/雪.lig"
-ln -s -- '雪.lig' "$cli/alias.lig"
+printf 'export function amount()\n    return 7\nprint("once")\n' > "$cli/雪n.lig"
+ln -s -- '雪n.lig' "$cli/alias.lig"
 cat > "$cli/main.lig" <<'LIG'
-import "\u{96ea}.lig", "alias.lig"
+import "\u{96ea}\u{6e}.lig", "alias.lig"
 /* コメント
 */ print(amount())
 print(args())
@@ -105,7 +105,7 @@ LIG
 test "$("$lig" "$cli/main.lig" --run hello)" = $'once\n7\n["hello"]'
 test ! -e "$cli/main.exe"
 "$lig" "$cli/main.lig" --compile
-rm -- "$cli/main.lig" "$cli/alias.lig" "$cli/雪.lig"
+rm -- "$cli/main.lig" "$cli/alias.lig" "$cli/雪n.lig"
 test "$("$cli/main.exe" world)" = $'once\n7\n["world"]'
 printf 'PASS native CLI build and run with canonical Unicode imports\n'
 

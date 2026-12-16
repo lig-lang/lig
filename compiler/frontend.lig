@@ -656,12 +656,13 @@ function import_path(vec) as (cursor)
                 decoded = unicode_escape(file, i, cursor[2])
                 c = lig_compiler_scalar(decoded[0])
                 i = decoded[1]
-            if c == "n"
-                c = "\n"
-            if c == "r"
-                c = "\r"
-            if c == "t"
-                c = "\t"
+            else
+                if c == "n"
+                    c = "\n"
+                if c == "r"
+                    c = "\r"
+                if c == "t"
+                    c = "\t"
         if c == "\u{0}"
             fail(cursor[2], "NUL in import path")
         value += c

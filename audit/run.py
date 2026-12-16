@@ -33,13 +33,15 @@ for case in cases:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes((samples / fixture["source"]).read_bytes())
         try:
+            build_failure = False
             if options.native:
                 executable = root / "program"
                 result = subprocess.run(
                     [str(builder), "--native", str(binary), str(root / "main.lig"), str(executable)],
                     cwd=root, capture_output=True, timeout=30
                 )
-                command = [str(executable)] if result.returncode == 0 else None
+                build_failure = result.returncode != 0
+                command = None if build_failure else [str(executable)]
             else:
                 command = [str(binary), str(root / "main.lig")]
             if command is not None:
@@ -50,6 +52,7 @@ for case in cases:
             out, stderr = result.stdout.decode(), result.stderr.decode()
             status = case.get("status", 0)
             ok = all((result.returncode == status, out == case["out"],
+                      not build_failure or stderr.startswith("Error: "),
                       case.get("diagnostic") is None or case["diagnostic"] in stderr,
                       case.get("errorPattern") is None or re.search(case["errorPattern"], stderr) is not None,
                       "stderr" not in case or case["stderr"] == stderr,
