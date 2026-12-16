@@ -281,4 +281,5 @@ jobs:
           timeout 240 compiler/build-native.sh --native "$work/stage1.exe" compiler/native.lig "$work/stage2.exe"
           timeout 240 compiler/build-native.sh --native "$work/stage2.exe" compiler/native.lig "$work/stage3.exe"
           cmp "$work/stage2.exe" "$work/stage3.exe"
+          export LIG_AUDIT_BASH="$(cygpath -aw "$(command -v bash)")"
           PYTHONUTF8=1 timeout 240 python audit/run.py "$work/stage3.exe" audit/cases.json --native

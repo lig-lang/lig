@@ -3,6 +3,7 @@ import json
 import os
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -17,6 +18,12 @@ cases_path = options.cases.resolve()
 cases = json.loads(cases_path.read_text(encoding="utf-8"))
 samples = cases_path.parent / "samples"
 builder = pathlib.Path(__file__).resolve().parents[1] / "compiler" / "build-native.sh"
+build_command = [str(builder)]
+if options.native and os.name == "nt":
+    bash = os.environ.get("LIG_AUDIT_BASH") or shutil.which("bash.exe")
+    if bash is None:
+        parser.error("the Windows native audit requires MSYS2 Bash")
+    build_command = [bash, builder.as_posix()]
 if options.native:
     cases = [
         case for case in cases
@@ -37,7 +44,6 @@ for case in cases:
             build_failure = False
             if options.native:
                 executable = root / ("program.exe" if os.name == "nt" else "program")
-                build_command = ["bash", builder.as_posix()] if os.name == "nt" else [str(builder)]
                 result = subprocess.run(
                     [*build_command, "--native", str(binary), str(root / "main.lig"), str(executable)],
                     cwd=root, capture_output=True, timeout=30
