@@ -339,7 +339,7 @@ function emit_for(vec, vec) as (context, stmt)
 
 function emit_statement(vec, vec) as (context, stmt)
     kind = stmt[0]
-    if kind == "function"
+    if kind == "function" or kind == "one_value"
         return ""
     if kind == "set"
         if stmt[3] == "="
@@ -419,6 +419,13 @@ function functions_in(vec) as (body)
                 if previous[2] == stmt[2] and join(previous[5], ",") == signature
                     fail(stmt[1], "duplicate function signature for " + stmt[2])
             functions = append(functions, stmt)
+        if stmt[0] == "one_value"
+            found = false
+            for previous in functions
+                if previous[2] == stmt[2] and not previous[7]
+                    found = true
+            if not found
+                fail(stmt[1], "one-value definition must follow its function in this file")
     return functions
 
 function constant_text(vec, str) as (state, value)
@@ -435,7 +442,7 @@ function emit_descriptors(vec) as (state)
     for arity in [0 .. count(lists) - 1]
         for name in lists[arity]
             descriptor = ".Lbuiltin_descriptor_" + name
-            code += descriptor + ": .quad " + descriptor + ", " + tostr(arity) + ", .Lbuiltin_" + name + ", 0, " + constant_text(state, name) + "\n"
+            code += descriptor + ": .quad " + descriptor + ", " + tostr(arity) + ", .Lbuiltin_" + name + ", 0, " + constant_text(state, name) + ", 0\n"
     for moduleid in [0 .. count(state[1]) - 1]
         functions = state[1][moduleid]
         for slot in [0 .. count(functions) - 1]
@@ -445,6 +452,7 @@ function emit_descriptors(vec) as (state)
                 tag = indexof(["", "num", "bool", "str", "vec", "", "", "func"], declaration[5][i])
                 code += "    .quad " + constant_text(state, declaration[3][i]) + ", " + tostr(tag) + "\n"
             if find_function(functions, declaration[2]) == slot
+                code += ".pushsection .bss\n.p2align 3\n" + special_symbol(moduleid, slot) + ": .zero 8\n.popsection\n"
                 code += emit_group(state, moduleid, slot, false)
                 code += emit_group(state, moduleid, slot, true)
     return code
@@ -466,8 +474,27 @@ function emit_group(vec, num, num, bool) as (state, moduleid, slot, public_only)
         declaration = functions[i]
         if declaration[2] == name and (not public_only or declaration[6])
             total += 1
-            body += "    .quad " + function_symbol(moduleid, i) + ", " + tostr(count(declaration[3])) + ", " + signature_symbol(moduleid, i) + "\n"
-    return group_symbol(moduleid, slot, public_only) + ": .quad " + canonical + ", " + tostr(total) + ", 0, " + fallback + ", " + constant_text(state, name) + "\n" + body
+            eligible = "1"
+            if declaration[7]
+                eligible = "0"
+            body += "    .quad " + function_symbol(moduleid, i) + ", " + tostr(count(declaration[3])) + ", " + signature_symbol(moduleid, i) + ", " + eligible + "\n"
+    return group_symbol(moduleid, slot, public_only) + ": .quad " + canonical + ", " + tostr(total) + ", 0, " + fallback + ", " + constant_text(state, name) + ", " + special_symbol(moduleid, slot) + "\n" + body
+
+function special_symbol(num, num) as (moduleid, slot)
+    return group_symbol(moduleid, slot, false) + "_special"
+
+function emit_specials(vec, num) as (state, moduleid)
+    code = ""
+    context = [state, [], false, [], moduleid]
+    for stmt in state[4][moduleid][1]
+        if stmt[0] == "one_value"
+            slot = find_function(state[1][moduleid], stmt[2])
+            descriptor = group_symbol(moduleid, slot, false)
+            code += emit_entries(context, stmt[3]) + "    pushq %rdx\n    pushq %rax\n"
+            code += emit_expr(context, stmt[4])
+            code += "    movq %rdx, %rcx\n    movq %rax, %rdx\n    popq %rsi\n    addq $8, %rsp\n"
+            code += "    leaq " + descriptor + "(%rip), %rdi\n    call lig_native_register_special@PLT\n"
+    return code
 
 function compile_program(vec) as (modules)
     globals = []
@@ -479,6 +506,8 @@ function compile_program(vec) as (modules)
     code = ".text\n.globl main\nmain:\n" + prologue(0)
     code += "    movl %edi, %edi\n    subq $1, %rdi\n    movq %rdi, .Largument_count(%rip)\n"
     code += "    addq $8, %rsi\n    movq %rsi, .Largument_list(%rip)\n"
+    for moduleid in [0 .. count(modules) - 1]
+        code += emit_specials(state, moduleid)
     for moduleid in [0 .. count(modules) - 1]
         code += "    call .Lmodule" + tostr(moduleid) + "\n"
     code += "    xorl %eax, %eax\n    leave\n    ret\n"

@@ -40,7 +40,14 @@ typedef struct {
     NativeBody body;
     size_t arity;
     const Parameter *parameters;
+    uint64_t allows_special;
 } Signature;
+
+typedef struct SpecialValue {
+    const Vector *arguments;
+    Value result;
+    struct SpecialValue *next;
+} SpecialValue;
 
 typedef struct Callable {
     const struct Callable *identity;
@@ -48,11 +55,12 @@ typedef struct Callable {
     NativeBody builtin;
     const struct Callable *fallback;
     const Text *name;
+    SpecialValue **special;
     Signature signatures[];
 } Callable;
 
-_Static_assert(offsetof(Callable, signatures) == 40, "assembly callable layout");
-_Static_assert(sizeof(Signature) == 24 && sizeof(Parameter) == 16, "assembly signature layout");
+_Static_assert(offsetof(Callable, signatures) == 48, "assembly callable layout");
+_Static_assert(sizeof(Signature) == 32 && sizeof(Parameter) == 16, "assembly signature layout");
 
 _Static_assert(sizeof(Value) == 16, "assembly value layout");
 _Static_assert(offsetof(Vector, items) == 8, "assembly vector layout");
@@ -733,7 +741,44 @@ static int bind_arguments(const Signature *signature, const Vector *args, Value 
     return 1;
 }
 
-static Value call_value(Value target, const Vector *args) {
+int lig_native_compare(Value left, Value right, int ordered);
+
+static const SpecialValue *find_special(const Callable *group, const Value *values, size_t count) {
+    if (!group->special)
+        return NULL;
+    for (const SpecialValue *entry = *group->special; entry; entry = entry->next) {
+        if (entry->arguments->length != count)
+            continue;
+        size_t index = 0;
+        while (index < count && lig_native_compare(entry->arguments->items[index], values[index], 0) == 0)
+            ++index;
+        if (index == count)
+            return entry;
+    }
+    return NULL;
+}
+
+void lig_native_register_special(const Callable *group, Vector *args, Value result) {
+    Value *bound = allocate(args->length ? args->length : 1, sizeof(Value), 0);
+    int matches = 0;
+    for (size_t i = 0; i < group->count; ++i) {
+        const Signature *signature = &group->signatures[i];
+        if (signature->allows_special && signature->arity == args->length && bind_arguments(signature, args, bound)) {
+            matches = 1;
+            break;
+        }
+    }
+    free(bound);
+    if (!matches)
+        fail("no matching function signature for one-value definition");
+    if (find_special(group, args->items, args->length))
+        fail("duplicate one-value definition");
+    SpecialValue *entry = allocate(1, sizeof(*entry), 0);
+    *entry = (SpecialValue){args, result, *group->special};
+    *group->special = entry;
+}
+
+static Value call_value(Value target, const Vector *args, int use_special) {
     if (target.tag != CALLABLE)
         fail("value is not callable");
     const Callable *callable = (const Callable *)target.payload;
@@ -757,6 +802,13 @@ static Value call_value(Value target, const Vector *args) {
             for (size_t i = 0; i < group->count; ++i) {
                 const Signature *signature = &group->signatures[i];
                 if (signature->arity == args->length && bind_arguments(signature, args, bound)) {
+                    if (use_special && !named && signature->allows_special) {
+                        const SpecialValue *entry = find_special(group, bound, args->length);
+                        if (entry) {
+                            free(bound);
+                            return entry->result;
+                        }
+                    }
                     body = signature->body;
                     break;
                 }
@@ -773,11 +825,11 @@ static Value call_value(Value target, const Vector *args) {
 Value lig_native_operator(const Callable *callable, size_t arity, Value left, Value right) {
     Value values[] = {left, right};
     Vector args = {arity, values, NULL, arity};
-    return call_value((Value){(uintptr_t)callable, CALLABLE}, &args);
+    return call_value((Value){(uintptr_t)callable, CALLABLE}, &args, 0);
 }
 
 Value lig_native_call(Value target, Vector *args) {
-    Value result = call_value(target, args);
+    Value result = call_value(target, args, 1);
     free(args->items);
     free(args->keys);
     free(args);

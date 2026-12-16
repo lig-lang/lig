@@ -455,14 +455,14 @@ function statement(vec, num, vec) as (cursor, indent, parser)
         header = operator_header(cursor, first)
         names = parameter_names(cursor, header[2])
         done(cursor)
-        return ["function", row, header[0], names[0], nested(parser, indent), names[1], exported]
+        return ["function", row, header[0], names[0], nested(parser, indent), names[1], exported, true]
     if first == "function"
         if indent != 0
             fail(row, "functions must be defined at file scope")
         name = name_token(cursor)
         names = parameters(cursor)
         done(cursor)
-        return ["function", row, name, names[0], nested(parser, indent), names[1], exported]
+        return ["function", row, name, names[0], nested(parser, indent), names[1], exported, false]
     if first == "return"
         if peek(cursor) == ""
             return ["return_void", row]
@@ -476,6 +476,18 @@ function statement(vec, num, vec) as (cursor, indent, parser)
         return ["set", row, first, op, value, exported]
     cursor[1] = 0
     target = expression(cursor, 1)
+    if target[0] == "call" and peek(cursor) == "="
+        if indent != 0 or exported or target[1][0] != "name"
+            fail(row, "one-value definition requires a function name at file scope")
+        take(cursor)
+        result = expression(cursor, 1)
+        done(cursor)
+        for entry in target[2]
+            if entry[0] != "item"
+                fail(row, "one-value definitions take positional literals")
+            check_literal(entry[1], row)
+        check_literal(result, row)
+        return ["one_value", row, target[1][1], target[2], result]
     if target[0] == "get" and (peek(cursor) == "=" or peek(cursor) == "+=" or peek(cursor) == "-=" or peek(cursor) == "*=" or peek(cursor) == "/=")
         op = take(cursor)
         value = expression(cursor, 1)
@@ -483,6 +495,37 @@ function statement(vec, num, vec) as (cursor, indent, parser)
         return ["set_index", row, target[1], target[2], op, value]
     done(cursor)
     return ["expr_stmt", row, target]
+
+function check_literal(vec, num) as (expr, row)
+    kind = expr[0]
+    if kind == "int" or kind == "real" or kind == "str" or kind == "bool"
+        return
+    if kind == "unary" and (expr[1] == "+" or expr[1] == "-")
+        check_numeric_literal(expr[2], row)
+        return
+    if kind == "vec"
+        for item in expr[1]
+            check_literal(item, row)
+        return
+    if kind == "general_vec"
+        for entry in expr[1]
+            if entry[0] == "key"
+                check_literal(entry[1], row)
+                check_literal(entry[2], row)
+            else
+                if entry[0] != "item"
+                    fail(row, "one-value definitions require literals")
+                check_literal(entry[1], row)
+        return
+    fail(row, "one-value definitions require literals")
+
+function check_numeric_literal(vec, num) as (expr, row)
+    if expr[0] == "int" or expr[0] == "real"
+        return
+    if expr[0] == "unary" and (expr[1] == "+" or expr[1] == "-")
+        check_numeric_literal(expr[2], row)
+        return
+    fail(row, "one-value definition requires a numeric literal after a sign")
 
 function import_path(vec) as (cursor)
     file = take(cursor)
