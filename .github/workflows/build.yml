@@ -7,7 +7,37 @@ on:
 permissions:
   contents: read
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      readme_only: ${{ steps.diff.outputs.readme_only }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check whether only README.md changed
+        id: diff
+        shell: bash
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            range=("$PR_BASE...$PR_HEAD")
+          else
+            range=("$PUSH_BEFORE" "$GITHUB_SHA")
+          fi
+          readme_only=false
+          if files=$(git diff --name-only --no-renames "${range[@]}" --) && [[ "$files" == README.md ]]; then
+            readme_only=true
+          fi
+          echo "readme_only=$readme_only" >> "$GITHUB_OUTPUT"
   build:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.readme_only != 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -242,6 +272,8 @@ jobs:
       - name: Run the language specification audit
         run: timeout 180 python3 audit/run.py rust/target/debug/lig audit/cases.json
   windows-native:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.readme_only != 'true' }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
