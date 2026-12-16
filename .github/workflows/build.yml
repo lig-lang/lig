@@ -260,8 +260,9 @@ jobs:
           lig="$PWD/rust/target/debug/lig.exe"
           work="$(mktemp -d)"
           trap 'rm -rf "$work"' EXIT
+          mkdir -- "$work/sub"
           printf 'export answer = 7\n' >"$work/雪.lig"
-          printf 'import "\\u{96ea}.lig"\nprint(answer)\nprint(args())\n' >"$work/main.lig"
+          printf 'import "sub/../\\u{96ea}.lig"\nprint(answer)\nprint(args())\n' >"$work/main.lig"
           test "$("$lig" "$work/main.lig" --run '雪' | tr -d '\r')" = $'7\n["雪"]'
           "$lig" "$work/main.lig" --compile
           test "$(head -c 2 "$work/main.exe")" = MZ
@@ -278,4 +279,4 @@ jobs:
           timeout 240 compiler/build-native.sh --native "$work/stage1.exe" compiler/native.lig "$work/stage2.exe"
           timeout 240 compiler/build-native.sh --native "$work/stage2.exe" compiler/native.lig "$work/stage3.exe"
           cmp "$work/stage2.exe" "$work/stage3.exe"
-          timeout 240 python audit/run.py "$work/stage3.exe" audit/cases.json --native
+          PYTHONUTF8=1 timeout 240 python audit/run.py "$work/stage3.exe" audit/cases.json --native

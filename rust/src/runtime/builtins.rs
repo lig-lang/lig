@@ -61,7 +61,7 @@ impl Vm {
                 Ok(Value::string(character.to_string()))
             }
             ("lig_compiler_path", [Value::Str(path)]) => {
-                let result = fs::canonicalize(compiler_path_name(path)).and_then(|path| {
+                let result = fs::canonicalize(&*compiler_path_name(path)).and_then(|path| {
                     path.into_os_string().into_string().map(|path| {
                         if cfg!(windows) { Value::string(path.replace('\\', "/")) } else { Value::string(path) }
                     }).map_err(|_| {
@@ -135,7 +135,7 @@ impl Vm {
             }
             ("exists", [Value::Str(path)]) => Ok(Value::Bool(Path::new(path.as_ref()).is_file())),
             ("readfile" | "readlines", [Value::Str(path)]) => {
-                let result = fs::read_to_string(compiler_path_name(path)).map(|file| {
+                let result = fs::read_to_string(&*compiler_path_name(path)).map(|file| {
                     let file = file.strip_prefix('\u{feff}').unwrap_or(&file).replace("\r\n", "\n");
                     if name == "readfile" { Value::string(file) }
                     else {

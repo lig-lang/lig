@@ -5,6 +5,10 @@ function resolve_path(str, str) as (source, requested)
         requested = replace(requested, "\\", "/")
         if count(requested) >= 3 and requested[1 .. 2] == ":/"
             return requested
+        if startswith(source, "//?/UNC/")
+            source = "//" + source[8 .. count(source) - 1]
+        else
+            source = source[4 .. count(source) - 1]
     if startswith(requested, "/")
         return requested
     parts = split(source, "/")
