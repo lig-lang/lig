@@ -94,6 +94,8 @@ function read_name(vec, str) as (context, name)
 function write_name(vec, str) as (context, name)
     if iteration_slot(context, name) >= 0
         return "    jmp .Lreadonly\n"
+    if find_function(context[0][1][context[4]], name) >= 0
+        return "    jmp .Lreserved_name\n"
     if context[2]
         slot = indexof(context[1], name)
         return savepair(localpos(slot, 0), localpos(slot, 1))
@@ -217,9 +219,9 @@ function relation_code(vec, str) as (context, op)
         return binary_fallback(context, op, compare(op))
     return custom_operator(operator_descriptor(context, op), 2)
 
-function unary_code(vec, str, bool) as (context, op, custom_only)
+function unary_code(vec, str) as (context, op)
     descriptor = operator_descriptor(context, op)
-    if custom_only
+    if op != "+" and op != "-"
         return custom_operator(descriptor, 1)
     code = "    movl $'" + op + "', %ecx\n    call .Lnumeric_unary\n"
     if descriptor == ""
@@ -287,7 +289,7 @@ function emit_expression(vec, vec, bool) as (context, expr, need_value)
         code = emit_expr(context, expr[2])
         if expr[1] == "not"
             return code + require_tag(2) + "    xorq $1, %rax\n"
-        code += unary_code(context, expr[1], kind == "custom_unary")
+        code += unary_code(context, expr[1])
         if need_value
             code += require_value()
         return code
@@ -397,6 +399,9 @@ function prologue(num) as (slots)
 function emit_function(vec, vec, num, num) as (state, stmt, moduleid, slot)
     body = stmt[4]
     params = stmt[3]
+    for name in params
+        if find_function(state[1][moduleid], name) >= 0
+            fail(stmt[1], "parameter is reserved by another definition: " + name)
     locals = bindings(body, bindings(body, params, false), true)
     code = function_symbol(moduleid, slot) + ":\n" + prologue(count(locals))
     for i in [0 .. count(params) - 1]
