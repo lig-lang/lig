@@ -3,11 +3,16 @@ import "frontend.lig"
 function resolve_path(str, str) as (source, requested)
     if startswith(source, "//?/")
         requested = replace(requested, "\\", "/")
-        if count(requested) >= 3 and requested[1 .. 2] == ":/"
+        if startswith(requested, "//") or (count(requested) >= 2 and requested[1] == ":")
             return requested
         if startswith(source, "//?/UNC/")
+            if startswith(requested, "/")
+                parts = split(source, "/")
+                return "//" + parts[4] + "/" + parts[5] + requested
             source = "//" + source[8 .. count(source) - 1]
         else
+            if startswith(requested, "/")
+                return source[4 .. 5] + requested
             source = source[4 .. count(source) - 1]
     if startswith(requested, "/")
         return requested

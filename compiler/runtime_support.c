@@ -158,6 +158,9 @@ static _Noreturn void fail(const char *reason) {
 
 static const unsigned char *find_bytes(const void *haystack, size_t length,
                                        const void *needle, size_t needle_length) {
+#ifndef _WIN32
+    return memmem(haystack, length, needle, needle_length);
+#else
     if (!needle_length)
         return haystack;
     if (needle_length > length)
@@ -174,6 +177,7 @@ static const unsigned char *find_bytes(const void *haystack, size_t length,
         cursor = match + 1;
     }
     return NULL;
+#endif
 }
 
 LIG_ABI void *lig_native_malloc(size_t bytes) { return malloc(bytes); }
