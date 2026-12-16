@@ -679,11 +679,22 @@ function emit_class_descriptor(vec, num, num) as (state, moduleid, slot)
             code += "    .quad " + constant_text(state, method[3][j]) + ", " + type_tag(method[5][j]) + "\n"
     return code
 
+function diagnostic_path(str, str) as (path, entry_directory)
+    if startswith(path, entry_directory)
+        return path[count(entry_directory) .. count(path) - 1]
+    parts = split(path, "/")
+    return parts[count(parts) - 1]
+
 function compile_program(vec, str, bool) as (modules, destination, windows)
     globals = []
     functions = []
+    diagnostic_paths = []
+    // The entry module is loaded after its dependencies.
+    entry_parts = split(modules[count(modules) - 1][0], "/")
+    entry_directory = join(entry_parts[0 .. count(entry_parts) - 2], "/") + "/"
     for module in modules
         diagnostic_source(module[0], module[5])
+        diagnostic_paths = append(diagnostic_paths, escape_source(diagnostic_path(module[0], entry_directory)))
         globals = append(globals, bindings(module[1], [], false))
         functions = append(functions, functions_in(module[1]))
     state = [globals, functions, 0, [], modules, []]
@@ -740,7 +751,7 @@ function compile_program(vec, str, bool) as (modules, destination, windows)
         module = modules[location[0]]
         line = location[1]
         raw = module[6][line - 1]
-        code = ".Llocation" + tostr(i) + ": .quad " + constant_text(state, escape_source(module[0])) + ", " + tostr(line) + ", " + constant_text(state, escape_source(raw)) + "\n"
+        code = ".Llocation" + tostr(i) + ": .quad " + constant_text(state, diagnostic_paths[location[0]]) + ", " + tostr(line) + ", " + constant_text(state, escape_source(raw)) + "\n"
         checkio(appendfile(destination, code))
     if windows
         checkio(appendfile(destination, ".section .rdata,\"dr\"\n"))

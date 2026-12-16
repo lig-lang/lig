@@ -270,6 +270,14 @@ jobs:
           rm -- "$work/main.lig" "$work/雪.lig"
           PATH=/usr/bin "$work/main.exe" '花' >"$work/standalone.out"
           printf '%s\n' 7 '["花"]' | diff -u - "$work/standalone.out"
+          printf '%s\n' 'import "sub/failed.lig"' >"$work/diagnostic.lig"
+          printf '%s\n' 'print(unknown)' >"$work/sub/failed.lig"
+          "$lig" "$work/diagnostic.lig" --compile
+          rm -- "$work/diagnostic.lig" "$work/sub/failed.lig"
+          status=0
+          "$work/diagnostic.exe" 2>"$work/diagnostic.err" || status=$?
+          test "$status" -eq 1
+          grep -Fx 'Error: sub/failed.lig (line 1): name is not defined' "$work/diagnostic.err"
       - name: Rebuild the compiler on Windows and audit native executables
         shell: msys2 {0}
         run: |
