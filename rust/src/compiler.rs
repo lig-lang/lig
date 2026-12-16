@@ -135,7 +135,7 @@ fn native_linker() -> Result<Command> {
                 libraries.push("/");
                 let mut command = Command::new(gcc);
                 command.env("PATH", path)
-                    .arg("-isystem").arg(toolchain.join("include"))
+                    .arg("-idirafter").arg(toolchain.join("include"))
                     .arg("-B").arg(libraries);
                 return Ok(command);
             }
