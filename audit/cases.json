@@ -750,5 +750,17 @@
         "name": "MEMORY.lig"
       }
     ]
+  },
+  {
+    "name": "elif runs the first true branch only",
+    "source": "control-flow/elif.lig",
+    "out": "negative\nzero\none\nother\nshort circuit\n"
+  },
+  {
+    "name": "else with a condition reports the source and the condition span",
+    "source": "control-flow/else-condition.lig",
+    "out": "",
+    "status": 1,
+    "errorPattern": "(?m)^Error: expected a block after else\\n\\(line 5\\) else i % 3 == 0\\n {14}\\^{10}\\n\\([^\\n]*main\\.lig\\)$"
   }
 ]

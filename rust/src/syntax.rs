@@ -16,6 +16,7 @@ pub struct Line {
     pub number: usize,
     pub indent: usize,
     pub tokens: Vec<Token>,
+    else_tail: Option<(usize, usize)>,
 }
 
 pub fn word(token: Option<&Token>) -> Option<&str> {
@@ -87,6 +88,7 @@ pub fn lex(source: &str) -> Result<Vec<Line>> {
             indent += if chars.next() == Some('\t') { 4 } else { 1 };
         }
         let mut tokens = Vec::new();
+        let mut else_tail: Option<(usize, usize)> = None;
         while let Some(c) = chars.next() {
             if comment {
                 if c == '*' && chars.next_if_eq(&'/').is_some() { comment = false; }
@@ -96,6 +98,8 @@ pub fn lex(source: &str) -> Result<Vec<Line>> {
                 if chars.next_if_eq(&'/').is_some() { break; }
                 if chars.next_if_eq(&'*').is_some() { comment = true; continue; }
             }
+            let tail_start = (word(tokens.first()) == Some("else") && c != ' ' && c != '\t')
+                .then(|| line.chars().count() - chars.clone().count() - 1);
             let result = if c == ' ' || c == '\t' {
                 continue;
             } else if c == '"' {
@@ -162,8 +166,12 @@ pub fn lex(source: &str) -> Result<Vec<Line>> {
                 Err(format!("unexpected character {c:?}"))
             };
             tokens.push(result.map_err(|err| format!("{err} (line {})", row + 1))?);
+            if let Some(start) = tail_start {
+                let end = line.chars().count() - chars.clone().count();
+                else_tail = Some((else_tail.map_or(start, |(first, _)| first), end));
+            }
         }
-        if !tokens.is_empty() { lines.push(Line { number: row + 1, indent, tokens }); }
+        if !tokens.is_empty() { lines.push(Line { number: row + 1, indent, tokens, else_tail }); }
     }
     if comment { return Err("unfinished block comment".into()); }
     Ok(lines)
@@ -440,16 +448,41 @@ pub fn imports(lines: &[Line]) -> Result<Vec<(usize, String)>> {
     Ok(imports)
 }
 
-pub fn parse(lines: &[Line], ops: &Ops) -> Result<Program> {
+pub enum ParseError {
+    Message(String),
+    ElseArguments { line: usize, start: usize, end: usize },
+}
+
+type ParseResult<T> = std::result::Result<T, ParseError>;
+
+impl From<String> for ParseError {
+    fn from(message: String) -> Self { Self::Message(message) }
+}
+
+impl From<&str> for ParseError {
+    fn from(message: &str) -> Self { Self::Message(message.into()) }
+}
+
+impl ParseError {
+    fn on_line(self, line: usize) -> Self {
+        match self {
+            Self::Message(message) if !message.contains("(line ") =>
+                Self::Message(format!("{message} (line {line})")),
+            error => error,
+        }
+    }
+}
+
+pub fn parse(lines: &[Line], ops: &Ops) -> ParseResult<Program> {
     let mut p = Parser { lines, i: 0, ops };
     let mut program = Program { body: Vec::new(), functions: Vec::new(), classes: Vec::new(), special: Vec::new() };
     while let Some(line) = p.lines.get(p.i) {
         let line = line.clone();
-        if line.indent != 0 { return Err(format!("unexpected indentation (line {})", line.number)); }
+        if line.indent != 0 { return Err(format!("unexpected indentation (line {})", line.number).into()); }
         p.i += 1;
         let mut c = Cursor::new(&line.tokens, ops);
         let export = c.eat("export");
-        let result: Result<()> = (|| {
+        let result: ParseResult<()> = (|| {
             match c.peek() {
                 Some("import") => {}
                 Some("function") => {
@@ -484,7 +517,7 @@ pub fn parse(lines: &[Line], ops: &Ops) -> Result<Program> {
             }
             Ok(())
         })();
-        result.map_err(|e| if e.contains("(line ") { e } else { format!("{e} (line {})", line.number) })?;
+        result.map_err(|error| error.on_line(line.number))?;
     }
     Ok(program)
 }
@@ -492,34 +525,23 @@ pub fn parse(lines: &[Line], ops: &Ops) -> Result<Program> {
 struct Parser<'a> { lines: &'a [Line], i: usize, ops: &'a Ops }
 
 impl Parser<'_> {
-    fn block(&mut self, parent: usize) -> Result<Vec<Stmt>> {
+    fn block(&mut self, parent: usize) -> ParseResult<Vec<Stmt>> {
         let indent = self.lines.get(self.i).filter(|line| line.indent > parent).ok_or("expected an indented block")?.indent;
         let mut stmts = Vec::new();
         while let Some(line) = self.lines.get(self.i).filter(|line| line.indent >= indent).cloned() {
-            if line.indent != indent { return Err(format!("unexpected indentation (line {})", line.number)); }
+            if line.indent != indent { return Err(format!("unexpected indentation (line {})", line.number).into()); }
             self.i += 1;
             let mut c = Cursor::new(&line.tokens, self.ops);
             stmts.push(self.statement(&mut c, &line, false)
-                .map_err(|e| if e.contains("(line ") { e } else { format!("{e} (line {})", line.number) })?);
+                .map_err(|error| error.on_line(line.number))?);
         }
         Ok(stmts)
     }
 
-    fn statement(&mut self, c: &mut Cursor<'_>, line: &Line, export: bool) -> Result<Stmt> {
+    fn statement(&mut self, c: &mut Cursor<'_>, line: &Line, export: bool) -> ParseResult<Stmt> {
         let kind = match c.peek() {
-            Some("if") if !export => {
-                c.pos += 1;
-                let cond = c.expr(0)?;
-                c.end()?;
-                let yes = self.block(line.indent)?;
-                let mut no = Vec::new();
-                if let Some(next) = self.lines.get(self.i).filter(|l| l.indent == line.indent && word(l.tokens.first()) == Some("else")) {
-                    if next.tokens.len() != 1 { return Err("expected a block after else".into()); }
-                    self.i += 1;
-                    no = self.block(line.indent)?;
-                }
-                Kind::If(cond, yes, no)
-            }
+            Some("if") if !export => self.if_branch(c, line.indent)?,
+            Some("elif") => return Err("elif must follow an if or elif block".into()),
             Some("loop") if !export => {
                 c.pos += 1;
                 let cond = c.expr(0)?;
@@ -552,7 +574,35 @@ impl Parser<'_> {
         Ok(Stmt { line: line.number, kind })
     }
 
-    fn function(&mut self, c: &mut Cursor<'_>, line: &Line, public: bool, override_: bool) -> Result<Function> {
+    fn if_branch(&mut self, c: &mut Cursor<'_>, indent: usize) -> ParseResult<Kind> {
+        c.pos += 1;
+        let condition = c.expr(0)?;
+        c.end()?;
+        let yes = self.block(indent)?;
+        let mut no = Vec::new();
+        if let Some(next) = self.lines.get(self.i).filter(|line| line.indent == indent).cloned() {
+            match word(next.tokens.first()) {
+                Some("elif") => {
+                    self.i += 1;
+                    let mut cursor = Cursor::new(&next.tokens, self.ops);
+                    let kind = self.if_branch(&mut cursor, indent)
+                        .map_err(|error| error.on_line(next.number))?;
+                    no.push(Stmt { line: next.number, kind });
+                }
+                Some("else") => {
+                    if let Some((start, end)) = next.else_tail {
+                        return Err(ParseError::ElseArguments { line: next.number, start, end });
+                    }
+                    self.i += 1;
+                    no = self.block(indent)?;
+                }
+                _ => {}
+            }
+        }
+        Ok(Kind::If(condition, yes, no))
+    }
+
+    fn function(&mut self, c: &mut Cursor<'_>, line: &Line, public: bool, override_: bool) -> ParseResult<Function> {
         c.expect("function")?;
         let destructor = c.eat("~");
         let mut name = c.name()?;
@@ -562,7 +612,7 @@ impl Parser<'_> {
         self.function_tail(c, line, name, types, public, override_)
     }
 
-    fn function_tail(&mut self, c: &mut Cursor<'_>, line: &Line, name: String, types: Vec<String>, public: bool, override_: bool) -> Result<Function> {
+    fn function_tail(&mut self, c: &mut Cursor<'_>, line: &Line, name: String, types: Vec<String>, public: bool, override_: bool) -> ParseResult<Function> {
         let params = if c.eat("as") { c.names()? } else { Vec::new() };
         c.end()?;
         if types.len() != params.len() || params.iter().collect::<HashSet<_>>().len() != params.len() ||
@@ -572,7 +622,7 @@ impl Parser<'_> {
         Ok(Function { name, types, params, param_slots: Vec::new(), body: self.block(line.indent)?, line: line.number, public, override_ })
     }
 
-    fn class(&mut self, c: &mut Cursor<'_>, line: &Line) -> Result<Class> {
+    fn class(&mut self, c: &mut Cursor<'_>, line: &Line) -> ParseResult<Class> {
         c.expect("object")?;
         let name = c.name()?;
         let parent = if c.eat("from") { Some(c.name()?) } else { None };
@@ -605,7 +655,7 @@ impl Parser<'_> {
                 override_ = false;
             } else {
                 let kind = m.name()?;
-                if !is_type(&kind) { return Err(format!("unknown field type {kind}")); }
+                if !is_type(&kind) { return Err(format!("unknown field type {kind}").into()); }
                 class.fields.push(Field { name: m.name()?, kind, public });
             }
             m.end()?;
