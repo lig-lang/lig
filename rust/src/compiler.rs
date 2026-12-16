@@ -99,8 +99,11 @@ pub fn compile_native(source: &Path, output: &Path) -> Result<()> {
     }
 
     let executable = scratch.0.join(format!("program{}", env::consts::EXE_SUFFIX));
-    let cc = env::var_os("CC").unwrap_or_else(|| if cfg!(windows) { "gcc".into() } else { "cc".into() });
+    let (cc, linker_path) = native_linker()?;
     let mut linker = Command::new(&cc);
+    if let Some(path) = linker_path {
+        linker.env("PATH", path);
+    }
     if cfg!(windows) {
         linker.args(["-municode", "-mno-red-zone", "-Wl,--no-insert-timestamp"]);
     }
@@ -115,6 +118,28 @@ pub fn compile_native(source: &Path, output: &Path) -> Result<()> {
     }
     fs::hard_link(&executable, &output)
         .map_err(|err| format!("cannot create {}: {err}", output.display()))
+}
+
+#[cfg(all(any(target_os = "linux", target_os = "windows"), target_arch = "x86_64"))]
+fn native_linker() -> Result<(OsString, Option<OsString>)> {
+    if let Some(cc) = env::var_os("CC") {
+        return Ok((cc, None));
+    }
+    if cfg!(windows) {
+        let lig = env::current_exe().map_err(|err| err.to_string())?;
+        if let Some(directory) = lig.parent() {
+            let bin = directory.join("toolchain").join("bin");
+            let gcc = bin.join("gcc.exe");
+            if gcc.is_file() {
+                let inherited = env::var_os("PATH").unwrap_or_default();
+                let search_path = std::iter::once(bin).chain(env::split_paths(&inherited));
+                let path = env::join_paths(search_path).map_err(|err| err.to_string())?;
+                return Ok((gcc.into_os_string(), Some(path)));
+            }
+        }
+        return Ok(("gcc".into(), None));
+    }
+    Ok(("cc".into(), None))
 }
 
 #[cfg(not(all(any(target_os = "linux", target_os = "windows"), target_arch = "x86_64")))]

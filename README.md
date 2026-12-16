@@ -1,10 +1,18 @@
-# LIG 0.2
+# LIG 0.3
 
-Rust 製の LIG インタプリタ。ソースを読み込み、構文木を直接実行する。
+LIG は `.lig` ファイルを直接実行でき、x86-64 の Windows と Linux ではネイティブ実行ファイルも生成できる。
 
-```sh
-cargo run --manifest-path rust/Cargo.toml -- examples/battle.lig
+## インストール
+
+Windows では `lig-0.3.0-windows-x86_64-setup.exe` を実行し、新しく開いたターミナルから使う。ネイティブコンパイル用の GCC はインストーラーに含まれる。Debian・Ubuntu 系の x86-64 Linux では、ダウンロードしたパッケージを `sudo apt install ./lig_0.3.0_amd64.deb` で入れる。APT が GCC と C の開発用ファイルも解決する。
+
+```text
+lig main.lig
+lig main.lig --run
+lig main.lig --compile
 ```
+
+`--compile` で生成された `main.exe` は Windows では `.\main.exe`、Linux では `./main.exe` で起動する。Windows では PE、Linux では ELF 形式になる。配布パッケージのビルド手順は [packaging/](packaging/README.md) を参照。
 
 言語の規則は [0.2 仕様案](docs/v0.2-draft/spec.md) と [演算子の表](docs/v0.2-draft/operators.md) を参照。
 
@@ -24,21 +32,16 @@ cargo run --manifest-path rust/Cargo.toml -- examples/battle.lig
 - 0.2 案で詳細が定められていない範囲式、名前付き引数、文字列・数・入出力の組み込み関数は 0.1 の規則を参考にした。ベクトルとインスタンスの等価比較は 0.2 の参照比較を使う。
 - `pad` の表示幅の表は Unicode 15.0.0。大文字・小文字や空白の判定には Rust 標準ライブラリの Unicode データを使う。
 
-## コンパイル
+## ソースからビルド
 
 ```sh
 cargo build --release --manifest-path rust/Cargo.toml
-./rust/target/release/lig compile examples/active-learning.lig -o active-learning
-./active-learning
+./rust/target/release/lig examples/battle.lig
 ```
 
-`-o` を省くと、入力と同じディレクトリに拡張子を除いた名前で実行ファイルを作る。Windows での既定の拡張子は `.exe`。コンパイルには実行環境向けに利用できる `rustc` が必要。環境変数 `RUSTC` でコンパイラを指定できる。
+ソースからビルドした `lig` で `--compile` と `--run` を使うには、Linux では `cc`、Windows では MinGW-w64 GCC を用意する。`CC` でリンクに使うコマンドを指定できる。コンパイラの仕組みは [compiler/](compiler/README.md) を参照。
 
-コンパイル時に構文解析と `import` の解決を行い、得られた構文木と実行時処理を実行ファイルに組み込む。出力ファイルは LIG のソース、インポート元のファイル、LIG 処理系の別途インストールなしで起動できる。実行時に `readfile` などで読むデータは、起動したディレクトリから参照する。
-
-生成した実行ファイルは直接実行と同じ評価器を使う。数値演算の機械語への変換や、実行中の式の最適化はこの版の対象外。
-
-## MEMORY.lig の番地指定
+## 旧インタプリタの MEMORY.lig の番地指定
 
 起動するソースと同じディレクトリに `MEMORY.lig` を置くと、変数・関数・演算子の名前に LIG 内部のスロット番号を割り当てられる。行番号は１から数える。ヘッダーのパスは `MEMORY.lig` からの相対パスで、起動するソースや、そのソースから import されるファイルを指定できる。
 
