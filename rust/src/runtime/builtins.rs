@@ -1,6 +1,8 @@
 mod ml;
 mod width;
 
+pub(super) fn character_width(c: char) -> usize { width::width(c) }
+
 use super::*;
 
 impl Vm {

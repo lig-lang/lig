@@ -358,7 +358,7 @@
     "out": "",
     "status": 1,
     "diagnostic": "not defined",
-    "errorPattern": "\\(line 2\\)",
+    "errorPattern": "(?m)^Error: [^\\n]*not defined[^\\n]*\\n\\(line 2\\) print\\(missing\\)[^\\n]*\\n {9}\\^+\\n\\([^\\n]*main\\.lig\\)$",
     "source": "errors-and-io/undefined-stops-before-next-statement.lig",
     "fixtures": []
   },
@@ -561,6 +561,7 @@
     "out": "",
     "status": 1,
     "diagnostic": "invalid Unicode",
+    "errorPattern": "(?m)^Error: [^\\n]*invalid Unicode[^\\n]*\\n\\(line 1\\) print\\([^\\n]*\\n {9}\\^+\\n\\([^\\n]*main\\.lig\\)$",
     "source": "copies-and-values/invalid-unicode-escape.lig",
     "fixtures": []
   },
@@ -662,7 +663,8 @@
     "name": "for over a range enforces the vector range size limit",
     "out": "",
     "status": 1,
-    "diagnostic": "(line 1): range is too large",
+    "diagnostic": "range is too large",
+    "errorPattern": "\\(line 1\\)",
     "source": "control-flow/for-range-too-large.lig"
   },
   {
@@ -762,5 +764,12 @@
     "out": "",
     "status": 1,
     "errorPattern": "(?m)^Error: expected a block after else\\n\\(line 5\\) else i % 3 == 0\\n {14}\\^{10}\\n\\([^\\n]*main\\.lig\\)$"
+  },
+  {
+    "name": "return outside a function shows the source line",
+    "source": "errors-and-io/return-outside-function.lig",
+    "out": "",
+    "status": 1,
+    "errorPattern": "(?m)^Error: return outside a function\\n\\(line 1\\) return 1\\n {9}\\^{8}\\n\\([^\\n]*main\\.lig\\)$"
   }
 ]

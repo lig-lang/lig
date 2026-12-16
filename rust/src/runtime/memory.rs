@@ -6,6 +6,7 @@ pub(crate) struct Placement {
     pub name: String,
     pub address: usize,
     pub memory_line: usize,
+    pub source: String,
     pub end: Option<usize>,
 }
 
@@ -20,7 +21,8 @@ pub(super) fn read(path: &Path) -> Result<Vec<Placement>> {
     let mut placements = Vec::new();
     for (index, line) in source.lines().enumerate() {
         let memory_line = index + 1;
-        let error = |message: &str| format!("{} (line {memory_line}): {message}", path.display());
+        let error = |message: &str| format!("{message}\n{}\n({})", source_context(memory_line, line, None), path.display());
+        let raw = line;
         let line = line.trim();
         if line.is_empty() || line.starts_with("//") { continue; }
         if let Some(header) = line.strip_prefix('#') {
@@ -49,7 +51,7 @@ pub(super) fn read(path: &Path) -> Result<Vec<Placement>> {
         let address = parse_address(address).map_err(error)?;
         placements.push(Placement {
             file: file.clone().ok_or_else(|| error("missing source file header"))?,
-            source_line, name: name.into(), address, memory_line, end,
+            source_line, name: name.into(), address, memory_line, source: raw.into(), end,
         });
     }
     Ok(placements)

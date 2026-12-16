@@ -71,12 +71,14 @@ impl Value {
 
 pub(crate) struct CompiledModule {
     pub path: PathBuf,
+    pub source: String,
     pub dependencies: Vec<usize>,
     pub program: Program,
 }
 
 struct Module {
     path: PathBuf,
+    source: String,
     dependencies: Vec<ModuleId>,
     imported_names: Slots<ModuleId>,
     exports: HashSet<String>,
@@ -168,7 +170,7 @@ pub(crate) fn compile_modules(
                 Err(_) => module.path.file_name().map(PathBuf::from)
                     .unwrap_or_else(|| PathBuf::from("<import>")),
             };
-            CompiledModule { path, dependencies: module.dependencies, program: module.program }
+            CompiledModule { path, source: module.source, dependencies: module.dependencies, program: module.program }
         }).collect();
         Ok(render(&modules, &placements, &layouts))
     })
@@ -184,7 +186,7 @@ pub(crate) fn run_compiled(
     run_on_stack(args, move |vm| {
         for &(name, slot) in slots { vm.names.reserve(name, slot)?; }
         for module in programs() {
-            vm.register_module(module.path, module.dependencies, module.program, Vec::new())?;
+            vm.register_module(module.path, module.source, module.dependencies, &[], module.program, Vec::new())?;
         }
         vm.configure_memory(layouts)
     })
@@ -207,12 +209,43 @@ fn run_on_stack(
         vm.prepare()?;
         for module in 0..vm.modules.len() {
             let mut frame = Frame { module, local: None, receiver: None, iteration: Vec::new() };
-            if matches!(vm.block(&mut frame, &vm.modules[module].program.body.clone())?, Flow::Return(_)) {
-                return Err("return outside a function".into());
-            }
+            vm.block(&mut frame, &vm.modules[module].program.body.clone())?;
         }
         vm.finalize()
     })
+}
+
+fn source_context(line: usize, raw: &str, span: Option<(usize, usize)>) -> String {
+    let prefix = format!("(line {line}) ");
+    let (start, end) = span.unwrap_or_else(|| {
+        let start = raw.chars().take_while(|c| matches!(c, ' ' | '\t')).count();
+        (start, raw.trim_end().chars().count().max(start))
+    });
+    let width = |c| if c == '\t' { 4 } else { builtins::character_width(c) };
+    let spaces = prefix.len() + raw.chars().take(start).map(width).sum::<usize>();
+    let carets = raw.chars().skip(start).take(end - start).map(width).sum::<usize>().max(1);
+    let raw = raw.replace('\t', "    ");
+    format!("{prefix}{raw}\n{}{}", " ".repeat(spaces), "^".repeat(carets))
+}
+
+fn diagnostic(path: &Path, source: &str, line: usize, reason: &str, span: Option<(usize, usize)>) -> String {
+    match line.checked_sub(1).and_then(|index| source.lines().nth(index)) {
+        Some(raw) => format!("{reason}\n{}\n({})", source_context(line, raw, span), path.display()),
+        None => format!("{reason}\n(line {line})\n({})", path.display()),
+    }
+}
+
+fn source_error(path: &Path, source: &str, reason: &str) -> String {
+    if let Some((message, number)) = reason.rsplit_once(" (line ")
+        && let Some(line) = number.strip_suffix(')').and_then(|number| number.parse().ok())
+    {
+        return diagnostic(path, source, line, message, None);
+    }
+    format!("{reason}\n({})", path.display())
+}
+
+fn has_source_context(error: &str) -> bool {
+    error.lines().skip(1).any(|line| line.starts_with("(line "))
 }
 
 impl Vm {
@@ -220,12 +253,13 @@ impl Vm {
         let path = fs::canonicalize(path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
         let config = path.parent().unwrap_or(Path::new(".")).join("MEMORY.lig");
         let placements = memory::read(&config)?;
-        let diagnostic = |placement: &memory::Placement, error: String| {
-            format!("{} (line {}): {error}", config.display(), placement.memory_line)
+        let report = |placement: &memory::Placement, error: String| {
+            format!("{error}\n{}\n({})",
+                source_context(placement.memory_line, &placement.source, None), config.display())
         };
         for placement in placements.iter().filter(|p| p.end.is_none()) {
             self.names.reserve(&placement.name, placement.address)
-                .map_err(|error| diagnostic(placement, error))?;
+                .map_err(|error| report(placement, error))?;
         }
         let entry = self.load(&path)?;
         let mut layouts = Vec::new();
@@ -234,14 +268,14 @@ impl Vm {
             if let Some(end) = placement.end {
                 let module_id = self.seen.get(&placement.file).copied().filter(|&id| {
                     placement.is_vector_definition(&self.modules[id].program)
-                }).ok_or_else(|| diagnostic(placement, "expected a file-scope vector assignment".into()))?;
+                }).ok_or_else(|| report(placement, "expected a file-scope vector assignment".into()))?;
                 let binding = placements.iter().find(|p| p.end.is_none() && p.file == placement.file
                     && p.source_line == placement.source_line && p.name == placement.name)
-                    .ok_or_else(|| diagnostic(placement, "vector body requires a binding address on the same line".into()))?;
+                    .ok_or_else(|| report(placement, "vector body requires a binding address on the same line".into()))?;
                 layouts.push(memory::Layout { module: module_id, line: placement.source_line,
                     name_slot: binding.address, binding: binding.address, start: placement.address, end });
             } else if !module.is_some_and(|module| placement.exists_in(&module.program)) {
-                return Err(diagnostic(placement, format!(
+                return Err(report(placement, format!(
                     "no definition of {:?} at {}:{}",
                     placement.name, placement.file.display(), placement.source_line,
                 )));
@@ -266,30 +300,35 @@ impl Vm {
         if let Some(&i) = self.seen.get(&path) { return Ok(i); }
         if self.loading.contains(&path) { return Err(format!("import cycle through {}", path.display())); }
         let source = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let annotate = |e: String| format!("{}: {e}", path.display());
+        let annotate = |error: String| source_error(&path, &source, &error);
         let lines = syntax::lex(&source).map_err(annotate)?;
         self.loading.push(path.clone());
         let mut imports = Vec::new();
+        let mut import_lines = Vec::new();
         for (line, name) in syntax::imports(&lines).map_err(annotate)? {
             let dep = self.load(&path.parent().unwrap_or(Path::new(".")).join(name))
                 .map_err(|e| {
-                    if e.contains('\n') {
+                    if has_source_context(&e) {
                         format!("{e}\n({} import line {line})", path.display())
                     } else {
-                        annotate(format!("{e} (import line {line})"))
+                        diagnostic(&path, &source, line, &e, None)
                     }
                 })?;
-            if !imports.contains(&dep) { imports.push(dep); }
+            if !imports.contains(&dep) {
+                imports.push(dep);
+                import_lines.push(line);
+            }
         }
         self.loading.pop();
 
         let mut ops = Ops::default();
         let mut all = Vec::new();
         for line in &lines {
-            if let Some(op) = syntax::operator_header(&line.tokens).map_err(annotate)? {
-                if line.indent != 0 { return Err(annotate("operator must be at file scope".into())); }
+            if let Some(op) = syntax::operator_header(&line.tokens)
+                .map_err(|error| diagnostic(&path, &source, line.number, &error, None))? {
+                if line.indent != 0 { return Err(diagnostic(&path, &source, line.number, "operator must be at file scope", None)); }
                 if all.iter().any(|(name, style, _)| name == &op.0 && style != &op.1) {
-                    return Err(annotate(format!("operator {:?} has more than one placement", op.0)));
+                    return Err(diagnostic(&path, &source, line.number, &format!("operator {:?} has more than one placement", op.0), None));
                 }
                 ops.insert(&op.0, &op.1);
                 all.push(op);
@@ -304,19 +343,10 @@ impl Vm {
         }
         let program = syntax::parse(&lines, &ops).map_err(|error| match error {
             syntax::ParseError::Message(message) => annotate(message),
-            syntax::ParseError::ElseArguments { line, start, end } => {
-                let raw = source.lines().nth(line - 1).unwrap_or_default();
-                let prefix = format!("(line {line}) ");
-                let spaces = prefix.len() + raw.chars().take(start)
-                    .map(|c| if c == '\t' { 4 } else { 1 }).sum::<usize>();
-                let carets = raw.chars().skip(start).take(end - start)
-                    .map(|c| if c == '\t' { 4 } else { 1 }).sum::<usize>();
-                let raw = raw.replace('\t', "    ");
-                format!("expected a block after else\n{prefix}{raw}\n{}{}\n({})",
-                    " ".repeat(spaces), "^".repeat(carets), path.display())
-            }
+            syntax::ParseError::ElseArguments { line, start, end } =>
+                diagnostic(&path, &source, line, "expected a block after else", Some((start, end))),
         })?;
-        let id = self.register_module(path.clone(), imports, program, all)?;
+        let id = self.register_module(path.clone(), source, imports, &import_lines, program, all)?;
         self.seen.insert(path, id);
         Ok(id)
     }
@@ -324,11 +354,12 @@ impl Vm {
     fn register_module(
         &mut self,
         path: PathBuf,
+        source: String,
         imports: Vec<ModuleId>,
+        import_lines: &[usize],
         mut program: Program,
         operators: Vec<(String, String, bool)>,
     ) -> Result<ModuleId> {
-        let annotate = |e: String| format!("{}: {e}", path.display());
         self.names.prepare(&mut program);
         let mut exports = HashSet::new();
         let mut functions: Slots<Vec<Overload>> = Slots::default();
@@ -337,7 +368,13 @@ impl Vm {
             let slot = self.names.intern(&f.name);
             let overloads = functions.get_or_insert(slot, Vec::new);
             if let Some((previous, _)) = overloads.iter().find(|(candidate, _)| candidate.types == f.types) {
-                return Err(annotate(format!("duplicate {} ({:?}) (lines {} and {})", f.name, f.types, previous.line, f.line)));
+                let reason = format!("duplicate {} ({:?}) (lines {} and {})",
+                    f.name, f.types, previous.line, f.line);
+                if let Some(raw) = source.lines().nth(previous.line.saturating_sub(1)) {
+                    let first = source_context(previous.line, raw, None);
+                    return Err(diagnostic(&path, &source, f.line, &format!("{reason}\n{first}"), None));
+                }
+                return Err(diagnostic(&path, &source, f.line, &reason, None));
             }
             overloads.push((f.clone(), *export));
             definitions.insert(f.name.clone());
@@ -346,7 +383,7 @@ impl Vm {
         for (class, export) in &program.classes {
             self.names.intern(&class.name);
             if !definitions.insert(class.name.clone()) {
-                return Err(annotate(format!("duplicate definition of {}", class.name)));
+                return Err(diagnostic(&path, &source, class.line, &format!("duplicate definition of {}", class.name), None));
             }
             if *export { exports.insert(class.name.clone()); }
         }
@@ -354,18 +391,22 @@ impl Vm {
             if let Kind::Set(Expr::Name(name), _, _, true) = &stmt.kind { exports.insert(name.text.clone()); }
         }
         let mut imported_names = Slots::default();
-        for &dep in &imports {
+        for (index, &dep) in imports.iter().enumerate() {
             for name in &self.modules[dep].exports {
                 let slot = self.names.intern(name);
                 if imported_names.get(slot).is_some() {
-                    return Err(annotate(format!("{} is exported by more than one imported file", name)));
+                    let reason = format!("{name} is exported by more than one imported file");
+                    return Err(match import_lines.get(index) {
+                        Some(&line) => diagnostic(&path, &source, line, &reason, None),
+                        None => source_error(&path, &source, &reason),
+                    });
                 }
                 imported_names.set(slot, dep);
             }
         }
         let i = self.modules.len();
         self.modules.push(Module {
-            path, dependencies: imports, imported_names, exports, program,
+            path, source, dependencies: imports, imported_names, exports, program,
             globals: Bindings::default(), memory_bindings: HashMap::new(), memory_layouts: HashMap::new(),
             operators, functions, special: HashMap::new(),
         });
@@ -409,9 +450,9 @@ impl Vm {
     }
 
     fn at(&self, module: ModuleId, line: usize, error: String) -> String {
-        if error.contains("(line ") { error } else {
-            format!("{} (line {line}): {error}", self.modules[module].path.display())
-        }
+        if has_source_context(&error) { return error; }
+        let module = &self.modules[module];
+        diagnostic(&module.path, &module.source, line, &error, None)
     }
 
     fn check_variable_name(&self, module: ModuleId, name: &str) -> Result<()> {
@@ -472,22 +513,26 @@ impl Vm {
 
     fn validate_class(&mut self, id: ClassId, pending: &mut HashSet<ClassId>) -> Result<()> {
         if self.classes_ready.contains(&id) { return Ok(()); }
-        if !pending.insert(id) { return Err(format!("inheritance cycle at {}", self.class(id).name)); }
-        let parent = self.parent(id)?;
+        if !pending.insert(id) {
+            let class = self.class(id);
+            return Err(self.at(id.0, class.line, format!("inheritance cycle at {}", class.name)));
+        }
+        let class_line = self.class(id).line;
+        let parent = self.parent(id).map_err(|error| self.at(id.0, class_line, error))?;
         if let Some(base) = parent { self.validate_class(base, pending)?; }
         let mut fields = self.fields(parent)?;
         let definition = self.class(id);
         for field in &definition.fields {
             if fields.insert(field.name.clone(), (id, field.clone(), None)).is_some() {
-                return Err(format!("duplicate field {} in {}", field.name, definition.name));
+                return Err(self.at(id.0, field.line, format!("duplicate field {} in {}", field.name, definition.name)));
             }
         }
         for (i, f) in definition.methods.iter().enumerate() {
             if f.params.iter().any(|p| fields.contains_key(p)) {
-                return Err(format!("argument of {} conflicts with an object field", f.name));
+                return Err(self.at(id.0, f.line, format!("argument of {} conflicts with an object field", f.name)));
             }
             if definition.methods[..i].iter().any(|m| m.name == f.name && m.types == f.types) {
-                return Err(format!("duplicate method {} in {}", f.name, definition.name));
+                return Err(self.at(id.0, f.line, format!("duplicate method {} in {}", f.name, definition.name)));
             }
             if f.name == definition.name || f.name.starts_with('~') { continue; }
             let mut base = parent;
@@ -501,7 +546,7 @@ impl Vm {
                 base = self.parent(ancestor)?;
             }
             if inherited != f.override_ {
-                return Err(format!("invalid @override for {} in {}", f.name, definition.name));
+                return Err(self.at(id.0, f.line, format!("invalid @override for {} in {}", f.name, definition.name)));
             }
         }
         pending.remove(&id);
@@ -709,7 +754,11 @@ impl Vm {
                 self.assign(frame, location, value)?;
             }
             Kind::Expression(expr) => { self.eval(frame, expr)?; }
-            Kind::Return(expr) => return Ok(Flow::Return(if let Some(e) = expr { self.value(frame, e)? } else { Value::Void })),
+            Kind::Return(expr) => {
+                let value = if let Some(expr) = expr { self.value(frame, expr)? } else { Value::Void };
+                if frame.local.is_none() { return Err("return outside a function".into()); }
+                return Ok(Flow::Return(value));
+            }
             Kind::If(condition, yes, no) => {
                 let body = if self.value(frame, condition)?.boolean()? { yes } else { no };
                 return self.block(frame, body);

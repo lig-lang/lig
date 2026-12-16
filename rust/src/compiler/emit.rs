@@ -46,8 +46,9 @@ fn programs() -> Vec<CompiledModule> {
         writeln!(source, "\nfn module_{i}() -> CompiledModule {{").unwrap();
         writeln!(
             source,
-            "    CompiledModule {{ path: PathBuf::from({:?}), dependencies: vec!{:?}, program:",
+            "    CompiledModule {{ path: PathBuf::from({:?}), source: String::from({:?}), dependencies: vec!{:?}, program:",
             module.path.to_string_lossy(),
+            module.source,
             module.dependencies
         )
         .unwrap();
@@ -139,7 +140,7 @@ impl Emitter<'_> {
     }
 
     fn class(&mut self, class: &Class) -> fmt::Result {
-        self.out.push_str("Class { name: ");
+        write!(self.out, "Class {{ line: {}, name: ", class.line)?;
         self.string(&class.name)?;
         self.out.push_str(", parent: ");
         self.option(&class.parent, |e, value| e.string(value))?;
@@ -155,7 +156,7 @@ impl Emitter<'_> {
     }
 
     fn field(&mut self, field: &Field) -> fmt::Result {
-        self.out.push_str("Field { name: ");
+        write!(self.out, "Field {{ line: {}, name: ", field.line)?;
         self.string(&field.name)?;
         self.out.push_str(", kind: ");
         self.string(&field.kind)?;
