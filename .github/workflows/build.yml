@@ -241,3 +241,41 @@ jobs:
           printf '%s\n' '["one", "two"]' hello data | diff -u - arguments.actual
       - name: Run the language specification audit
         run: timeout 180 python3 audit/run.py rust/target/debug/lig audit/cases.json
+  windows-native:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build Windows bootstrap
+        run: cargo build --manifest-path rust/Cargo.toml
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          install: mingw-w64-ucrt-x86_64-gcc
+          inherit-path: true
+      - name: Verify Windows native CLI and standalone PE
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          export CC=gcc
+          lig="$PWD/rust/target/debug/lig.exe"
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          printf 'export answer = 7\n' >"$work/雪.lig"
+          printf 'import "\\u{96ea}.lig"\nprint(answer)\nprint(args())\n' >"$work/main.lig"
+          test "$("$lig" "$work/main.lig" --run '雪' | tr -d '\r')" = $'7\n["雪"]'
+          "$lig" "$work/main.lig" --compile
+          test "$(head -c 2 "$work/main.exe")" = MZ
+          rm -- "$work/main.lig" "$work/雪.lig"
+          test "$("$work/main.exe" '花' | tr -d '\r')" = $'7\n["花"]'
+      - name: Rebuild the compiler on Windows and audit native executables
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          export CC=gcc
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          timeout 300 compiler/build-native.sh rust/target/debug/lig.exe compiler/native.lig "$work/stage1.exe"
+          timeout 240 compiler/build-native.sh --native "$work/stage1.exe" compiler/native.lig "$work/stage2.exe"
+          timeout 240 compiler/build-native.sh --native "$work/stage2.exe" compiler/native.lig "$work/stage3.exe"
+          cmp "$work/stage2.exe" "$work/stage3.exe"
+          timeout 240 python audit/run.py "$work/stage3.exe" audit/cases.json --native

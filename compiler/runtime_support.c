@@ -10,7 +10,20 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <time.h>
+#ifdef _WIN32
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0600
+#endif
+#include <fcntl.h>
+#include <io.h>
+#include <process.h>
+#include <wchar.h>
+#include <windows.h>
+#define LIG_ABI __attribute__((sysv_abi))
+#else
 #include <unistd.h>
+#define LIG_ABI
+#endif
 
 enum { INTEGER = 1, BOOLEAN = 2, TEXT = 3, VECTOR = 4, REAL = 5, OBJECT = 6, CALLABLE = 7, CLASS = 8, METHOD = 9, SUPER = 10 };
 
@@ -32,8 +45,8 @@ typedef struct {
 } Vector;
 
 typedef struct Class Class;
-typedef Value (*NativeBody)(const Value *arguments);
-typedef Value (*OptionBuiltin)(const Vector *args, size_t positional, const Class *caller);
+typedef Value (LIG_ABI *NativeBody)(const Value *arguments);
+typedef Value (LIG_ABI *OptionBuiltin)(const Vector *args, size_t positional, const Class *caller);
 
 typedef struct {
     const Text *name;
@@ -65,7 +78,7 @@ typedef struct Callable {
 } Callable;
 
 typedef struct Object Object;
-typedef Value (*MethodBody)(const Value *arguments, Object *receiver);
+typedef Value (LIG_ABI *MethodBody)(const Value *arguments, Object *receiver);
 
 typedef struct {
     const Text *name;
@@ -123,7 +136,7 @@ typedef struct {
 
 const SourceLocation *lig_native_location;
 
-_Noreturn void lig_native_fail(const char *reason) {
+LIG_ABI _Noreturn void lig_native_fail(const char *reason) {
     fputs("Error: ", stderr);
     if (lig_native_location) {
         const SourceLocation *location = lig_native_location;
@@ -141,6 +154,38 @@ _Noreturn void lig_native_fail(const char *reason) {
 static _Noreturn void fail(const char *reason) {
     lig_native_fail(reason);
 }
+
+static const unsigned char *find_bytes(const void *haystack, size_t length,
+                                       const void *needle, size_t needle_length) {
+    if (!needle_length)
+        return haystack;
+    if (needle_length > length)
+        return NULL;
+    size_t candidates = length - needle_length + 1;
+    const unsigned char *cursor = haystack;
+    while (candidates) {
+        const unsigned char *match = memchr(cursor, *(const unsigned char *)needle, candidates);
+        if (!match)
+            return NULL;
+        if (memcmp(match, needle, needle_length) == 0)
+            return match;
+        candidates -= (size_t)(match - cursor) + 1;
+        cursor = match + 1;
+    }
+    return NULL;
+}
+
+LIG_ABI void *lig_native_malloc(size_t bytes) { return malloc(bytes); }
+LIG_ABI void *lig_native_memcpy(void *dest, const void *source, size_t bytes) {
+    return memcpy(dest, source, bytes);
+}
+LIG_ABI int lig_native_memcmp(const void *a, const void *b, size_t bytes) {
+    return memcmp(a, b, bytes);
+}
+LIG_ABI const void *lig_native_memmem(const void *text, size_t length, const void *key, size_t size) {
+    return find_bytes(text, length, key, size);
+}
+LIG_ABI _Noreturn void lig_native_exit(int status) { exit(status); }
 
 static void *allocate(size_t count, size_t unit, size_t overhead) {
     if (count > (SIZE_MAX - overhead) / unit)
@@ -217,24 +262,24 @@ static void push_entry(Vector *vector, const Text *key, Value value) {
     vector->items[vector->length++] = value;
 }
 
-Value lig_native_literal(size_t capacity) {
+LIG_ABI Value lig_native_literal(size_t capacity) {
     return vector_value(new_vector(capacity));
 }
 
-void lig_native_literal_entry(Vector *vector, const Text *key, Value value) {
+LIG_ABI void lig_native_literal_entry(Vector *vector, const Text *key, Value value) {
     if (key && find_key(vector, key) != vector->length)
         fail("duplicate key");
     push_entry(vector, key, value);
 }
 
-Value lig_native_vec_from_stack(const Value *items, size_t count) {
+LIG_ABI Value lig_native_vec_from_stack(const Value *items, size_t count) {
     Vector *vector = new_vector(count);
     for (size_t i = 0; i < count; ++i)
         push_entry(vector, NULL, items[count - 1 - i]);
     return vector_value(vector);
 }
 
-void lig_native_literal_range(Vector *vector, Value first, Value last) {
+LIG_ABI void lig_native_literal_range(Vector *vector, Value first, Value last) {
     if (first.tag != INTEGER || last.tag != INTEGER)
         fail("range endpoints must be integers");
     if ((int64_t)first.payload > (int64_t)last.payload)
@@ -264,14 +309,14 @@ static size_t entry_index(const Vector *vector, Value index) {
     return find_key(vector, (const Text *)index.payload);
 }
 
-Value lig_native_vec_get(const Vector *vector, Value index) {
+LIG_ABI Value lig_native_vec_get(const Vector *vector, Value index) {
     size_t slot = entry_index(vector, index);
     if (slot == vector->length)
         fail("unknown key");
     return vector->items[slot];
 }
 
-void lig_native_vec_set(Vector *vector, Value index, Value value) {
+LIG_ABI void lig_native_vec_set(Vector *vector, Value index, Value value) {
     size_t slot = entry_index(vector, index);
     if (slot == vector->length)
         push_entry(vector, (const Text *)index.payload, value);
@@ -286,17 +331,17 @@ static Vector *copy_vector(const Vector *source, size_t first, size_t count, siz
     return copy;
 }
 
-Value lig_native_veccopy(const Vector *source) {
+LIG_ABI Value lig_native_veccopy(const Vector *source) {
     return vector_value(copy_vector(source, 0, source->length, 0));
 }
 
-Value lig_native_vec_append(const Vector *source, Value item) {
+LIG_ABI Value lig_native_vec_append(const Vector *source, Value item) {
     Vector *copy = copy_vector(source, 0, source->length, 1);
     push_entry(copy, NULL, item);
     return vector_value(copy);
 }
 
-Value lig_native_vec_slice(const Vector *source, int64_t first, int64_t last) {
+LIG_ABI Value lig_native_vec_slice(const Vector *source, int64_t first, int64_t last) {
     first = relative_index(source, first);
     last = relative_index(source, last);
     if (first > last)
@@ -354,10 +399,125 @@ static int valid_utf8(const unsigned char *bytes, size_t length) {
     return 1;
 }
 
+#ifdef _WIN32
+static wchar_t *wide_path(const Text *path) {
+    int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)path->bytes, -1, NULL, 0);
+    if (!count) {
+        errno = EILSEQ;
+        return NULL;
+    }
+    wchar_t *result = allocate(count, sizeof(wchar_t), 0);
+    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)path->bytes, -1, result, count)) {
+        free(result);
+        errno = EILSEQ;
+        return NULL;
+    }
+    for (int i = 0; i < count; ++i)
+        if (result[i] == L'/')
+            result[i] = L'\\';
+    return result;
+}
+
+static char *utf8_string(const wchar_t *wide) {
+    int count = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide, -1, NULL, 0, NULL, NULL);
+    if (!count) {
+        errno = EILSEQ;
+        return NULL;
+    }
+    char *text = allocate(count, 1, 0);
+    if (!WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide, -1, text, count, NULL, NULL)) {
+        free(text);
+        errno = EILSEQ;
+        return NULL;
+    }
+    return text;
+}
+
+static int path_error(DWORD error) {
+    switch (error) {
+    case ERROR_FILE_NOT_FOUND: case ERROR_PATH_NOT_FOUND: return ENOENT;
+    case ERROR_ACCESS_DENIED: case ERROR_SHARING_VIOLATION: return EACCES;
+    case ERROR_INVALID_NAME: return EINVAL;
+    default: return EIO;
+    }
+}
+
+static char *canonical_path(const Text *path) {
+    wchar_t *wide = wide_path(path);
+    if (!wide)
+        return NULL;
+    HANDLE handle = CreateFileW(wide, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE |
+                                FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    DWORD error = GetLastError();
+    free(wide);
+    if (handle == INVALID_HANDLE_VALUE) {
+        errno = path_error(error);
+        return NULL;
+    }
+    DWORD capacity = GetFinalPathNameByHandleW(handle, NULL, 0, FILE_NAME_NORMALIZED);
+    if (!capacity) {
+        error = GetLastError();
+        CloseHandle(handle);
+        errno = path_error(error);
+        return NULL;
+    }
+    wide = allocate(capacity, sizeof(wchar_t), 0);
+    DWORD length = GetFinalPathNameByHandleW(handle, wide, capacity, FILE_NAME_NORMALIZED);
+    error = GetLastError();
+    CloseHandle(handle);
+    if (!length || length >= capacity) {
+        free(wide);
+        errno = path_error(error);
+        return NULL;
+    }
+    char *result = utf8_string(wide);
+    free(wide);
+    if (result)
+        for (char *p = result; *p; ++p)
+            if (*p == '\\')
+                *p = '/';
+    return result;
+}
+
+static FILE *open_text_path(const Text *path, const char *mode) {
+    wchar_t *wide = wide_path(path);
+    if (!wide)
+        return NULL;
+    wchar_t wide_mode[] = {mode[0], L'b', 0};
+    FILE *file = _wfopen(wide, wide_mode);
+    int error = errno;
+    free(wide);
+    errno = error;
+    return file;
+}
+
+static int regular_file(const Text *path) {
+    wchar_t *wide = wide_path(path);
+    if (!wide)
+        return 0;
+    DWORD flags = GetFileAttributesW(wide);
+    free(wide);
+    return flags != INVALID_FILE_ATTRIBUTES && !(flags & FILE_ATTRIBUTE_DIRECTORY);
+}
+#else
+static char *canonical_path(const Text *path) {
+    return realpath((const char *)path->bytes, NULL);
+}
+
+static FILE *open_text_path(const Text *path, const char *mode) {
+    return fopen((const char *)path->bytes, mode);
+}
+
+static int regular_file(const Text *path) {
+    struct stat info;
+    return stat((const char *)path->bytes, &info) == 0 && S_ISREG(info.st_mode);
+}
+#endif
+
 static Value read_text_file(const Text *path, int lines) {
     if (memchr(path->bytes, 0, path->length))
         return io_error(EINVAL);
-    FILE *file = fopen((const char *)path->bytes, "rb");
+    FILE *file = open_text_path(path, "rb");
     if (!file)
         return io_error(errno);
     size_t capacity = 4096;
@@ -413,25 +573,23 @@ static Value read_text_file(const Text *path, int lines) {
     return io_result(1, vector_value(result));
 }
 
-Value lig_native_readfile(const Text *path) {
+LIG_ABI Value lig_native_readfile(const Text *path) {
     return read_text_file(path, 0);
 }
 
-Value lig_native_readlines(const Text *path) {
+LIG_ABI Value lig_native_readlines(const Text *path) {
     return read_text_file(path, 1);
 }
 
-Value lig_native_exists(const Text *path) {
-    struct stat info;
-    int exists = !memchr(path->bytes, 0, path->length) &&
-        stat((const char *)path->bytes, &info) == 0 && S_ISREG(info.st_mode);
+LIG_ABI Value lig_native_exists(const Text *path) {
+    int exists = !memchr(path->bytes, 0, path->length) && regular_file(path);
     return (Value){exists, BOOLEAN};
 }
 
 static Value write_text_file(const Text *path, const Text *text, const char *mode) {
     if (memchr(path->bytes, 0, path->length))
         return io_error(EINVAL);
-    FILE *file = fopen((const char *)path->bytes, mode);
+    FILE *file = open_text_path(path, mode);
     if (!file)
         return io_error(errno);
     int error = fwrite(text->bytes, 1, text->length, file) == text->length ? 0 : (errno ? errno : EIO);
@@ -440,15 +598,15 @@ static Value write_text_file(const Text *path, const Text *text, const char *mod
     return error ? io_error(error) : io_result(1, (Value){1, BOOLEAN});
 }
 
-Value lig_native_writefile(const Text *path, const Text *text) {
+LIG_ABI Value lig_native_writefile(const Text *path, const Text *text) {
     return write_text_file(path, text, "wb");
 }
 
-Value lig_native_appendfile(const Text *path, const Text *text) {
+LIG_ABI Value lig_native_appendfile(const Text *path, const Text *text) {
     return write_text_file(path, text, "ab");
 }
 
-Value lig_native_args(size_t count, char **arguments) {
+LIG_ABI Value lig_native_args(size_t count, char **arguments) {
     Vector *result = new_vector(count);
     for (size_t i = 0; i < count; ++i) {
         size_t length = strlen(arguments[i]);
@@ -468,7 +626,7 @@ static void append_characters(Vector *result, const Text *text) {
     }
 }
 
-void lig_native_literal_spread(Vector *result, Value value) {
+LIG_ABI void lig_native_literal_spread(Vector *result, Value value) {
     if (value.tag == TEXT) {
         append_characters(result, (const Text *)value.payload);
         return;
@@ -480,20 +638,20 @@ void lig_native_literal_spread(Vector *result, Value value) {
         lig_native_literal_entry(result, entry_key(source, i), source->items[i]);
 }
 
-Value lig_native_text_snapshot(const Text *text) {
+LIG_ABI Value lig_native_text_snapshot(const Text *text) {
     Vector *result = new_vector(0);
     append_characters(result, text);
     return vector_value(result);
 }
 
-Value lig_native_split(const Text *text, const Text *separator) {
+LIG_ABI Value lig_native_split(const Text *text, const Text *separator) {
     if (!separator->length)
         fail("invalid arguments to split");
     const unsigned char *end = text->bytes + text->length;
     size_t count = 1;
     const unsigned char *part = text->bytes;
     const unsigned char *next;
-    while ((next = memmem(part, end - part, separator->bytes, separator->length))) {
+    while ((next = find_bytes(part, end - part, separator->bytes, separator->length))) {
         ++count;
         part = next + separator->length;
     }
@@ -501,7 +659,7 @@ Value lig_native_split(const Text *text, const Text *separator) {
     Vector *result = new_vector(count);
     part = text->bytes;
     for (size_t i = 0; i + 1 < count; ++i) {
-        next = memmem(part, end - part, separator->bytes, separator->length);
+        next = find_bytes(part, end - part, separator->bytes, separator->length);
         push_entry(result, NULL, text_value(part, next - part));
         part = next + separator->length;
     }
@@ -509,7 +667,7 @@ Value lig_native_split(const Text *text, const Text *separator) {
     return vector_value(result);
 }
 
-Value lig_native_join(const Vector *vector, const Text *separator) {
+LIG_ABI Value lig_native_join(const Vector *vector, const Text *separator) {
     size_t length = 0;
     for (size_t i = 0; i < vector->length; ++i) {
         Value value = vector->items[i];
@@ -654,12 +812,12 @@ static int parse_number(const Text *text, Value *result) {
     return 1;
 }
 
-Value lig_native_cantonum(const Text *text) {
+LIG_ABI Value lig_native_cantonum(const Text *text) {
     Value result;
     return (Value){parse_number(text, &result), BOOLEAN};
 }
 
-Value lig_native_tonum(const Text *text) {
+LIG_ABI Value lig_native_tonum(const Text *text) {
     Value result;
     if (!parse_number(text, &result))
         fail("invalid number");
@@ -697,7 +855,7 @@ static Value repeat_text(const Text *text, int64_t count) {
     return (Value){(uintptr_t)result, TEXT};
 }
 
-Value lig_native_arithmetic(Value left, Value right, int operation) {
+LIG_ABI Value lig_native_arithmetic(Value left, Value right, int operation) {
     if (operation == '*' && left.tag == TEXT && right.tag == INTEGER)
         return repeat_text((const Text *)left.payload, (int64_t)right.payload);
     if (left.tag == INTEGER && right.tag == INTEGER && operation != '/') {
@@ -747,7 +905,7 @@ Value lig_native_arithmetic(Value left, Value right, int operation) {
     }
 }
 
-Value lig_native_numeric_unary(Value value, int operation) {
+LIG_ABI Value lig_native_numeric_unary(Value value, int operation) {
     if (!is_number(value))
         fail("operand type mismatch");
     if (operation == '+')
@@ -815,7 +973,7 @@ static int bind_arguments(size_t arity, const Parameter *parameters, const Vecto
     return 1;
 }
 
-int lig_native_compare(Value left, Value right, int ordered);
+LIG_ABI int lig_native_compare(Value left, Value right, int ordered);
 
 static const SpecialValue *find_special(const Callable *group, const Value *values, size_t count) {
     if (!group->special)
@@ -832,7 +990,7 @@ static const SpecialValue *find_special(const Callable *group, const Value *valu
     return NULL;
 }
 
-void lig_native_register_special(const Callable *group, Vector *args, Value result) {
+LIG_ABI void lig_native_register_special(const Callable *group, Vector *args, Value result) {
     Value *bound = allocate(args->length ? args->length : 1, sizeof(Value), 0);
     int matches = 0;
     for (size_t i = 0; i < group->count; ++i) {
@@ -876,7 +1034,7 @@ static int same_method(const Method *a, const Method *b) {
     return 1;
 }
 
-void lig_native_validate_class(const Class *type) {
+LIG_ABI void lig_native_validate_class(const Class *type) {
     const Class *fast = type, *slow = type;
     while (fast && fast->parent) {
         fast = fast->parent->parent;
@@ -931,7 +1089,7 @@ static Object *new_object(const Class *type, const Object *copied) {
     return object;
 }
 
-Value lig_native_objcopy(const Object *object) {
+LIG_ABI Value lig_native_objcopy(const Object *object) {
     return (Value){(uintptr_t)new_object(object->type, object), OBJECT};
 }
 
@@ -941,7 +1099,7 @@ static Value member_value(Object *object, const Class *start, const Text *name, 
     return (Value){(uintptr_t)member, tag};
 }
 
-Value lig_native_read_field(Object *object, const Class *caller, const Text *name, int optional) {
+LIG_ABI Value lig_native_read_field(Object *object, const Class *caller, const Text *name, int optional) {
     const Class *owner;
     size_t slot;
     const Field *field = lookup_field(object->type, name, &owner, &slot);
@@ -974,7 +1132,7 @@ static Value read_member(Object *object, const Class *start, const Text *name,
     return (Value){0, 0};
 }
 
-Value lig_native_implicit(Object *object, const Class *caller, const Text *name) {
+LIG_ABI Value lig_native_implicit(Object *object, const Class *caller, const Text *name) {
     if (name->length == 5 && memcmp(name->bytes, "super", 5) == 0) {
         if (!caller->parent)
             fail("super has no parent");
@@ -983,7 +1141,7 @@ Value lig_native_implicit(Object *object, const Class *caller, const Text *name)
     return read_member(object, object->type, name, caller, 1);
 }
 
-Value lig_native_member(Value base, const Text *name, const Class *caller) {
+LIG_ABI Value lig_native_member(Value base, const Text *name, const Class *caller) {
     Value result = {0, 0};
     if (base.tag == OBJECT) {
         Object *object = (Object *)base.payload;
@@ -997,7 +1155,7 @@ Value lig_native_member(Value base, const Text *name, const Class *caller) {
     return result;
 }
 
-int lig_native_field_set(Object *object, const Class *caller, const Text *name,
+LIG_ABI int lig_native_field_set(Object *object, const Class *caller, const Text *name,
                          Value value, int optional) {
     const Class *owner;
     size_t slot;
@@ -1050,7 +1208,7 @@ static Value call_object(Value target, const Vector *args, const Class *caller) 
     return (Value){(uintptr_t)new_object(type, NULL), OBJECT};
 }
 
-void lig_native_finalize(void) {
+LIG_ABI void lig_native_finalize(void) {
     for (Object *object = objects; object; object = object->previous)
         for (const Class *owner = object->type; owner; owner = owner->parent)
             for (size_t i = 0; i < owner->method_count; ++i)
@@ -1116,13 +1274,13 @@ static Value call_value(Value target, const Vector *args, int use_special, const
     return result;
 }
 
-Value lig_native_operator(const Callable *callable, size_t arity, Value left, Value right) {
+LIG_ABI Value lig_native_operator(const Callable *callable, size_t arity, Value left, Value right) {
     Value values[] = {left, right};
     Vector args = {arity, values, NULL, arity};
     return call_value((Value){(uintptr_t)callable, CALLABLE}, &args, 0, NULL);
 }
 
-Value lig_native_call(Value target, Vector *args, const Class *caller) {
+LIG_ABI Value lig_native_call(Value target, Vector *args, const Class *caller) {
     Value result = call_value(target, args, 1, caller);
     free(args->items);
     free(args->keys);
@@ -1163,7 +1321,7 @@ static Value reference_text(Value value) {
     return (Value){(uintptr_t)display, TEXT};
 }
 
-int lig_native_compare(Value left, Value right, int ordered) {
+LIG_ABI int lig_native_compare(Value left, Value right, int ordered) {
     if (left.tag == INTEGER && right.tag == INTEGER)
         return ((int64_t)left.payload > (int64_t)right.payload) -
                ((int64_t)left.payload < (int64_t)right.payload);
@@ -1378,7 +1536,7 @@ static Text *group_decimal(const Text *text, const Text *separator) {
 
 static Value display_value(Value value, int convert);
 
-Value lig_native_options_tostr(const Vector *args, size_t positional, const Class *caller) {
+LIG_ABI Value lig_native_options_tostr(const Vector *args, size_t positional, const Class *caller) {
     (void)caller;
     Value value = args->items[0];
     if (args->length == positional)
@@ -1448,7 +1606,7 @@ static size_t display_width(const Text *text) {
     return width;
 }
 
-Value lig_native_options_pad(const Vector *args, size_t positional, const Class *caller) {
+LIG_ABI Value lig_native_options_pad(const Vector *args, size_t positional, const Class *caller) {
     (void)caller;
     if (args->items[0].tag != TEXT)
         fail("pad expects text");
@@ -1560,15 +1718,15 @@ static Value rank_values(const Vector *args, size_t positional, const Class *cal
     return result;
 }
 
-Value lig_native_options_sort(const Vector *args, size_t positional, const Class *caller) {
+LIG_ABI Value lig_native_options_sort(const Vector *args, size_t positional, const Class *caller) {
     return rank_values(args, positional, caller, 0);
 }
 
-Value lig_native_options_min(const Vector *args, size_t positional, const Class *caller) {
+LIG_ABI Value lig_native_options_min(const Vector *args, size_t positional, const Class *caller) {
     return rank_values(args, positional, caller, -1);
 }
 
-Value lig_native_options_max(const Vector *args, size_t positional, const Class *caller) {
+LIG_ABI Value lig_native_options_max(const Vector *args, size_t positional, const Class *caller) {
     return rank_values(args, positional, caller, 1);
 }
 
@@ -1723,28 +1881,28 @@ static Value write_display(const Vector *args, size_t positional, FILE *stream, 
     return (Value){0, 0};
 }
 
-Value lig_native_options_print(const Vector *args, size_t positional, const Class *caller) {
+LIG_ABI Value lig_native_options_print(const Vector *args, size_t positional, const Class *caller) {
     (void)caller;
     return write_display(args, positional, stdout, 1);
 }
 
-Value lig_native_options_put(const Vector *args, size_t positional, const Class *caller) {
+LIG_ABI Value lig_native_options_put(const Vector *args, size_t positional, const Class *caller) {
     (void)caller;
     return write_display(args, positional, stdout, 0);
 }
 
-Value lig_native_options_warn(const Vector *args, size_t positional, const Class *caller) {
+LIG_ABI Value lig_native_options_warn(const Vector *args, size_t positional, const Class *caller) {
     (void)caller;
     return write_display(args, positional, stderr, 1);
 }
 
-Value lig_native_options_cantostr(const Vector *args, size_t positional, const Class *caller) {
+LIG_ABI Value lig_native_options_cantostr(const Vector *args, size_t positional, const Class *caller) {
     (void)caller;
     reject_options(args, positional);
     return (Value){convertible(args->items[0], NULL), BOOLEAN};
 }
 
-Value lig_native_options_input(const Vector *args, size_t positional, const Class *caller) {
+LIG_ABI Value lig_native_options_input(const Vector *args, size_t positional, const Class *caller) {
     (void)caller;
     reject_options(args, positional);
     if (positional > 1)
@@ -1753,36 +1911,35 @@ Value lig_native_options_input(const Vector *args, size_t positional, const Clas
         as_text(args->items[0]);
         write_display(args, positional, stdout, 0);
     }
-    char *line = NULL;
-    size_t capacity = 0;
-    errno = 0;
-    ssize_t read_length = getline(&line, &capacity, stdin);
-    if (read_length < 0) {
-        free(line);
-        if (feof(stdin))
-            return io_result(0, text_value("end of input", sizeof("end of input") - 1));
-        return io_error(errno ? errno : EIO);
+    TextBuffer line = {0};
+    int next;
+    while ((next = fgetc(stdin)) != EOF && next != '\n') {
+        unsigned char byte = next;
+        buffer_append(&line, &byte, 1);
     }
-    size_t length = (size_t)read_length;
-    if (!valid_utf8((const unsigned char *)line, length)) {
-        free(line);
+    if (ferror(stdin)) {
+        int error = errno;
+        free(line.bytes);
+        return io_error(error ? error : EIO);
+    }
+    if (next == EOF && !line.length) {
+        free(line.bytes);
+        return io_result(0, text_value("end of input", sizeof("end of input") - 1));
+    }
+    if (next == '\n' && line.length && line.bytes[line.length - 1] == '\r')
+        --line.length;
+    if (!valid_utf8(line.bytes, line.length)) {
+        free(line.bytes);
         return io_error(EILSEQ);
     }
-    if (length && line[length - 1] == '\n') {
-        --length;
-        if (length && line[length - 1] == '\r')
-            --length;
-    }
-    Value text = text_value(line, length);
-    free(line);
-    return io_result(1, text);
+    return io_result(1, buffer_text(&line));
 }
 
-Value lig_native_options_find(const Vector *args, size_t positional, const Class *caller) {
+LIG_ABI Value lig_native_options_find(const Vector *args, size_t positional, const Class *caller) {
     (void)caller;
     reject_options(args, positional);
     const Text *text = as_text(args->items[0]), *needle = as_text(args->items[1]);
-    const unsigned char *match = memmem(text->bytes, text->length, needle->bytes, needle->length);
+    const unsigned char *match = find_bytes(text->bytes, text->length, needle->bytes, needle->length);
     if (!match)
         fail("text not found");
     uint64_t index = 0;
@@ -1792,7 +1949,7 @@ Value lig_native_options_find(const Vector *args, size_t positional, const Class
     return (Value){index, INTEGER};
 }
 
-Value lig_native_options_replace(const Vector *args, size_t positional, const Class *caller) {
+LIG_ABI Value lig_native_options_replace(const Vector *args, size_t positional, const Class *caller) {
     (void)caller;
     reject_options(args, positional);
     const Text *text = as_text(args->items[0]), *from = as_text(args->items[1]), *to = as_text(args->items[2]);
@@ -1800,7 +1957,7 @@ Value lig_native_options_replace(const Vector *args, size_t positional, const Cl
         fail("invalid arguments to replace");
     TextBuffer out = {0};
     const unsigned char *cursor = text->bytes, *end = cursor + text->length, *match;
-    while ((match = memmem(cursor, end - cursor, from->bytes, from->length))) {
+    while ((match = find_bytes(cursor, end - cursor, from->bytes, from->length))) {
         buffer_append(&out, cursor, match - cursor);
         buffer_append(&out, to->bytes, to->length);
         cursor = match + from->length;
@@ -1809,7 +1966,7 @@ Value lig_native_options_replace(const Vector *args, size_t positional, const Cl
     return buffer_text(&out);
 }
 
-Value lig_native_options_set(const Vector *args, size_t positional, const Class *caller) {
+LIG_ABI Value lig_native_options_set(const Vector *args, size_t positional, const Class *caller) {
     (void)caller;
     reject_options(args, positional);
     Value target = args->items[0], index = args->items[1], item = args->items[2];
@@ -1848,7 +2005,7 @@ Value lig_native_options_set(const Vector *args, size_t positional, const Class 
     return buffer_text(&out);
 }
 
-Value lig_native_options_reverse(const Vector *args, size_t positional, const Class *caller) {
+LIG_ABI Value lig_native_options_reverse(const Vector *args, size_t positional, const Class *caller) {
     (void)caller;
     reject_options(args, positional);
     if (args->items[0].tag == VECTOR) {
@@ -1870,7 +2027,7 @@ Value lig_native_options_reverse(const Vector *args, size_t positional, const Cl
     return (Value){(uintptr_t)result, TEXT};
 }
 
-Value lig_native_options_sum(const Vector *args, size_t positional, const Class *caller) {
+LIG_ABI Value lig_native_options_sum(const Vector *args, size_t positional, const Class *caller) {
     (void)caller;
     reject_options(args, positional);
     const Vector *source = as_vector(args->items[0]);
@@ -1995,19 +2152,19 @@ static Value change_case(const Text *text, int upper) {
     return buffer_text(&out);
 }
 
-Value lig_native_options_upper(const Vector *args, size_t positional, const Class *caller) {
+LIG_ABI Value lig_native_options_upper(const Vector *args, size_t positional, const Class *caller) {
     (void)caller;
     reject_options(args, positional);
     return change_case(as_text(args->items[0]), 1);
 }
 
-Value lig_native_options_lower(const Vector *args, size_t positional, const Class *caller) {
+LIG_ABI Value lig_native_options_lower(const Vector *args, size_t positional, const Class *caller) {
     (void)caller;
     reject_options(args, positional);
     return change_case(as_text(args->items[0]), 0);
 }
 
-Value lig_native_options_trim(const Vector *args, size_t positional, const Class *caller) {
+LIG_ABI Value lig_native_options_trim(const Vector *args, size_t positional, const Class *caller) {
     (void)caller;
     reject_options(args, positional);
     const Text *text = as_text(args->items[0]);
@@ -2045,11 +2202,19 @@ static uint64_t rotate_left(uint64_t value, unsigned shift) {
     return (value << shift) | (value >> (64 - shift));
 }
 
+static uint64_t process_id(void) {
+#ifdef _WIN32
+    return (uint64_t)_getpid();
+#else
+    return (uint64_t)getpid();
+#endif
+}
+
 static uint64_t draw_random(void) {
     if (!random_initialized) {
         struct timespec now = {0, 0};
         timespec_get(&now, TIME_UTC);
-        seed_random(((uint64_t)now.tv_sec * UINT64_C(1000000000) + now.tv_nsec) ^ (uint64_t)getpid());
+        seed_random(((uint64_t)now.tv_sec * UINT64_C(1000000000) + now.tv_nsec) ^ process_id());
     }
     uint64_t result = rotate_left(random_state[1] * 5, 7) * 9;
     uint64_t shifted = random_state[1] << 17;
@@ -2062,7 +2227,7 @@ static uint64_t draw_random(void) {
     return result;
 }
 
-Value lig_native_options_seed(const Vector *args, size_t positional, const Class *caller) {
+LIG_ABI Value lig_native_options_seed(const Vector *args, size_t positional, const Class *caller) {
     (void)caller;
     reject_options(args, positional);
     if (args->items[0].tag != INTEGER)
@@ -2071,13 +2236,13 @@ Value lig_native_options_seed(const Vector *args, size_t positional, const Class
     return (Value){0, 0};
 }
 
-Value lig_native_options_random(const Vector *args, size_t positional, const Class *caller) {
+LIG_ABI Value lig_native_options_random(const Vector *args, size_t positional, const Class *caller) {
     (void)caller;
     reject_options(args, positional);
     return real_value((double)(draw_random() >> 11) * 0x1p-53);
 }
 
-Value lig_native_options_randint(const Vector *args, size_t positional, const Class *caller) {
+LIG_ABI Value lig_native_options_randint(const Vector *args, size_t positional, const Class *caller) {
     (void)caller;
     reject_options(args, positional);
     Value first = args->items[0], last = args->items[1];
@@ -2094,13 +2259,13 @@ Value lig_native_options_randint(const Vector *args, size_t positional, const Cl
     return (Value){first.payload + draw % span, INTEGER};
 }
 
-Value lig_native_options_mlexp(const Vector *args, size_t positional, const Class *caller) {
+LIG_ABI Value lig_native_options_mlexp(const Vector *args, size_t positional, const Class *caller) {
     (void)caller;
     reject_options(args, positional);
     return real_value(exp(as_real(args->items[0])));
 }
 
-Value lig_native_options_mllog(const Vector *args, size_t positional, const Class *caller) {
+LIG_ABI Value lig_native_options_mllog(const Vector *args, size_t positional, const Class *caller) {
     (void)caller;
     reject_options(args, positional);
     double value = as_real(args->items[0]);
@@ -2118,13 +2283,13 @@ static Value dot_product(const Vector *left, const Vector *right) {
     return real_value(result);
 }
 
-Value lig_native_options_mldot(const Vector *args, size_t positional, const Class *caller) {
+LIG_ABI Value lig_native_options_mldot(const Vector *args, size_t positional, const Class *caller) {
     (void)caller;
     reject_options(args, positional);
     return dot_product(as_vector(args->items[0]), as_vector(args->items[1]));
 }
 
-Value lig_native_options_mlmatvec(const Vector *args, size_t positional, const Class *caller) {
+LIG_ABI Value lig_native_options_mlmatvec(const Vector *args, size_t positional, const Class *caller) {
     (void)caller;
     reject_options(args, positional);
     const Vector *matrix = as_vector(args->items[0]), *input = as_vector(args->items[1]);
@@ -2137,7 +2302,7 @@ Value lig_native_options_mlmatvec(const Vector *args, size_t positional, const C
     return vector_value(result);
 }
 
-Value lig_native_options_lig_compiler_scalar(const Vector *args, size_t positional, const Class *caller) {
+LIG_ABI Value lig_native_options_lig_compiler_scalar(const Vector *args, size_t positional, const Class *caller) {
     (void)caller;
     reject_options(args, positional);
     Value scalar = args->items[0];
@@ -2149,13 +2314,13 @@ Value lig_native_options_lig_compiler_scalar(const Vector *args, size_t position
     return buffer_text(&text);
 }
 
-Value lig_native_options_lig_compiler_path(const Vector *args, size_t positional, const Class *caller) {
+LIG_ABI Value lig_native_options_lig_compiler_path(const Vector *args, size_t positional, const Class *caller) {
     (void)caller;
     reject_options(args, positional);
     const Text *path = as_text(args->items[0]);
     if (memchr(path->bytes, 0, path->length))
         return io_error(EINVAL);
-    char *canonical = realpath((const char *)path->bytes, NULL);
+    char *canonical = canonical_path(path);
     if (!canonical)
         return io_error(errno);
     size_t length = strlen(canonical);
@@ -2167,3 +2332,30 @@ Value lig_native_options_lig_compiler_path(const Vector *args, size_t positional
     free(canonical);
     return io_result(1, value);
 }
+
+
+LIG_ABI int lig_native_main(int argc, char **argv);
+
+#ifdef _WIN32
+int wmain(int argc, wchar_t **wide_argv) {
+    SetConsoleCP(CP_UTF8);
+    SetConsoleOutputCP(CP_UTF8);
+    _setmode(_fileno(stdin), _O_BINARY);
+    _setmode(_fileno(stdout), _O_BINARY);
+    _setmode(_fileno(stderr), _O_BINARY);
+    char **argv = allocate((size_t)argc + 1, sizeof(char *), 0);
+    for (int i = 0; i < argc; ++i) {
+        argv[i] = utf8_string(wide_argv[i]);
+        if (!argv[i])
+            fail("argument is not valid UTF-8");
+    }
+    argv[argc] = NULL;
+    int status = lig_native_main(argc, argv);
+    for (int i = 0; i < argc; ++i)
+        free(argv[i]);
+    free(argv);
+    return status;
+}
+#else
+int main(int argc, char **argv) { return lig_native_main(argc, argv); }
+#endif

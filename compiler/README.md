@@ -1,10 +1,10 @@
 # LIG 製ネイティブコンパイラ
 
-LIG 0.2 全体をコンパイルし、コンパイラ自身を再ビルドできることを目指す。コンパイラの構文解析とコード生成を LIG で書く。ターゲットは x86-64 Linux と System V ABI。現在は LIG 製コンパイラを Rust 製 LIG で起動し、出力した GNU アセンブリをシステムの `cc` でアセンブル・リンクする。生成した実行ファイルは libc を使う。
+LIG 0.2 全体をコンパイルし、コンパイラ自身を再ビルドできることを目指す。コンパイラの構文解析とコード生成を LIG で書く。ターゲットは x86-64 の Linux と Windows。生成したコードとランタイムの間では System V ABI を使い、Windows の起動と標準ライブラリには MinGW-w64 の C ランタイムを使う。現在は LIG 製コンパイラを Rust 製 LIG で起動し、出力した GNU アセンブリをシステムの `cc` でアセンブル・リンクする。生成した実行ファイルは libc を使う。
 
 ## 実行
 
-x86-64 Linux では `lig main.lig --compile` で `main.exe` を生成し、`lig main.lig --run` で一時的にコンパイルして実行できる。どちらも LIG 製コンパイラを使う。拡張子は `.exe` で、ファイル形式は Linux の ELF。リンクには `cc` が必要で、`CC` で変更できる。
+x86-64 の Linux と Windows では `lig main.lig --compile` で `main.exe` を生成し、`lig main.lig --run` で一時的にコンパイルして実行できる。どちらも LIG 製コンパイラを使う。拡張子は `.exe` で、ファイル形式は Linux では ELF、Windows では PE。リンクには Linux で `cc`、Windows で MinGW-w64 GCC が必要で、`CC` で変更できる。Windows では `.\main.exe` で起動できる。
 
 アセンブリ生成とリンクを明示的に行う場合は、リポジトリのルートから次を実行する。
 
@@ -18,7 +18,7 @@ bash audit/native/check.sh ./rust/target/release/lig
 
 ## コンパイラの再ビルド
 
-x86-64 Linux で、リポジトリのルートから実行する。
+x86-64 Linux または Windows の MSYS2 UCRT64 シェルで、リポジトリのルートから実行する。Windows では下の実行ファイル名に `.exe` を付ける。
 
 ```sh
 work=$(mktemp -d)

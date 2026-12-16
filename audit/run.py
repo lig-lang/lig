@@ -1,5 +1,6 @@
 import argparse
 import json
+import os
 import pathlib
 import re
 import subprocess
@@ -35,9 +36,10 @@ for case in cases:
         try:
             build_failure = False
             if options.native:
-                executable = root / "program"
+                executable = root / ("program.exe" if os.name == "nt" else "program")
+                build_command = ["bash", builder.as_posix()] if os.name == "nt" else [str(builder)]
                 result = subprocess.run(
-                    [str(builder), "--native", str(binary), str(root / "main.lig"), str(executable)],
+                    [*build_command, "--native", str(binary), str(root / "main.lig"), str(executable)],
                     cwd=root, capture_output=True, timeout=30
                 )
                 build_failure = result.returncode != 0

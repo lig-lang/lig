@@ -47,7 +47,7 @@ lig_builtin join, 2
     movq (%rbx), %r13
     movq (%r12), %rax
     leaq 9(%rax,%r13), %rdi
-    call malloc@PLT
+    call lig_native_malloc
     testq %rax, %rax
     je .Lalloc
     movq %rax, %r14
@@ -58,11 +58,11 @@ lig_builtin join, 2
     leaq 8(%r14), %rdi
     leaq 8(%rbx), %rsi
     movq %r13, %rdx
-    call memcpy@PLT
+    call lig_native_memcpy
     leaq 8(%r14,%r13), %rdi
     movq (%r12), %rdx
     leaq 8(%r12), %rsi
-    call memcpy@PLT
+    call lig_native_memcpy
     movq %r14, %rax
     movq $3, %rdx
     popq %r14
@@ -81,7 +81,7 @@ lig_builtin join, 2
     movq (%rax), %rcx
     leaq 8(%rax), %rdx
     subq $8, %rsp
-    call memmem@PLT
+    call lig_native_memmem
     addq $8, %rsp
     testq %rax, %rax
     setne %al
@@ -107,7 +107,7 @@ lig_builtin join, 2
     leaq 8(%r8,%rdi), %rdi
     leaq 8(%rax), %rsi
     subq $8, %rsp
-    call memcmp@PLT
+    call lig_native_memcmp
     addq $8, %rsp
     testl %eax, %eax
     sete %al
@@ -125,7 +125,7 @@ lig_builtin join, 2
     jne .Lhelper_type
     movq %r8, %rdi
     movq %rax, %rsi
-    jmp lig_native_vec_append@PLT
+    jmp lig_native_vec_append
 .Lappend_character:
     cmpq $3, %rdx
     jne .Lhelper_type
@@ -142,14 +142,14 @@ lig_builtin join, 2
 .Largs:
     movq .Largument_count(%rip), %rdi
     movq .Largument_list(%rip), %rsi
-    jmp lig_native_args@PLT
+    jmp lig_native_args
 .Lexit:
     cmpq $1, %rdx
     jne .Lhelper_type
     cmpq $255, %rax
     ja .Lexit_invalid
     movl %eax, %edi
-    jmp exit@PLT
+    jmp lig_native_exit
 .Lexit_invalid:
     subq $8, %rsp
     leaq .Lexit_text(%rip), %rdi
@@ -160,14 +160,14 @@ lig_builtin join, 2
     movq %r8, %rdi
     movq %r9, %rsi
     movl %r10d, %r8d
-    jmp lig_native_arithmetic@PLT
+    jmp lig_native_arithmetic
 .Lcompare_values:
     movq %rdx, %rcx
     movq %rax, %rdx
     movq %r8, %rdi
     movq %r9, %rsi
     movl %r10d, %r8d
-    jmp lig_native_compare@PLT
+    jmp lig_native_compare
 .Lfloor:
     movl $'f', %ecx
     jmp .Lnumeric_unary
@@ -186,17 +186,17 @@ lig_builtin join, 2
     movq %rax, %rdi
     movq %rdx, %rsi
     movl %ecx, %edx
-    jmp lig_native_numeric_unary@PLT
+    jmp lig_native_numeric_unary
 .Lobjcopy:
     cmpq $6, %rdx
     jne .Lhelper_type
     movq %rax, %rdi
-    jmp lig_native_objcopy@PLT
+    jmp lig_native_objcopy
 .Lveccopy:
     cmpq $4, %rdx
     jne .Lhelper_type
     movq %rax, %rdi
-    jmp lig_native_veccopy@PLT
+    jmp lig_native_veccopy
 .Ljoin:
     cmpq $4, %r9
     jne .Lhelper_type
@@ -204,32 +204,32 @@ lig_builtin join, 2
     jne .Lhelper_type
     movq %r8, %rdi
     movq %rax, %rsi
-    jmp lig_native_join@PLT
+    jmp lig_native_join
 .Lreadfile:
     cmpq $3, %rdx
     jne .Lhelper_type
     movq %rax, %rdi
-    jmp lig_native_readfile@PLT
+    jmp lig_native_readfile
 .Lexists:
     cmpq $3, %rdx
     jne .Lhelper_type
     movq %rax, %rdi
-    jmp lig_native_exists@PLT
+    jmp lig_native_exists
 .Lreadlines:
     cmpq $3, %rdx
     jne .Lhelper_type
     movq %rax, %rdi
-    jmp lig_native_readlines@PLT
+    jmp lig_native_readlines
 .Lcantonum:
     cmpq $3, %rdx
     jne .Lhelper_type
     movq %rax, %rdi
-    jmp lig_native_cantonum@PLT
+    jmp lig_native_cantonum
 .Ltonum:
     cmpq $3, %rdx
     jne .Lhelper_type
     movq %rax, %rdi
-    jmp lig_native_tonum@PLT
+    jmp lig_native_tonum
 .Lwritefile:
     cmpq $3, %r9
     jne .Lhelper_type
@@ -237,7 +237,7 @@ lig_builtin join, 2
     jne .Lhelper_type
     movq %r8, %rdi
     movq %rax, %rsi
-    jmp lig_native_writefile@PLT
+    jmp lig_native_writefile
 .Lappendfile:
     cmpq $3, %r9
     jne .Lhelper_type
@@ -245,7 +245,7 @@ lig_builtin join, 2
     jne .Lhelper_type
     movq %r8, %rdi
     movq %rax, %rsi
-    jmp lig_native_appendfile@PLT
+    jmp lig_native_appendfile
 .Lsplit:
     cmpq $3, %r9
     jne .Lhelper_type
@@ -253,16 +253,16 @@ lig_builtin join, 2
     jne .Lhelper_type
     movq %r8, %rdi
     movq %rax, %rsi
-    jmp lig_native_split@PLT
+    jmp lig_native_split
 .Lmake_vec:
-    jmp lig_native_vec_from_stack@PLT
+    jmp lig_native_vec_from_stack
 .Literable_snapshot:
     cmpq $4, %rdx
     je .Lveccopy
     cmpq $3, %rdx
     jne .Lhelper_type
     movq %rax, %rdi
-    jmp lig_native_text_snapshot@PLT
+    jmp lig_native_text_snapshot
 .Lget_item:
     cmpq $3, %r9
     jne .Lget_vec
@@ -281,7 +281,7 @@ lig_builtin join, 2
     movq %r8, %rdi
     movq %r10, %rsi
     movq %rax, %rdx
-    jmp lig_native_vec_slice@PLT
+    jmp lig_native_vec_slice
 .Lslice_supported:
     pushq %rbp
     movq %rsp, %rbp
@@ -320,14 +320,14 @@ lig_builtin join, 2
     subq %r12, %rax
     movq %rax, %r13
     leaq 9(%rax), %rdi
-    call malloc@PLT
+    call lig_native_malloc
     testq %rax, %rax
     je .Lalloc
     movq %r13, (%rax)
     leaq 8(%rax), %rdi
     movq %r12, %rsi
     movq %r13, %rdx
-    call memcpy@PLT
+    call lig_native_memcpy
     subq $8, %rax
     movb $0, 8(%rax,%r13)
     jmp .Lslice_done
@@ -363,7 +363,7 @@ lig_builtin join, 2
     jne .Lhelper_type
     movq %r8, %rdi
     movq %rax, %rsi
-    jmp lig_native_vec_get@PLT
+    jmp lig_native_vec_get
 .Lcount:
     cmpq $4, %rdx
     je .Lcount_vector
@@ -416,9 +416,13 @@ lig_builtin join, 2
 .Lreturn:
     leaq .Lreturn_text(%rip), %rdi
 .Lerror:
-    call lig_native_fail@PLT
+    call lig_native_fail
     ud2
-.section .rodata
+.if LIG_WINDOWS
+    .section .rdata,"dr"
+.else
+    .section .rodata
+.endif
 .p2align 3
 .Lempty_text: .quad 0
     .byte 0
@@ -436,4 +440,6 @@ lig_builtin join, 2
 .p2align 3
 .Largument_count: .zero 8
 .Largument_list: .zero 8
-.section .note.GNU-stack,"",@progbits
+.if !LIG_WINDOWS
+    .section .note.GNU-stack,"",@progbits
+.endif

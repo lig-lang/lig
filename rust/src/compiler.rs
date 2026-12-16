@@ -56,7 +56,7 @@ pub fn compile(source: &Path, output: &Path) -> Result<()> {
         .map_err(|err| format!("cannot create {}: {err}", output.display()))
 }
 
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(all(any(target_os = "linux", target_os = "windows"), target_arch = "x86_64"))]
 pub fn compile_native(source: &Path, output: &Path) -> Result<()> {
     const SOURCES: &[(&str, &[u8])] = &[
         ("native.lig", include_bytes!("../../compiler/native.lig")),
@@ -82,23 +82,29 @@ pub fn compile_native(source: &Path, output: &Path) -> Result<()> {
 
     let assembly = scratch.0.join("program.s");
     let bootstrap = env::current_exe().map_err(|err| err.to_string())?;
-    let result = Command::new(bootstrap)
-        .arg(scratch.0.join("native.lig"))
+    let mut generator = Command::new(bootstrap);
+    generator.arg(scratch.0.join("native.lig"))
         .arg("--")
         .arg(source)
         .arg(&assembly)
-        .arg(scratch.0.join("runtime.s"))
-        .output().map_err(|err| format!("cannot start LIG compiler: {err}"))?;
+        .arg(scratch.0.join("runtime.s"));
+    if cfg!(windows) {
+        generator.arg("windows");
+    }
+    let result = generator.output().map_err(|err| format!("cannot start LIG compiler: {err}"))?;
     if !result.status.success() {
         let diagnostic = String::from_utf8_lossy(&result.stderr);
         let diagnostic = diagnostic.trim_end();
         return Err(diagnostic.strip_prefix("Error: ").unwrap_or(diagnostic).to_owned());
     }
 
-    let executable = scratch.0.join("program");
-    let cc = env::var_os("CC").unwrap_or_else(|| "cc".into());
-    let result = Command::new(&cc)
-        .arg(&assembly)
+    let executable = scratch.0.join(format!("program{}", env::consts::EXE_SUFFIX));
+    let cc = env::var_os("CC").unwrap_or_else(|| if cfg!(windows) { "gcc".into() } else { "cc".into() });
+    let mut linker = Command::new(&cc);
+    if cfg!(windows) {
+        linker.args(["-municode", "-mno-red-zone", "-Wl,--no-insert-timestamp"]);
+    }
+    let result = linker.arg(&assembly)
         .arg(scratch.0.join("runtime_support.c"))
         .arg("-o").arg(&executable)
         .arg("-lm")
@@ -111,9 +117,9 @@ pub fn compile_native(source: &Path, output: &Path) -> Result<()> {
         .map_err(|err| format!("cannot create {}: {err}", output.display()))
 }
 
-#[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+#[cfg(not(all(any(target_os = "linux", target_os = "windows"), target_arch = "x86_64")))]
 pub fn compile_native(_source: &Path, _output: &Path) -> Result<()> {
-    Err("native compilation requires x86-64 Linux".into())
+    Err("native compilation requires x86-64 Linux or Windows".into())
 }
 
 pub fn compile_and_run(source: &Path, args: impl IntoIterator<Item = OsString>) -> Result<ExitStatus> {
