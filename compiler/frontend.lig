@@ -7,6 +7,8 @@ export function diagnostic_source(str, str) as (path, source)
 function diagnostic_width(str) as (text)
     // Padding counts terminal columns, including wide and combining characters.
     size = count(text)
+    if size > 500000
+        return size
     return 3 * size - count(pad(text, 2 * size))
 
 function diagnostic_path()

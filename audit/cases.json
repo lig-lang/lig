@@ -764,5 +764,12 @@
     "out": "",
     "status": 1,
     "errorPattern": "(?m)^Error: expected a block after else\\n\\(line 5\\) else i % 3 == 0\\n {14}\\^{10}\\n\\([^\\n]*main\\.lig\\)$"
+  },
+  {
+    "name": "return outside a function shows the source line",
+    "source": "errors-and-io/return-outside-function.lig",
+    "out": "",
+    "status": 1,
+    "errorPattern": "(?m)^Error: return outside a function\\n\\(line 1\\) return 1\\n {9}\\^{8}\\n\\([^\\n]*main\\.lig\\)$"
   }
 ]

@@ -209,9 +209,7 @@ fn run_on_stack(
         vm.prepare()?;
         for module in 0..vm.modules.len() {
             let mut frame = Frame { module, local: None, receiver: None, iteration: Vec::new() };
-            if matches!(vm.block(&mut frame, &vm.modules[module].program.body.clone())?, Flow::Return(_)) {
-                return Err("return outside a function".into());
-            }
+            vm.block(&mut frame, &vm.modules[module].program.body.clone())?;
         }
         vm.finalize()
     })
@@ -756,7 +754,11 @@ impl Vm {
                 self.assign(frame, location, value)?;
             }
             Kind::Expression(expr) => { self.eval(frame, expr)?; }
-            Kind::Return(expr) => return Ok(Flow::Return(if let Some(e) = expr { self.value(frame, e)? } else { Value::Void })),
+            Kind::Return(expr) => {
+                let value = if let Some(expr) = expr { self.value(frame, expr)? } else { Value::Void };
+                if frame.local.is_none() { return Err("return outside a function".into()); }
+                return Ok(Flow::Return(value));
+            }
             Kind::If(condition, yes, no) => {
                 let body = if self.value(frame, condition)?.boolean()? { yes } else { no };
                 return self.block(frame, body);
