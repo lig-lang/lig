@@ -1,0 +1,122 @@
+name: LIG release packages
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/package.yml
+      - packaging/**
+      - compiler/**
+      - rust/**
+      - examples/**
+      - stdlib/**
+      - LICENSE
+      - THIRD-PARTY-NOTICES
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  linux-deb:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build release and DEB on Debian 12
+        run: |
+          docker run --rm -v "$PWD:/source" -w /source rust:bookworm bash -euc '
+            cargo build --release --manifest-path rust/Cargo.toml
+            packaging/build-deb.sh rust/target/release/lig dist
+          '
+      - name: Install and test the package on clean Debian 12
+        run: |
+          docker run --rm -v "$PWD/dist:/dist:ro" debian:12-slim bash -euc '
+            apt-get update
+            apt-get install -y /dist/lig_*_amd64.deb
+            grep -Fxq "MIT License" /usr/share/doc/lig/copyright
+            cd "$(mktemp -d)"
+            printf "print(6 * 7)\n" > main.lig
+            test "$(lig main.lig)" = 42
+            test "$(lig main.lig --run)" = 42
+            lig main.lig --compile
+            rm main.lig
+            test "$(./main.exe)" = 42
+          '
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lig-linux-amd64-deb
+          path: dist/*.deb
+          if-no-files-found: error
+
+  windows-installer:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: cargo build --release --manifest-path rust/Cargo.toml
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          install: mingw-w64-ucrt-x86_64-gcc
+      - name: Locate GCC for the Windows compile check
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          test -f /ucrt64/bin/gcc.exe
+          printf 'LIG_TEST_GCC_BIN=%s\n' "$(cygpath -aw /ucrt64/bin)" >> "$GITHUB_ENV"
+      - name: Build Windows installer
+        shell: pwsh
+        run: |
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          if (!(Test-Path $iscc)) {
+            choco install innosetup --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          $version = (Select-String -Path rust/Cargo.toml -Pattern '^version = "([^"]+)"$').Matches[0].Groups[1].Value
+          & $iscc "/DAppVersion=$version" packaging/windows/lig.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Install, test, and uninstall Windows package
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem dist/lig-*-windows-x86_64-setup.exe
+          $install = Start-Process -FilePath $setup.FullName -ArgumentList /VERYSILENT,/SUPPRESSMSGBOXES,/NORESTART -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "Installer failed: $($install.ExitCode)" }
+
+          $directory = Join-Path $env:LOCALAPPDATA 'Programs\LIG'
+          $registryPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+          if ($directory -notin ($registryPath -split ';')) { throw 'LIG is missing from user PATH' }
+          $installedPath = "$registryPath;$env:SystemRoot\System32;$env:SystemRoot"
+          $env:Path = $installedPath
+          Remove-Item Env:CC -ErrorAction SilentlyContinue
+          if ((Get-Command lig.exe).Source -ne (Join-Path $directory 'lig.exe')) {
+            throw 'PATH does not select the installed LIG'
+          }
+          if (Get-Command gcc.exe -ErrorAction SilentlyContinue) { throw 'GCC leaked onto PATH' }
+          if (Test-Path (Join-Path $directory 'toolchain')) { throw 'Installer bundled a toolchain' }
+          if (!(Test-Path (Join-Path $directory 'LICENSE'))) { throw 'Missing MIT license' }
+
+          $test = Join-Path $env:RUNNER_TEMP 'lig-package-test'
+          New-Item -ItemType Directory -Path $test | Out-Null
+          Push-Location $test
+          Set-Content -Path main.lig -Value 'print(6 * 7)' -Encoding ascii
+          if ((lig main.lig) -ne '42' -or $LASTEXITCODE -ne 0) { throw 'Direct execution failed' }
+          $env:Path = "$env:LIG_TEST_GCC_BIN;$installedPath"
+          if ((lig main.lig --run) -ne '42' -or $LASTEXITCODE -ne 0) { throw 'Compile and run failed' }
+          lig main.lig --compile
+          if ($LASTEXITCODE -ne 0) { throw 'Compile failed' }
+          $env:Path = $installedPath
+          Remove-Item main.lig
+          if ((.\main.exe) -ne '42' -or $LASTEXITCODE -ne 0) { throw 'Standalone execution failed' }
+          Pop-Location
+
+          $remove = Start-Process -FilePath (Join-Path $directory 'unins000.exe') -ArgumentList /VERYSILENT,/SUPPRESSMSGBOXES,/NORESTART -Wait -PassThru
+          if ($remove.ExitCode -ne 0) { throw "Uninstall failed: $($remove.ExitCode)" }
+          if ($directory -in ([Environment]::GetEnvironmentVariable('Path', 'User') -split ';')) {
+            throw 'Uninstaller left LIG in the user PATH'
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lig-windows-x86_64-installer
+          path: dist/lig-*-windows-x86_64-setup.exe
+          if-no-files-found: error
