@@ -118,7 +118,8 @@ status=0
 "$lig" "$cli/error.lig" --run >"$work/native" 2>"$work/error" || status=$?
 test "$status" -eq 1
 test ! -s "$work/native"
-grep -Fxq 'Error: error.lig (line 3): name is not defined' "$work/error"
+grep -Fxq 'Error: name is not defined' "$work/error"
+grep -Fxq '(error.lig)' "$work/error"
 grep -Fq '(line 3) print(amount() + unknown)' "$work/error"
 printf 'PASS native CLI runtime diagnostic restores the caller location\n'
 
@@ -130,5 +131,7 @@ rm -- "$cli/diagnostic.lig" "$cli/deps/failed.lig"
 status=0
 "$cli/diagnostic.exe" > "$work/native" 2> "$work/error" || status=$?
 test "$status" -eq 1
-grep -Fxq 'Error: deps/failed.lig (line 1): name is not defined' "$work/error"
+grep -Fxq 'Error: name is not defined' "$work/error"
+grep -Fxq '(line 1) print(unknown)' "$work/error"
+grep -Fxq '(deps/failed.lig)' "$work/error"
 printf 'PASS native module diagnostic uses a relative path\n'

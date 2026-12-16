@@ -101,6 +101,20 @@ jobs:
           Push-Location $test
           Set-Content -Path main.lig -Value 'print(6 * 7)' -Encoding ascii
           if ((lig main.lig) -ne '42' -or $LASTEXITCODE -ne 0) { throw 'Direct execution failed' }
+
+          Set-Content -Path main.lig -Value @('print("before")', 'print(missing)') -Encoding ascii
+          lig "main.lig" >stdout.txt 2>diagnostic.txt
+          if ($LASTEXITCODE -ne 1 -or (Get-Content stdout.txt) -ne 'before') {
+            throw 'Wrong result from installed LIG runtime error'
+          }
+          $message = @(Get-Content diagnostic.txt)
+          if ($message.Count -ne 4 -or $message[0] -ne 'Error: "missing" is not defined' -or
+              $message[1] -ne '(line 2) print(missing)' -or $message[2] -ne '         ^^^^^^^^^^^^^^' -or
+              !$message[3].StartsWith('(\\?\') -or !$message[3].EndsWith('\main.lig)')) {
+            throw "Wrong error format from installed LIG: $($message -join [Environment]::NewLine)"
+          }
+
+          Set-Content -Path main.lig -Value 'print(6 * 7)' -Encoding ascii
           $env:Path = "$env:LIG_TEST_GCC_BIN;$installedPath"
           if ((lig main.lig --run) -ne '42' -or $LASTEXITCODE -ne 0) { throw 'Compile and run failed' }
           lig main.lig --compile

@@ -4,30 +4,50 @@ export function diagnostic_source(str, str) as (path, source)
     diagnostic[0] = path
     diagnostic[1] = split(source, "\n")
 
+function diagnostic_width(str) as (text)
+    // Padding counts terminal columns, including wide and combining characters.
+    size = count(text)
+    return 3 * size - count(pad(text, 2 * size))
+
+function diagnostic_path()
+    path = diagnostic[0]
+    if startswith(path, "//?/")
+        return replace(path, "/", "\\")
+    return path
+
+function show_source(num, str, str, str) as (line, raw, before, marked)
+    prefix = "(line " + tostr(line) + ") "
+    warn(prefix + replace(raw, "\t", "    "))
+    space_count = count(prefix) + diagnostic_width(replace(before, "\t", "    "))
+    caret_count = diagnostic_width(replace(marked, "\t", "    "))
+    warn(" " * space_count + "^" * max([1, caret_count]))
+
 export function source_line(num) as (line)
     if line > 0 and line <= count(diagnostic[1])
-        warn(diagnostic[0] + " (line " + tostr(line) + ") " + diagnostic[1][line - 1])
+        raw = diagnostic[1][line - 1]
+        start = 0
+        loop start < count(raw) and (raw[start] == " " or raw[start] == "\t")
+            start += 1
+        before = ""
+        if start > 0
+            before = raw[0 .. start - 1]
+        show_source(line, raw, before, trim(raw))
+    else
+        if line > 0
+            warn("(line " + tostr(line) + ")")
 
 export function fail(num, str) as (line, reason)
     warn("Error: " + reason)
-    if line > 0 and diagnostic[0] == ""
-        warn("(line " + tostr(line) + ")")
-    else
-        source_line(line)
+    source_line(line)
+    if diagnostic[0] != ""
+        warn("(" + diagnostic_path() + ")")
     exit(1)
 
 function fail_else(num, vec) as (line, tail)
     raw = diagnostic[1][line - 1]
-    prefix = "(line " + tostr(line) + ") "
-    before = raw[0 .. tail[0] - 1]
-    marked = raw[tail[0] .. tail[1] - 1]
-    path = diagnostic[0]
-    if startswith(path, "//?/")
-        path = replace(path, "/", "\\")
     warn("Error: expected a block after else")
-    warn(prefix + replace(raw, "\t", "    "))
-    warn(" " * (count(prefix) + count(replace(before, "\t", "    "))) + "^" * count(replace(marked, "\t", "    ")))
-    warn("(" + path + ")")
+    show_source(line, raw, raw[0 .. tail[0] - 1], raw[tail[0] .. tail[1] - 1])
+    warn("(" + diagnostic_path() + ")")
     exit(1)
 
 export function fail_conflict(num, num, str) as (first, last, reason)
@@ -35,6 +55,8 @@ export function fail_conflict(num, num, str) as (first, last, reason)
     source_line(first)
     if first != last
         source_line(last)
+    if diagnostic[0] != ""
+        warn("(" + diagnostic_path() + ")")
     exit(1)
 
 function digit(str) as (c)

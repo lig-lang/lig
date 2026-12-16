@@ -80,7 +80,7 @@ pub fn number(s: &str) -> Result<Token> {
 pub fn lex(source: &str) -> Result<Vec<Line>> {
     if source.starts_with('\u{feff}') { return Err("unexpected UTF-8 BOM (line 1)".into()); }
     let mut lines = Vec::new();
-    let mut comment = false;
+    let mut comment = None;
     for (row, line) in source.lines().enumerate() {
         let mut chars = line.chars().peekable();
         let mut indent = 0;
@@ -90,13 +90,13 @@ pub fn lex(source: &str) -> Result<Vec<Line>> {
         let mut tokens = Vec::new();
         let mut else_tail: Option<(usize, usize)> = None;
         while let Some(c) = chars.next() {
-            if comment {
-                if c == '*' && chars.next_if_eq(&'/').is_some() { comment = false; }
+            if comment.is_some() {
+                if c == '*' && chars.next_if_eq(&'/').is_some() { comment = None; }
                 continue;
             }
             if c == '/' {
                 if chars.next_if_eq(&'/').is_some() { break; }
-                if chars.next_if_eq(&'*').is_some() { comment = true; continue; }
+                if chars.next_if_eq(&'*').is_some() { comment = Some(row + 1); continue; }
             }
             let tail_start = (word(tokens.first()) == Some("else") && c != ' ' && c != '\t')
                 .then(|| line.chars().count() - chars.clone().count() - 1);
@@ -173,7 +173,7 @@ pub fn lex(source: &str) -> Result<Vec<Line>> {
         }
         if !tokens.is_empty() { lines.push(Line { number: row + 1, indent, tokens, else_tail }); }
     }
-    if comment { return Err("unfinished block comment".into()); }
+    if let Some(line) = comment { return Err(format!("unfinished block comment (line {line})")); }
     Ok(lines)
 }
 
@@ -218,6 +218,7 @@ pub struct Function {
 
 #[derive(Clone)]
 pub struct Field {
+    pub line: usize,
     pub name: String,
     pub kind: String,
     pub public: bool,
@@ -225,6 +226,7 @@ pub struct Field {
 
 #[derive(Clone)]
 pub struct Class {
+    pub line: usize,
     pub name: String,
     pub parent: Option<String>,
     pub fields: Vec<Field>,
@@ -628,7 +630,7 @@ impl Parser<'_> {
         let parent = if c.eat("from") { Some(c.name()?) } else { None };
         c.expect("{")?;
         c.end()?;
-        let mut class = Class { name, parent, fields: Vec::new(), methods: Vec::new() };
+        let mut class = Class { line: line.number, name, parent, fields: Vec::new(), methods: Vec::new() };
         let mut public = false;
         let mut override_ = false;
         while let Some(member) = self.lines.get(self.i).cloned() {
@@ -656,7 +658,7 @@ impl Parser<'_> {
             } else {
                 let kind = m.name()?;
                 if !is_type(&kind) { return Err(format!("unknown field type {kind}").into()); }
-                class.fields.push(Field { name: m.name()?, kind, public });
+                class.fields.push(Field { line: member.number, name: m.name()?, kind, public });
             }
             m.end()?;
         }

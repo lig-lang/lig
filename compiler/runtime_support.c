@@ -137,17 +137,45 @@ typedef struct {
 
 const SourceLocation *lig_native_location;
 
+static size_t display_width(const Text *text, int diagnostic);
+
+static size_t diagnostic_indent(const Text *text, size_t *first, size_t *last) {
+    size_t indent = 0;
+    while (*first < text->length && (text->bytes[*first] == ' ' || text->bytes[*first] == '\t')) {
+        indent += text->bytes[*first] == '\t' ? 4 : 1;
+        ++*first;
+    }
+    *last = text->length;
+    while (*last > *first && (text->bytes[*last - 1] == ' ' || text->bytes[*last - 1] == '\t'))
+        --*last;
+    return indent;
+}
+
 LIG_ABI _Noreturn void lig_native_fail(const char *reason) {
-    fputs("Error: ", stderr);
+    fprintf(stderr, "Error: %s\n", reason);
     if (lig_native_location) {
         const SourceLocation *location = lig_native_location;
-        fwrite(location->path->bytes, 1, location->path->length, stderr);
-        fprintf(stderr, " (line %" PRIu64 "): %s\n", location->line, reason);
-        fprintf(stderr, "(line %" PRIu64 ") ", location->line);
-        fwrite(location->source->bytes, 1, location->source->length, stderr);
+        const Text *source = location->source;
+        int prefix = fprintf(stderr, "(line %" PRIu64 ") ", location->line);
+        for (size_t i = 0; i < source->length; ++i) {
+            if (source->bytes[i] == '\t')
+                fputs("    ", stderr);
+            else
+                fputc(source->bytes[i], stderr);
+        }
         fputc('\n', stderr);
-    } else {
-        fprintf(stderr, "%s\n", reason);
+        size_t first = 0, last = 0;
+        size_t indent = diagnostic_indent(source, &first, &last);
+        size_t width = display_width(source, 1) - indent;
+        for (size_t i = last; i < source->length; ++i)
+            width -= source->bytes[i] == '\t' ? 4 : 1;
+        for (size_t i = 0; i < (prefix > 0 ? (size_t)prefix : 0) + indent; ++i)
+            fputc(' ', stderr);
+        for (size_t i = 0; i < (width ? width : 1); ++i)
+            fputc('^', stderr);
+        fputs("\n(", stderr);
+        fwrite(location->path->bytes, 1, location->path->length, stderr);
+        fputs(")\n", stderr);
     }
     exit(1);
 }
@@ -1601,11 +1629,13 @@ static int in_ranges(const CodeRange *ranges, size_t count, uint32_t code) {
 
 static uint32_t decode_character(const Text *text, size_t *index);
 
-static size_t display_width(const Text *text) {
+static size_t display_width(const Text *text, int diagnostic) {
     size_t width = 0;
     for (size_t i = 0; i < text->length;) {
         uint32_t code = decode_character(text, &i);
-        if (!in_ranges(width_zero, sizeof(width_zero) / sizeof(*width_zero), code))
+        if (diagnostic && code == '\t')
+            width += 4;
+        else if (!in_ranges(width_zero, sizeof(width_zero) / sizeof(*width_zero), code))
             width += in_ranges(width_wide, sizeof(width_wide) / sizeof(*width_wide), code) ? 2 : 1;
     }
     return width;
@@ -1627,7 +1657,7 @@ LIG_ABI Value lig_native_options_pad(const Vector *args, size_t positional, cons
             fail("pad expects align: left or right");
     }
     size_t requested = option_length(args->items[1]);
-    size_t width = display_width(text);
+    size_t width = display_width(text, 0);
     if (requested <= width)
         return args->items[0];
     size_t padding = requested - width;
