@@ -132,6 +132,9 @@ function write_binding(vec, str) as (context, name)
 function require_tag(num) as (tag)
     return "    cmpq $" + tostr(tag) + ", %rdx\n    jne .Ltype\n"
 
+function require_bool()
+    return "    cmpq $2, %rdx\n    jne .Lexpected_bool\n"
+
 function require_value()
     return "    testq %rdx, %rdx\n    je .Lvoid\n"
 
@@ -303,7 +306,7 @@ function emit_expression(vec, vec, bool) as (context, expr, need_value)
     if kind == "str"
         state = context[0]
         number = count(state[3])
-        state[3] = append(state[3], expr[1])
+        state[3][tostr(number)] = expr[1]
         return "    leaq .Lstring" + tostr(number) + "(%rip), %rax\n    movq $3, %rdx\n"
     if kind == "general_vec"
         return emit_entries(context, expr[1])
@@ -333,7 +336,7 @@ function emit_expression(vec, vec, bool) as (context, expr, need_value)
     if kind == "unary" or kind == "custom_unary"
         code = emit_expr(context, expr[2])
         if expr[1] == "not"
-            return code + require_tag(2) + "    xorq $1, %rax\n"
+            return code + require_bool() + "    xorq $1, %rax\n"
         code += unary_code(context, expr[1])
         if need_value
             code += require_value()
@@ -344,7 +347,7 @@ function emit_expression(vec, vec, bool) as (context, expr, need_value)
         for relation in expr[2]
             code += "    pushq %rdx\n    pushq %rax\n" + emit_expr(context, relation[1])
             code += "    popq %r8\n    popq %r9\n    pushq %rdx\n    pushq %rax\n"
-            code += relation_code(context, relation[0]) + require_tag(2) + "    popq %rcx\n    popq %r11\n"
+            code += relation_code(context, relation[0]) + require_bool() + "    popq %rcx\n    popq %r11\n"
             code += "    testq %rax, %rax\n    je " + done + "\n    movq %rcx, %rax\n    movq %r11, %rdx\n"
         return code + "    movq $1, %rax\n    movq $2, %rdx\n" + done + ":\n"
     op = expr[1]
@@ -354,7 +357,7 @@ function emit_expression(vec, vec, bool) as (context, expr, need_value)
         jump = "je"
         if op == "or"
             jump = "jne"
-        return code + require_tag(2) + "    testq %rax, %rax\n    " + jump + " " + done + "\n" + emit_expr(context, expr[3]) + require_tag(2) + done + ":\n"
+        return code + require_bool() + "    testq %rax, %rax\n    " + jump + " " + done + "\n" + emit_expr(context, expr[3]) + require_bool() + done + ":\n"
     code += "    pushq %rdx\n    pushq %rax\n" + emit_expr(context, expr[3])
     code += "    popq %r8\n    popq %r9\n"
     if op == "+" or op == "-" or op == "*" or op == "/" or op == "%" or op == "^"
@@ -411,7 +414,7 @@ function emit_statement(vec, vec) as (context, stmt)
     begin = label(context[0])
     next = label(context[0])
     done = label(context[0])
-    code = begin + ":\n" + statement_location(context, stmt[1]) + emit_expr(context, stmt[2]) + require_tag(2)
+    code = begin + ":\n" + statement_location(context, stmt[1]) + emit_expr(context, stmt[2]) + require_bool()
     code += "    testq %rax, %rax\n    je " + next + "\n" + emit_block(context, stmt[3])
     if kind == "loop"
         return code + "    jmp " + begin + "\n" + next + ":\n"
@@ -468,8 +471,9 @@ function emit_block(vec, vec) as (context, body)
 function statement_location(vec, num) as (context, line)
     state = context[0]
     moduleid = context[4]
-    location = ".Llocation" + tostr(count(state[5]))
-    state[5] = append(state[5], [moduleid, line])
+    key = tostr(count(state[5]))
+    location = ".Llocation" + key
+    state[5][key] = [moduleid, line]
     return "    leaq " + location + "(%rip), %r11\n    movq %r11, lig_native_location(%rip)\n"
 
 function return_code(str) as (saved)
@@ -526,7 +530,7 @@ function functions_in(vec) as (body)
 
 function constant_text(vec, str) as (state, value)
     slot = count(state[3])
-    state[3] = append(state[3], value)
+    state[3][tostr(slot)] = value
     return ".Lstring" + tostr(slot)
 
 function signature_symbol(num, num) as (moduleid, slot)
@@ -667,7 +671,7 @@ function emit_class_descriptor(vec, num, num) as (state, moduleid, slot)
             code += "    .quad " + constant_text(state, method[3][j]) + ", " + type_tag(method[5][j]) + "\n"
     return code
 
-function compile_program(vec) as (modules)
+function compile_program(vec, str) as (modules, destination)
     globals = []
     functions = []
     for module in modules
@@ -697,42 +701,45 @@ function compile_program(vec) as (modules)
     for moduleid in [0 .. count(modules) - 1]
         code += "    call .Lmodule" + tostr(moduleid) + "\n"
     code += "    call lig_native_finalize@PLT\n    xorl %eax, %eax\n    leave\n    ret\n"
+    checkio(writefile(destination, code))
     for moduleid in [0 .. count(modules) - 1]
         diagnostic_source(modules[moduleid][0], modules[moduleid][5])
         body = modules[moduleid][1]
         locals = bindings(body, [], true)
-        code += ".Lmodule" + tostr(moduleid) + ":\n" + prologue(count(locals))
+        code = ".Lmodule" + tostr(moduleid) + ":\n" + prologue(count(locals))
         code += emit_block([state, locals, false, [], moduleid, [], ""], body) + "    leave\n    ret\n"
+        checkio(appendfile(destination, code))
         for slot in [0 .. count(functions[moduleid]) - 1]
-            code += emit_function(state, functions[moduleid][slot], moduleid, function_symbol(moduleid, slot), "")
+            checkio(appendfile(destination, emit_function(state, functions[moduleid][slot], moduleid, function_symbol(moduleid, slot), "")))
         for slot in [0 .. count(body) - 1]
             declaration = body[slot]
             if declaration[0] == "object"
                 owner = class_symbol(moduleid, slot)
                 for i in [0 .. count(declaration[5]) - 1]
-                    code += emit_function(state, declaration[5][i], moduleid, method_symbol(owner, i), owner)
-    code += ".bss\n.p2align 4\n"
+                    checkio(appendfile(destination, emit_function(state, declaration[5][i], moduleid, method_symbol(owner, i), owner)))
+    code = ".bss\n.p2align 4\n"
     for moduleid in [0 .. count(modules) - 1]
         for slot in [0 .. count(globals[moduleid]) - 1]
             code += global_symbol(moduleid, slot) + ": .zero 16\n"
-    code += emit_descriptors(state)
+    checkio(appendfile(destination, code + emit_descriptors(state)))
     for moduleid in [0 .. count(modules) - 1]
         body = modules[moduleid][1]
         for slot in [0 .. count(body) - 1]
             if body[slot][0] == "object"
-                code += emit_class_descriptor(state, moduleid, slot)
+                checkio(appendfile(destination, emit_class_descriptor(state, moduleid, slot)))
     for i in [0 .. count(state[5]) - 1]
         location = state[5][i]
         module = modules[location[0]]
         line = location[1]
         raw = module[6][line - 1]
-        code += ".Llocation" + tostr(i) + ": .quad " + constant_text(state, escape_source(module[0])) + ", " + tostr(line) + ", " + constant_text(state, escape_source(raw)) + "\n"
-    code += ".section .rodata\n"
+        code = ".Llocation" + tostr(i) + ": .quad " + constant_text(state, escape_source(module[0])) + ", " + tostr(line) + ", " + constant_text(state, escape_source(raw)) + "\n"
+        checkio(appendfile(destination, code))
+    checkio(appendfile(destination, ".section .rodata\n"))
     for i in [0 .. count(state[3]) - 1]
         name = ".Lstring" + tostr(i)
-        code += ".p2align 3\n" + name + ": .quad " + name + "_end - " + name + " - 8\n"
+        code = ".p2align 3\n" + name + ": .quad " + name + "_end - " + name + " - 8\n"
         code += "    .ascii " + assembly_string(state[3][i]) + "\n" + name + "_end: .byte 0\n"
-    return code
+        checkio(appendfile(destination, code))
 
 function escape_source(str) as (text)
     escaped = replace(replace(text, "\\", "\\\\"), "\"", "\\\"")
@@ -785,5 +792,5 @@ if count(arguments) != 3
     fail(0, "usage: native.lig source.lig destination.s runtime.s")
 runtime = readfile(arguments[2])
 checkio(runtime)
-assembly = compile_program(load_program(arguments[0])) + runtime["value"]
-checkio(writefile(arguments[1], assembly))
+compile_program(load_program(arguments[0]), arguments[1])
+checkio(appendfile(arguments[1], runtime["value"]))

@@ -17,7 +17,7 @@ export function fail(num, str) as (line, reason)
     exit(1)
 
 export function fail_conflict(num, num, str) as (first, last, reason)
-    warn("Error: " + reason)
+    warn("Error: " + reason + " (lines " + tostr(first) + " and " + tostr(last) + ")")
     source_line(first)
     if first != last
         source_line(last)
@@ -550,7 +550,7 @@ function statement(vec, num, vec) as (cursor, indent, parser)
     if first == "for"
         name = name_token(cursor)
         if operator_style(cursor[3], name) != ""
-            fail(row, "iteration variable cannot share an operator name")
+            fail(row, "iteration variable is reserved by another definition: " + name)
         expect(cursor, "in")
         values = expression(cursor, 1)
         done(cursor)

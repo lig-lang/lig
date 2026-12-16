@@ -1,3 +1,4 @@
+import argparse
 import json
 import pathlib
 import re
@@ -5,10 +6,23 @@ import subprocess
 import sys
 import tempfile
 
-binary = pathlib.Path(sys.argv[1]).resolve()
-cases_path = pathlib.Path(sys.argv[2]).resolve()
+parser = argparse.ArgumentParser()
+parser.add_argument("binary", type=pathlib.Path)
+parser.add_argument("cases", type=pathlib.Path)
+parser.add_argument("--native", action="store_true", help="compile each case with a native LIG compiler")
+options = parser.parse_args()
+binary = options.binary.resolve()
+cases_path = options.cases.resolve()
 cases = json.loads(cases_path.read_text(encoding="utf-8"))
 samples = cases_path.parent / "samples"
+builder = pathlib.Path(__file__).resolve().parents[1] / "compiler" / "build-native.sh"
+if options.native:
+    cases = [
+        case for case in cases
+        if not case["source"].startswith("memory/")
+        and not any(pathlib.Path(fixture["name"]).name == "MEMORY.lig"
+                    for fixture in case.get("fixtures", []))
+    ]
 failures = probes = 0
 for case in cases:
     with tempfile.TemporaryDirectory() as tmp:
@@ -19,10 +33,20 @@ for case in cases:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes((samples / fixture["source"]).read_bytes())
         try:
-            result = subprocess.run(
-                [str(binary), str(root / "main.lig"), *case.get("args", [])],
-                input=case.get("stdin", "").encode(), cwd=root, capture_output=True, timeout=5
-            )
+            if options.native:
+                executable = root / "program"
+                result = subprocess.run(
+                    [str(builder), "--native", str(binary), str(root / "main.lig"), str(executable)],
+                    cwd=root, capture_output=True, timeout=30
+                )
+                command = [str(executable)] if result.returncode == 0 else None
+            else:
+                command = [str(binary), str(root / "main.lig")]
+            if command is not None:
+                result = subprocess.run(
+                    [*command, *case.get("args", [])],
+                    input=case.get("stdin", "").encode(), cwd=root, capture_output=True, timeout=5
+                )
             out, stderr = result.stdout.decode(), result.stderr.decode()
             status = case.get("status", 0)
             ok = all((result.returncode == status, out == case["out"],

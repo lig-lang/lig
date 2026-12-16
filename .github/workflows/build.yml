@@ -15,6 +15,17 @@ jobs:
       - run: timeout 300 cargo +stable build --manifest-path rust/Cargo.toml
       - name: Check LIG native compiler output
         run: timeout 180 bash audit/native/check.sh rust/target/debug/lig
+      - name: Rebuild the LIG compiler and audit native executables
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          timeout 300 compiler/build-native.sh rust/target/debug/lig compiler/native.lig "$work/stage1"
+          timeout 180 compiler/build-native.sh --native "$work/stage1" compiler/native.lig "$work/stage2"
+          timeout 180 compiler/build-native.sh --native "$work/stage2" compiler/native.lig "$work/stage3"
+          cmp "$work/stage2" "$work/stage3"
+          timeout 180 python3 audit/run.py "$work/stage3" audit/cases.json --native
       - name: Run the battle example
         shell: bash
         run: |

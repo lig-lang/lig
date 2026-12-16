@@ -395,6 +395,9 @@ lig_builtin join, 2
 .Lalloc:
     leaq .Lalloc_text(%rip), %rdi
     jmp .Lerror
+.Lexpected_bool:
+    leaq .Lexpected_bool_text(%rip), %rdi
+    jmp .Lerror
 .Ltype:
     leaq .Ltype_text(%rip), %rdi
     jmp .Lerror
@@ -419,6 +422,7 @@ lig_builtin join, 2
 .p2align 3
 .Lempty_text: .quad 0
     .byte 0
+.Lexpected_bool_text: .asciz "expected bool"
 .Ltype_text: .asciz "operand type mismatch"
 .Lundefined_text: .asciz "name is not defined"
 .Lreserved_name_text: .asciz "name is reserved by another definition"

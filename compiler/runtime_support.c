@@ -124,13 +124,16 @@ typedef struct {
 const SourceLocation *lig_native_location;
 
 _Noreturn void lig_native_fail(const char *reason) {
-    fprintf(stderr, "Error: %s\n", reason);
+    fputs("Error: ", stderr);
     if (lig_native_location) {
         const SourceLocation *location = lig_native_location;
         fwrite(location->path->bytes, 1, location->path->length, stderr);
-        fprintf(stderr, " (line %" PRIu64 ") ", location->line);
+        fprintf(stderr, " (line %" PRIu64 "): %s\n", location->line, reason);
+        fprintf(stderr, "(line %" PRIu64 ") ", location->line);
         fwrite(location->source->bytes, 1, location->source->length, stderr);
         fputc('\n', stderr);
+    } else {
+        fprintf(stderr, "%s\n", reason);
     }
     exit(1);
 }
@@ -886,7 +889,7 @@ void lig_native_validate_class(const Class *type) {
         size_t slot;
         lookup_field(type, type->fields[i].name, &owner, &slot);
         if (slot != i || lookup_field(type->parent, type->fields[i].name, &owner, &slot))
-            fail("duplicate object field");
+            fail("duplicate field");
     }
     for (size_t i = 0; i < type->method_count; ++i) {
         const Method *method = &type->methods[i];
@@ -1006,8 +1009,14 @@ int lig_native_field_set(Object *object, const Class *caller, const Text *name,
     }
     if (!field->public && owner != caller)
         fail("object field is private");
-    if (!matches_parameter(field->tag, value))
-        fail("object field type mismatch");
+    if (!matches_parameter(field->tag, value)) {
+        static const char *const errors[] = {
+            [INTEGER] = "field expects num", [BOOLEAN] = "field expects bool",
+            [TEXT] = "field expects str", [VECTOR] = "field expects vec",
+            [OBJECT] = "field expects obj", [CALLABLE] = "field expects func"
+        };
+        fail(errors[field->tag]);
+    }
     object->fields[slot] = value;
     return 1;
 }
