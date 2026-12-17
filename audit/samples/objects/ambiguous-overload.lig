@@ -1,0 +1,10 @@
+object Vector {
+}
+
+function choose(obj(Vector), obj) as (left, right)
+    return 1
+
+function choose(obj, obj(Vector)) as (left, right)
+    return 2
+
+print(choose(Vector(), Vector()))

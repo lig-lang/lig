@@ -76,7 +76,7 @@ function read_name(vec, str) as (context, name)
     if count(context[5]) > 0
         code += "    movq " + context[5][1] + ", %rdi\n"
         code += owner_register(context, "%rsi")
-        code += "    leaq " + constant_text(state, name) + "(%rip), %rdx\n    call lig_native_implicit\n"
+        code += "    leaq " + constant_text(state, escape_source(name)) + "(%rip), %rdx\n    call lig_native_implicit\n"
         code += "    testq %rdx, %rdx\n    jne " + loaded + "\n"
     if global >= 0
         code += loadpair(globalpos(moduleid, global, 0), globalpos(moduleid, global, 1))
@@ -109,7 +109,7 @@ function write_name(vec, str) as (context, name)
     code = "    pushq %rdx\n    pushq %rax\n"
     code += "    movq " + context[5][1] + ", %rdi\n"
     code += owner_register(context, "%rsi")
-    code += "    leaq " + constant_text(context[0], name) + "(%rip), %rdx\n"
+    code += "    leaq " + constant_text(context[0], escape_source(name)) + "(%rip), %rdx\n"
     code += "    movq (%rsp), %rcx\n    movq 8(%rsp), %r8\n    movl $1, %r9d\n    call lig_native_field_set\n"
     code += "    testl %eax, %eax\n    popq %rax\n    popq %rdx\n    jne " + done + "\n"
     return code + write_binding(context, name) + done + ":\n"
@@ -208,7 +208,7 @@ function owner_register(vec, str) as (context, target_register)
 
 function member_read(vec, str) as (context, name)
     code = "    movq %rax, %rdi\n    movq %rdx, %rsi\n"
-    code += "    leaq " + constant_text(context[0], name) + "(%rip), %rdx\n"
+    code += "    leaq " + constant_text(context[0], escape_source(name)) + "(%rip), %rdx\n"
     return code + owner_register(context, "%rcx") + "    call lig_native_member\n"
 
 function emit_call(vec, vec, vec, bool) as (context, target, args, need_value)
@@ -425,7 +425,7 @@ function read_assignment_name(vec, str) as (context, name)
         return read_name(context, name)
     done = label(context[0])
     code = "    movq " + context[5][1] + ", %rdi\n" + owner_register(context, "%rsi")
-    code += "    leaq " + constant_text(context[0], name) + "(%rip), %rdx\n"
+    code += "    leaq " + constant_text(context[0], escape_source(name)) + "(%rip), %rdx\n"
     code += "    movl $1, %ecx\n    call lig_native_read_field\n"
     code += "    testq %rdx, %rdx\n    jne " + done + "\n"
     return code + read_name(context, name) + done + ":\n"
@@ -434,7 +434,7 @@ function emit_field_assignment(vec, vec) as (context, stmt)
     code = emit_expr(context, stmt[2]) + require_tag(6) + "    pushq %rdx\n    pushq %rax\n"
     if stmt[4] != "="
         code += "    movq %rax, %rdi\n" + owner_register(context, "%rsi")
-        code += "    leaq " + constant_text(context[0], stmt[3]) + "(%rip), %rdx\n"
+        code += "    leaq " + constant_text(context[0], escape_source(stmt[3])) + "(%rip), %rdx\n"
         code += "    xorl %ecx, %ecx\n    call lig_native_read_field\n    pushq %rdx\n    pushq %rax\n"
         code += emit_expr(context, stmt[5]) + "    popq %r8\n    popq %r9\n"
         code += binary_fallback(context, stmt[4][0], arithmetic(stmt[4][0], context[0])) + require_value()
@@ -442,7 +442,7 @@ function emit_field_assignment(vec, vec) as (context, stmt)
         code += emit_expr(context, stmt[5])
     code += "    movq %rax, %rcx\n    movq %rdx, %r8\n    popq %rdi\n    addq $8, %rsp\n"
     code += owner_register(context, "%rsi")
-    code += "    leaq " + constant_text(context[0], stmt[3]) + "(%rip), %rdx\n"
+    code += "    leaq " + constant_text(context[0], escape_source(stmt[3])) + "(%rip), %rdx\n"
     return code + "    xorl %r9d, %r9d\n    call lig_native_field_set\n"
 
 function emit_index_assignment(vec, vec) as (context, stmt)
@@ -559,15 +559,16 @@ function emit_descriptors(vec, bool) as (state, windows)
                 builtin = "0"
             if name == "input"
                 count_text = "-1"
-            code += descriptor + ": .quad " + descriptor + ", " + count_text + ", " + builtin + ", 0, " + constant_text(state, name) + ", 0, " + options + "\n"
+            code += descriptor + ": .quad " + descriptor + ", " + count_text + ", " + builtin + ", 0, " + constant_text(state, escape_source(name)) + ", 0, " + options + "\n"
     for moduleid in [0 .. count(state[1]) - 1]
+        module = state[4][moduleid]
+        diagnostic_source(module[0], module[5])
         functions = state[1][moduleid]
         for slot in [0 .. count(functions) - 1]
             declaration = functions[slot]
             code += signature_symbol(moduleid, slot) + ":\n"
             for i in [0 .. count(declaration[3]) - 1]
-                tag = type_tag(declaration[5][i])
-                code += "    .quad " + constant_text(state, declaration[3][i]) + ", " + tag + "\n"
+                code += parameter_descriptor(state, moduleid, declaration[3][i], declaration[5][i], declaration[1])
             if find_function(functions, declaration[2]) == slot
                 code += ".bss\n.p2align 3\n" + special_symbol(moduleid, slot) + ": .zero 8\n" + section
                 code += emit_group(state, moduleid, slot, false)
@@ -595,7 +596,7 @@ function emit_group(vec, num, num, bool) as (state, moduleid, slot, public_only)
             if declaration[7]
                 eligible = "0"
             body += "    .quad " + function_symbol(moduleid, i) + ", " + tostr(count(declaration[3])) + ", " + signature_symbol(moduleid, i) + ", " + eligible + "\n"
-    return group_symbol(moduleid, slot, public_only) + ": .quad " + canonical + ", " + tostr(total) + ", 0, " + fallback + ", " + constant_text(state, name) + ", " + special_symbol(moduleid, slot) + ", 0\n" + body
+    return group_symbol(moduleid, slot, public_only) + ": .quad " + canonical + ", " + tostr(total) + ", 0, " + fallback + ", " + constant_text(state, escape_source(name)) + ", " + special_symbol(moduleid, slot) + ", 0\n" + body
 
 function special_symbol(num, num) as (moduleid, slot)
     return group_symbol(moduleid, slot, false) + "_special"
@@ -629,10 +630,7 @@ function find_class(vec, str, bool) as (body, name, public_only)
             return i
     return -1
 
-function parent_symbol(vec, num, vec) as (state, moduleid, declaration)
-    name = declaration[3]
-    if name == ""
-        return "0"
+function resolve_class_symbol(vec, num, str) as (state, moduleid, name)
     local = find_class(state[4][moduleid][1], name, false)
     if local >= 0
         return class_symbol(moduleid, local)
@@ -641,7 +639,27 @@ function parent_symbol(vec, num, vec) as (state, moduleid, declaration)
         slot = find_class(state[4][dependency][1], name, true)
         if slot >= 0
             return class_symbol(dependency, slot)
-    fail(declaration[1], "unknown parent object " + name)
+    return "0"
+
+function parent_symbol(vec, num, vec) as (state, moduleid, declaration)
+    name = declaration[3]
+    if name == ""
+        return "0"
+    symbol = resolve_class_symbol(state, moduleid, name)
+    if symbol == "0"
+        fail(declaration[1], "unknown parent object " + name)
+    return symbol
+
+function parameter_descriptor(vec, num, str, str, num) as (state, moduleid, name, kind, line)
+    class = "0"
+    tag = type_tag(kind)
+    if startswith(kind, "obj(")
+        class_name = kind[4 .. count(kind) - 2]
+        class = resolve_class_symbol(state, moduleid, class_name)
+        if class == "0"
+            fail(line, "unknown parameter object " + class_name)
+        tag = type_tag("obj")
+    return "    .quad " + constant_text(state, escape_source(name)) + ", " + tag + ", " + class + "\n"
 
 function method_symbol(str, num) as (owner, slot)
     return owner + "_method" + tostr(slot)
@@ -656,11 +674,11 @@ function emit_class_descriptor(vec, num, num) as (state, moduleid, slot)
     symbol = class_symbol(moduleid, slot)
     fields = declaration[4]
     methods = declaration[5]
-    code = symbol + ": .quad " + parent_symbol(state, moduleid, declaration) + ", " + constant_text(state, declaration[2])
+    code = symbol + ": .quad " + parent_symbol(state, moduleid, declaration) + ", " + constant_text(state, escape_source(declaration[2]))
     code += ", " + tostr(count(fields)) + ", " + symbol + "_fields, " + tostr(count(methods)) + ", " + symbol + "_methods\n"
     code += symbol + "_fields:\n"
     for field in fields
-        code += "    .quad " + constant_text(state, field[0]) + ", " + type_tag(field[1]) + ", " + flag(field[2]) + "\n"
+        code += "    .quad " + constant_text(state, escape_source(field[0])) + ", " + type_tag(field[1]) + ", " + flag(field[2]) + "\n"
     code += symbol + "_methods:\n"
     for i in [0 .. count(methods) - 1]
         method = methods[i]
@@ -670,13 +688,13 @@ function emit_class_descriptor(vec, num, num) as (state, moduleid, slot)
             role = "1"
         if startswith(method[2], "~")
             role = "2"
-        code += "    .quad " + constant_text(state, method[2]) + ", " + method_label + ", " + tostr(count(method[3])) + ", " + method_label + "_params"
+        code += "    .quad " + constant_text(state, escape_source(method[2])) + ", " + method_label + ", " + tostr(count(method[3])) + ", " + method_label + "_params"
         code += ", " + flag(method[6]) + ", " + flag(method[8]) + ", " + role + "\n"
     for i in [0 .. count(methods) - 1]
         method = methods[i]
         code += method_symbol(symbol, i) + "_params:\n"
         for j in [0 .. count(method[3]) - 1]
-            code += "    .quad " + constant_text(state, method[3][j]) + ", " + type_tag(method[5][j]) + "\n"
+            code += parameter_descriptor(state, moduleid, method[3][j], method[5][j], method[1])
     return code
 
 function diagnostic_path(str, str) as (path, entry_directory)
@@ -742,6 +760,7 @@ function compile_program(vec, str, bool) as (modules, destination, windows)
             code += global_symbol(moduleid, slot) + ": .zero 16\n"
     checkio(appendfile(destination, code + emit_descriptors(state, windows)))
     for moduleid in [0 .. count(modules) - 1]
+        diagnostic_source(modules[moduleid][0], modules[moduleid][5])
         body = modules[moduleid][1]
         for slot in [0 .. count(body) - 1]
             if body[slot][0] == "object"

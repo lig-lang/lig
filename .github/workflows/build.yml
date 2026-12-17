@@ -80,7 +80,7 @@ jobs:
               return n
           fib(0) = 42
           function neg(num) as (n)
-              return -n
+              return - n
           scores[0] = 4
           print(sort(scores, "key": neg))
           print(add("y": 3, "x": 2))

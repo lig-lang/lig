@@ -436,7 +436,9 @@ impl Vm {
                 let value = self.literal(&value).map_err(|e| self.at(module, line, e))?;
                 let slot = self.names.slot(&name).expect("registered function");
                 let overloads = self.modules[module].overloads(slot);
-                if !overloads.iter().any(|(f, _)| matches_args(f, &args)) {
+                if !overloads.iter().any(|(f, _)| f.types.len() == args.len()
+                    && f.types.iter().zip(&args).all(|(kind, value)| self.parameter_rank(module, kind, value).is_some()))
+                {
                     return Err(self.at(module, line, format!("no matching function signature for {name}")));
                 }
                 let entries = self.modules[module].special.entry(slot).or_default();
@@ -467,6 +469,13 @@ impl Vm {
     }
 
     fn check_function_names(&self, module: ModuleId, function: &Function) -> Result<()> {
+        for kind in &function.types {
+            if let Some(name) = syntax::object_type(kind) {
+                if self.resolve_class(module, name).is_none() {
+                    return Err(self.at(module, function.line, format!("unknown parameter object {name}")));
+                }
+            }
+        }
         for name in &function.params {
             self.check_variable_name(module, name)
                 .map_err(|err| self.at(module, function.line, err))?;
@@ -501,14 +510,69 @@ impl Vm {
             .map(|i| (module, i))
     }
 
+    fn resolve_class(&self, module: ModuleId, name: &str) -> Option<ClassId> {
+        self.class_local(module, name, false).or_else(|| {
+            let dependency = self.modules[module].imported_from(self.names.slot(name)?)?;
+            self.class_local(dependency, name, true)
+        })
+    }
+
     fn parent(&self, id: ClassId) -> Result<Option<ClassId>> {
         let Some(name) = &self.class(id).parent else { return Ok(None); };
-        self.class_local(id.0, name, false)
-            .or_else(|| {
-                let module = self.modules[id.0].imported_from(self.names.slot(name)?)?;
-                self.class_local(module, name, true)
-            })
-            .map(Some).ok_or_else(|| format!("unknown parent object {name}"))
+        self.resolve_class(id.0, name).map(Some).ok_or_else(|| format!("unknown parent object {name}"))
+    }
+
+    fn parameter_rank(&self, module: ModuleId, kind: &str, value: &Value) -> Option<usize> {
+        if let Some(name) = syntax::object_type(kind) {
+            let Value::Obj(instance) = value else { return None; };
+            let expected = self.resolve_class(module, name)?;
+            let mut class = self.objects[*instance].class;
+            let mut distance = 0;
+            loop {
+                if class == expected { return Some(distance); }
+                class = self.parent(class).ok().flatten()?;
+                distance += 1;
+            }
+        }
+        (kind == value.kind()).then_some(if kind == "obj" { usize::MAX } else { 0 })
+    }
+
+    fn same_signature(&self, left_module: ModuleId, left: &Function, right_module: ModuleId, right: &Function) -> bool {
+        left.types.len() == right.types.len() && left.types.iter().zip(&right.types).all(|(a, b)| {
+            match (syntax::object_type(a), syntax::object_type(b)) {
+                (Some(a), Some(b)) => self.resolve_class(left_module, a)
+                    .is_some_and(|class| self.resolve_class(right_module, b) == Some(class)),
+                (None, None) => a == b,
+                _ => false,
+            }
+        })
+    }
+
+    fn select<'a>(
+        &self, module: ModuleId, functions: impl Iterator<Item = &'a Rc<Function>>, args: &Entries,
+    ) -> Result<Option<(Rc<Function>, Vec<Value>)>> {
+        let mut candidates: Vec<(&Rc<Function>, Vec<Value>, Vec<usize>)> = Vec::new();
+        for function in functions {
+            let Some((values, ranks)) = self.bind(module, function, args) else { continue; };
+            if candidates.iter().any(|(_, _, other)| dominates(other, &ranks)) { continue; }
+            candidates.retain(|(_, _, other)| !dominates(&ranks, other));
+            candidates.push((function, values, ranks));
+        }
+        if candidates.len() > 1 { return Err("ambiguous overload".into()); }
+        Ok(candidates.pop().map(|(function, values, _)| (function.clone(), values)))
+    }
+
+    fn bind(&self, module: ModuleId, function: &Function, args: &Entries) -> Option<(Vec<Value>, Vec<usize>)> {
+        if function.types.len() != args.len() { return None; }
+        let mut values = vec![None; args.len()];
+        let mut ranks = Vec::with_capacity(args.len());
+        for (index, (name, value)) in args.iter().enumerate() {
+            let slot = if let Some(name) = name { function.params.iter().position(|p| p == name)? } else { index };
+            if values[slot].is_some() { return None; }
+            ranks.push(self.parameter_rank(module, &function.types[slot], value)?);
+            values[slot] = Some(value.clone());
+        }
+        Some((values.into_iter().collect::<Option<Vec<_>>>()?, ranks))
     }
 
     fn validate_class(&mut self, id: ClassId, pending: &mut HashSet<ClassId>) -> Result<()> {
@@ -538,7 +602,7 @@ impl Vm {
             let mut base = parent;
             let mut inherited = false;
             while let Some(ancestor) = base {
-                if self.class(ancestor).methods.iter().any(|m| m.name == f.name && m.types == f.types &&
+                if self.class(ancestor).methods.iter().any(|m| m.name == f.name && self.same_signature(ancestor.0, m, id.0, f) &&
                     m.name != self.class(ancestor).name) {
                     inherited = true;
                     break;
@@ -704,10 +768,10 @@ impl Vm {
     fn find_method(&self, mut class: ClassId, name: &str, args: &Entries) -> Result<Option<(ClassId, Rc<Function>, Vec<Value>)>> {
         loop {
             let definition = self.class(class);
-            for f in definition.methods.iter().filter(|f| f.name == name && f.name != definition.name && !f.name.starts_with('~')) {
-                if let Some(values) = bind(f, args) {
-                    return Ok(Some((class, f.clone(), values)));
-                }
+            let methods = definition.methods.iter()
+                .filter(|f| f.name == name && f.name != definition.name && !f.name.starts_with('~'));
+            if let Some((f, values)) = self.select(class.0, methods, args)? {
+                return Ok(Some((class, f, values)));
             }
             let Some(parent) = self.parent(class)? else { return Ok(None); };
             class = parent;
@@ -1004,11 +1068,12 @@ impl Vm {
         if let Some(slot) = slot {
             let sources = std::iter::once((module, false))
                 .chain(self.modules[module].imported_from(slot).map(|dep| (dep, true)));
+            let entries = args.into_iter().map(|value| (None, value)).collect();
             for (source, exported_only) in sources {
-                if let Some((f, _)) = self.modules[source].overloads(slot).iter()
-                    .find(|(f, export)| (!exported_only || *export) && matches_args(f, &args))
-                {
-                    return self.invoke(source, f.clone(), args, None);
+                let functions = self.modules[source].overloads(slot).iter()
+                    .filter(|(_, export)| !exported_only || *export).map(|(f, _)| f);
+                if let Some((f, values)) = self.select(source, functions, &entries)? {
+                    return self.invoke(source, f, values, None);
                 }
             }
         }
@@ -1056,16 +1121,16 @@ impl Vm {
                 let imported = if exported_only { None } else { self.modules[module].imported_from(slot) };
                 let sources = std::iter::once((module, exported_only)).chain(imported.map(|dep| (dep, true)));
                 for (source, exported_only) in sources {
-                    for (f, exported) in self.modules[source].overloads(slot) {
-                        if exported_only && !exported { continue; }
-                        let Some(values) = bind(f, &args) else { continue; };
+                    let functions = self.modules[source].overloads(slot).iter()
+                        .filter(|(_, export)| !exported_only || *export).map(|(f, _)| f);
+                    if let Some((f, values)) = self.select(source, functions, &args)? {
                         if !named {
                             if let Some(value) = self.modules[source].special.get(&slot)
                                 .and_then(|defs| defs.iter().find(|(key, _)| same_args(key, &values)).map(|(_, v)| v.clone())) {
                                 return Ok(value);
                             }
                         }
-                        return self.invoke(source, f.clone(), values, None);
+                        return self.invoke(source, f, values, None);
                     }
                 }
                 Err(format!("no matching function {}", self.names.text(slot)))
@@ -1076,14 +1141,12 @@ impl Vm {
                 let mut has_constructor = false;
                 while let Some(owner) = id {
                     let definition = self.class(owner);
-                    for f in definition.methods.iter().filter(|f| f.name == definition.name) {
-                        has_constructor = true;
-                        if let Some(values) = bind(f, &args) {
-                            constructor = Some((owner, f.clone(), values));
-                            break;
-                        }
+                    let mut methods = definition.methods.iter().filter(|f| f.name == definition.name).peekable();
+                    has_constructor |= methods.peek().is_some();
+                    if let Some((f, values)) = self.select(owner.0, methods, &args)? {
+                        constructor = Some((owner, f, values));
+                        break;
                     }
-                    if constructor.is_some() { break; }
                     id = self.parent(owner)?;
                 }
                 if constructor.is_none() && (has_constructor || !args.is_empty()) { return Err("no matching constructor".into()); }
@@ -1264,23 +1327,9 @@ fn slice_range(first: i64, last: i64, length: usize) -> Result<std::ops::Range<u
     Ok(normalize_index(first, length)?..normalize_index(last, length)? + 1)
 }
 
-fn bind(function: &Function, args: &Entries) -> Option<Vec<Value>> {
-    if function.types.len() != args.len() { return None; }
-    if args.iter().all(|(name, _)| name.is_none()) {
-        return function.types.iter().zip(args)
-            .map(|(kind, (_, value))| (kind == value.kind()).then(|| value.clone())).collect();
-    }
-    let mut values = vec![None; args.len()];
-    for (index, (name, value)) in args.iter().enumerate() {
-        let slot = if let Some(name) = name { function.params.iter().position(|p| p == name)? } else { index };
-        if values[slot].is_some() || function.types[slot] != value.kind() { return None; }
-        values[slot] = Some(value.clone());
-    }
-    values.into_iter().collect()
-}
-
-fn matches_args(function: &Function, args: &[Value]) -> bool {
-    function.types.len() == args.len() && function.types.iter().zip(args).all(|(kind, value)| kind == value.kind())
+fn dominates(left: &[usize], right: &[usize]) -> bool {
+    left.iter().zip(right).all(|(a, b)| a <= b)
+        && left.iter().zip(right).any(|(a, b)| a < b)
 }
 
 fn same_args(a: &[Value], b: &[Value]) -> bool {
