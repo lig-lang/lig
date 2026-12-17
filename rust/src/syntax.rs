@@ -144,7 +144,7 @@ pub fn lex(source: &str) -> Result<Vec<Line>> {
             }
             let tail_start = (word(tokens.first()) == Some("else") && !c.is_whitespace())
                 .then(|| line.chars().count() - chars.clone().count() - 1);
-            let result = if c.is_whitespace() {
+            let result: Result<Token> = if c.is_whitespace() {
                 continue;
             } else if c == '"' {
                 let mut value = String::new();
