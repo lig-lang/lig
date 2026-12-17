@@ -625,6 +625,9 @@ impl Parser<'_> {
             Some("for") if !export => {
                 c.pos += 1;
                 let name = c.name()?;
+                if self.ops.precedence(&name).is_some() || self.ops.prefix.contains(&name) || self.ops.postfix.contains(&name) {
+                    return Err(format!("{name:?} is reserved by another definition").into());
+                }
                 c.expect("in")?;
                 let values = c.expr(0)?;
                 c.end()?;
