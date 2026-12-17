@@ -90,13 +90,18 @@ fn plain_field_segment(name: &str) -> bool {
         && name.chars().all(|c| c.is_ascii_alphanumeric() || "_?!".contains(c))
 }
 
-fn bare_name(token: &str) -> bool {
+fn operator_name(token: &str) -> bool {
     !token.is_empty() && !matches!(token,
         "(" | ")" | "[" | "]" | "{" | "}" | "," | ":" | "." | ".." | "..." |
         "=" | "+=" | "-=" | "*=" | "/=" | "@" | "@override" |
         "if" | "elif" | "else" | "for" | "in" | "loop" | "return" | "import" |
         "export" | "object" | "from" | "public" | "private" | "function" |
         "operator" | "comparison" | "as" | "true" | "false" | "not" | "and" | "or")
+}
+
+fn bare_name(token: &str) -> bool {
+    operator_name(token) && !matches!(token,
+        "+" | "-" | "*" | "/" | "%" | "^" | "==" | "!=" | "<" | ">" | "<=" | ">=")
 }
 
 fn atom_tokens(atom: String, tokens: &mut Vec<Token>) -> Result<()> {
@@ -489,7 +494,7 @@ pub fn operator_header(tokens: &[Token]) -> Result<Option<(String, String, bool)
     let mut c = Cursor::new(&tokens[index + 1..], &default_ops);
     let prefix = !c.at("(");
     if !prefix { c.types()?; }
-    let name = c.peek().filter(|name| bare_name(name)).ok_or("expected an operator name")?.to_string();
+    let name = c.peek().filter(|name| operator_name(name)).ok_or("expected an operator name")?.to_string();
     c.pos += 1;
     let style = if kind == Some("comparison") { "comparison" }
         else if prefix { "prefix" } else if c.at("(") { "infix" } else { "postfix" };

@@ -123,7 +123,7 @@ function number_token(str) as (token)
         return false
     return cantonum(token) or number_spelling(token)
 
-export function identifier(str) as (name)
+function operator_name(str) as (name)
     if name == "" or startswith(name, "\u{0}") or number_token(name) or delimiter(name)
         return false
     reserved = [".", "..", "...", "=", "+=", "-=", "*=", "/=", "@", "@override", "if", "elif", "else", "for", "in", "loop", "return", "import", "export", "object", "from", "public", "private", "function", "operator", "comparison", "as", "true", "false", "not", "and", "or"]
@@ -131,6 +131,9 @@ export function identifier(str) as (name)
         if name == spelling
             return false
     return true
+
+export function identifier(str) as (name)
+    return operator_name(name) and not contains(" + - * / % ^ == != < > <= >= ", " " + name + " ")
 
 function hex_value(str) as (character)
     lowerdigits = "0123456789abcdef"
@@ -527,7 +530,7 @@ function operator_header(vec, str) as (cursor, keyword)
             fail(cursor[2], "expected one left operand type")
         style = "postfix"
     name = take(cursor)
-    if not identifier(name)
+    if not operator_name(name)
         fail(cursor[2], "expected an operator name")
     if peek(cursor) == "("
         types_after = type_list(cursor)

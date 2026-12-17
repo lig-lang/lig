@@ -790,5 +790,11 @@
     "status": 1,
     "out": "",
     "diagnostic": "invalid number"
+  },
+  {
+    "name": "a built-in operator cannot be a variable name",
+    "source": "operators/builtin-operator-as-name.lig",
+    "status": 1,
+    "out": ""
   }
 ]
