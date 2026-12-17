@@ -796,5 +796,21 @@
     "source": "operators/builtin-operator-as-name.lig",
     "status": 1,
     "out": ""
+  },
+  {
+    "name": "fullwidth-indent cannot silently end an indented block",
+    "source": "control-flow/fullwidth-indent.lig",
+    "status": 1,
+    "out": "",
+    "diagnostic": "indentation must use ASCII spaces or tabs",
+    "errorPattern": "\\(line 3\\)"
+  },
+  {
+    "name": "nbsp-indent cannot silently end an indented block",
+    "source": "control-flow/nbsp-indent.lig",
+    "status": 1,
+    "out": "",
+    "diagnostic": "indentation must use ASCII spaces or tabs",
+    "errorPattern": "\\(line 3\\)"
   }
 ]

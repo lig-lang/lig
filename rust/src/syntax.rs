@@ -153,6 +153,9 @@ pub fn lex(source: &str) -> Result<Vec<Line>> {
         while matches!(chars.peek(), Some(' ' | '\t')) {
             indent += if chars.next() == Some('\t') { 4 } else { 1 };
         }
+        if comment.is_none() && chars.peek().is_some_and(|c| c.is_whitespace()) {
+            return Err(format!("indentation must use ASCII spaces or tabs (line {})", row + 1));
+        }
         let mut tokens = Vec::new();
         let mut else_tail: Option<(usize, usize)> = None;
         while let Some(c) = chars.next() {

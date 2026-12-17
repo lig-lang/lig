@@ -281,6 +281,8 @@ function sourcelines(str) as (source)
             else
                 indent += 1
             i += 1
+        if comment[0] == 0 and i < count(text) and whitespace(text[i])
+            fail(number, "indentation must use ASCII spaces or tabs")
         else_tail = [0, 0]
         tokens = tokenize(text, number, comment, else_tail)
         if count(tokens) > 0
