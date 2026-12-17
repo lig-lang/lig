@@ -81,10 +81,47 @@ function whitespace(str) as (c)
 function delimiter(str) as (c)
     return c != "" and contains("()[]{},:\"", c)
 
+function digits_spelling(str, str) as (text, alphabet)
+    previous_digit = false
+    for c in text
+        if contains(alphabet, c)
+            previous_digit = true
+        elif c == "_" and previous_digit
+            previous_digit = false
+        else
+            return false
+    return previous_digit
+
+function number_spelling(str) as (token)
+    if count(token) > 2
+        start = token[0 .. 1]
+        if start == "0x" or start == "0X"
+            return digits_spelling(token[2 .. count(token) - 1], "0123456789abcdefABCDEF")
+        if start == "0b"
+            return digits_spelling(token[2 .. count(token) - 1], "01")
+        if start == "0o"
+            return digits_spelling(token[2 .. count(token) - 1], "01234567")
+    pieces = split(replace(token, "E", "e"), "e")
+    if count(pieces) > 2
+        return false
+    if count(pieces) == 2
+        exponent = pieces[1]
+        if count(exponent) > 0 and (exponent[0] == "+" or exponent[0] == "-")
+            exponent = exponent[1 .. count(exponent) - 1]
+        if not digits_spelling(exponent, "0123456789")
+            return false
+    mantissa = split(pieces[0], ".")
+    if count(mantissa) > 2
+        return false
+    for part in mantissa
+        if not digits_spelling(part, "0123456789")
+            return false
+    return true
+
 function number_token(str) as (token)
     if token == "" or not digit(token[0])
         return false
-    return cantonum(token) or cantonum("-" + token)
+    return cantonum(token) or number_spelling(token)
 
 export function identifier(str) as (name)
     if name == "" or startswith(name, "\u{0}") or number_token(name) or delimiter(name)

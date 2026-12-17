@@ -27,6 +27,10 @@ pub fn word(token: Option<&Token>) -> Option<&str> {
 }
 
 pub fn number(s: &str) -> Result<Token> {
+    number_literal(s)?.ok_or_else(|| format!("invalid number {s:?}"))
+}
+
+fn number_literal(s: &str) -> Result<Option<Token>> {
     fn valid_digits(s: &str, radix: u32) -> bool {
         let is_digit = |c: char| c.is_ascii() && c.is_digit(radix);
         let mut previous = false;
@@ -52,9 +56,9 @@ pub fn number(s: &str) -> Result<Token> {
     if let Some((radix, digits)) = [("0x", 16), ("0X", 16), ("0b", 2), ("0o", 8)]
         .iter().find_map(|(prefix, radix)| unsigned.strip_prefix(*prefix).map(|d| (*radix, d)))
     {
-        if !valid_digits(digits, radix) { return Err(invalid()); }
+        if !valid_digits(digits, radix) { return Ok(None); }
         let n = i128::from_str_radix(&digits.replace('_', ""), radix).map_err(|_| invalid())?;
-        return i64::try_from(n * sign).map(Token::Int).map_err(|_| invalid());
+        return i64::try_from(n * sign).map(|n| Some(Token::Int(n))).map_err(|_| invalid());
     }
     let (mantissa, exponent) = match unsigned.split_once(['e', 'E']) {
         Some((m, e)) => (m, Some(e.strip_prefix(['+', '-']).unwrap_or(e))),
@@ -66,13 +70,13 @@ pub fn number(s: &str) -> Result<Token> {
     } else {
         valid_digits(mantissa, 10)
     };
-    if !valid_mantissa || exponent.is_some_and(|e| !valid_digits(e, 10)) { return Err(invalid()); }
+    if !valid_mantissa || exponent.is_some_and(|e| !valid_digits(e, 10)) { return Ok(None); }
     let clean = s.replace('_', "");
     if fraction.is_some() || exponent.is_some() {
         let n: f64 = clean.parse().map_err(|_| invalid())?;
-        if n.is_finite() { return Ok(Token::Real(if n == 0.0 { 0.0 } else { n })); }
+        if n.is_finite() { return Ok(Some(Token::Real(if n == 0.0 { 0.0 } else { n }))); }
     } else if let Ok(n) = clean.parse() {
-        return Ok(Token::Int(n));
+        return Ok(Some(Token::Int(n)));
     }
     Err(invalid())
 }
@@ -95,13 +99,18 @@ fn bare_name(token: &str) -> bool {
         "operator" | "comparison" | "as" | "true" | "false" | "not" | "and" | "or")
 }
 
-fn atom_tokens(atom: String, tokens: &mut Vec<Token>) {
+fn atom_tokens(atom: String, tokens: &mut Vec<Token>) -> Result<()> {
     let unsigned = atom.strip_prefix(['+', '-']).unwrap_or(&atom);
-    if let Some(number_token) = unsigned.starts_with(|c: char| c.is_ascii_digit()).then(||
-        number(unsigned).ok().or_else(|| {
-            (number(&format!("-{unsigned}")) == Ok(Token::Int(i64::MIN))).then_some(Token::MinimumMagnitude)
-        })
-    ).flatten() {
+    let numeric = if unsigned.starts_with(|c: char| c.is_ascii_digit()) {
+        match number_literal(unsigned) {
+            Err(_) if number(&format!("-{unsigned}")) == Ok(Token::Int(i64::MIN)) =>
+                Some(Token::MinimumMagnitude),
+            result => result?,
+        }
+    } else {
+        None
+    };
+    if let Some(number_token) = numeric {
         if unsigned.len() != atom.len() {
             tokens.push(Token::Word(atom[..1].into()));
         }
@@ -119,6 +128,7 @@ fn atom_tokens(atom: String, tokens: &mut Vec<Token>) {
     } else {
         tokens.push(Token::Word(atom));
     }
+    Ok(())
 }
 
 pub fn lex(source: &str) -> Result<Vec<Line>> {
@@ -194,7 +204,7 @@ pub fn lex(source: &str) -> Result<Vec<Line>> {
                     }
                     atom.push(chars.next().unwrap());
                 }
-                atom_tokens(atom, &mut tokens);
+                atom_tokens(atom, &mut tokens).map_err(|err| format!("{err} (line {})", row + 1))?;
                 if let Some(start) = tail_start {
                     let end = line.chars().count() - chars.clone().count();
                     else_tail = Some((else_tail.map_or(start, |(first, _)| first), end));

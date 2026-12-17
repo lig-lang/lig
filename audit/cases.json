@@ -783,5 +783,12 @@
     "status": 1,
     "out": "",
     "diagnostic": "ambiguous overload"
+  },
+  {
+    "name": "out-of-range numbers remain numeric errors",
+    "source": "copies-and-values/oversized-number.lig",
+    "status": 1,
+    "out": "",
+    "diagnostic": "invalid number"
   }
 ]
