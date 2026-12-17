@@ -85,11 +85,6 @@ fn delimiter(c: char) -> bool {
     "()[]{},:\"".contains(c)
 }
 
-fn plain_field_segment(name: &str) -> bool {
-    name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-        && name.chars().all(|c| c.is_ascii_alphanumeric() || "_?!".contains(c))
-}
-
 fn operator_name(token: &str) -> bool {
     !token.is_empty() && !matches!(token,
         "(" | ")" | "[" | "]" | "{" | "}" | "," | ":" | "." | ".." | "..." |
@@ -104,34 +99,46 @@ fn bare_name(token: &str) -> bool {
         "+" | "-" | "*" | "/" | "%" | "^" | "==" | "!=" | "<" | ">" | "<=" | ">=")
 }
 
-fn atom_tokens(atom: String, tokens: &mut Vec<Token>) -> Result<()> {
-    let unsigned = atom.strip_prefix(['+', '-']).unwrap_or(&atom);
-    let numeric = if unsigned.starts_with(|c: char| c.is_ascii_digit()) {
-        match number_literal(unsigned) {
-            Err(_) if number(&format!("-{unsigned}")) == Ok(Token::Int(i64::MIN)) =>
-                Some(Token::MinimumMagnitude),
-            result => result?,
-        }
-    } else {
-        None
+fn append_number(atom: &str, tokens: &mut Vec<Token>) -> Result<bool> {
+    let unsigned = atom.strip_prefix(['+', '-']).unwrap_or(atom);
+    if !unsigned.starts_with(|c: char| c.is_ascii_digit()) {
+        return Ok(false);
+    }
+    let numeric = match number_literal(unsigned) {
+        Err(_) if number(&format!("-{unsigned}")) == Ok(Token::Int(i64::MIN)) =>
+            Some(Token::MinimumMagnitude),
+        result => result?,
     };
-    if let Some(number_token) = numeric {
-        if unsigned.len() != atom.len() {
-            tokens.push(Token::Word(atom[..1].into()));
-        }
-        tokens.push(number_token);
-    } else if atom.contains('.') && atom.strip_prefix('.').unwrap_or(&atom)
-        .split('.').all(plain_field_segment)
+    let Some(numeric) = numeric else { return Ok(false); };
+    if unsigned.len() != atom.len() {
+        tokens.push(Token::Word(atom[..1].into()));
+    }
+    tokens.push(numeric);
+    Ok(true)
+}
+
+fn append_word(word: &str, tokens: &mut Vec<Token>) -> Result<()> {
+    if !word.is_empty() && !append_number(word, tokens)? {
+        tokens.push(Token::Word(word.into()));
+    }
+    Ok(())
+}
+
+fn atom_tokens(atom: &str, tokens: &mut Vec<Token>) -> Result<()> {
+    let mut parts = atom.split('.');
+    let first = parts.next().unwrap_or_default();
+    // Only the dot inside a number belongs to its token. Remaining dots are field separators.
+    if let Some(second) = parts.clone().next()
+        && first.strip_prefix(['+', '-']).unwrap_or(first).starts_with(|c: char| c.is_ascii_digit())
+        && append_number(&format!("{first}.{second}"), tokens)?
     {
-        if atom.starts_with('.') {
-            tokens.push(Token::Word(".".into()));
-        }
-        for (i, member) in atom.trim_start_matches('.').split('.').enumerate() {
-            if i > 0 { tokens.push(Token::Word(".".into())); }
-            tokens.push(Token::Word(member.into()));
-        }
+        parts.next();
     } else {
-        tokens.push(Token::Word(atom));
+        append_word(first, tokens)?;
+    }
+    for part in parts {
+        tokens.push(Token::Word(".".into()));
+        append_word(part, tokens)?;
     }
     Ok(())
 }
@@ -209,7 +216,7 @@ pub fn lex(source: &str) -> Result<Vec<Line>> {
                     }
                     atom.push(chars.next().unwrap());
                 }
-                atom_tokens(atom, &mut tokens).map_err(|err| format!("{err} (line {})", row + 1))?;
+                atom_tokens(&atom, &mut tokens).map_err(|err| format!("{err} (line {})", row + 1))?;
                 if let Some(start) = tail_start {
                     let end = line.chars().count() - chars.clone().count();
                     else_tail = Some((else_tail.map_or(start, |(first, _)| first), end));

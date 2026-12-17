@@ -3,6 +3,9 @@ object Vector {
         function Vector(num) as (initial)
             x = initial
         num x
+        num z
+        num z^2
+        num 座標
 }
 
 object Vector3D from Vector {
@@ -33,9 +36,12 @@ s = Vector3D(7)
 t = Vector(2)
 |s2|^2 = s.x ^ 2
 s.z^2 = 42
+s.z = 3
+s.座標 = 1.25
 a+b = 10
 猫 = 8
-print([|s2|^2, s.z^2, a+b, 猫])
+print([|s2|^2, (s).z^2, s.z ^ 2, s.座標, a+b, 猫])
+print([1.25, 1.25e-2, -1.25, "a.b"])
 print(describe(s))
 print(describe(t))
 print(pair("right": t, "left": s))

@@ -775,7 +775,7 @@
   {
     "name": "Unicode operators and inherited object parameter types",
     "source": "objects/specific-operator-types.lig",
-    "out": "[49, 42, 10, 8]\n3D\nvector\nboth\n5\n-5\ntrue\n"
+    "out": "[49, 42, 9, 1.25, 10, 8]\n[1.25, 0.0125, -1.25, \"a.b\"]\n3D\nvector\nboth\n5\n-5\ntrue\n"
   },
   {
     "name": "incomparable object overloads are ambiguous",

@@ -64,17 +64,6 @@ export function fail_conflict(num, num, str) as (first, last, reason)
 function digit(str) as (c)
     return c != "" and contains("0123456789", c)
 
-function letter(str) as (c)
-    return c != "" and contains("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_", c)
-
-function plain_field_segment(str) as (name)
-    if name == "" or not letter(name[0])
-        return false
-    for c in name
-        if not letter(c) and not digit(c) and not contains("?!", c)
-            return false
-    return true
-
 function whitespace(str) as (c)
     return c != "" and contains(" \t\r\u{b}\u{c}\u{85}\u{a0}\u{1680}\u{2000}\u{2001}\u{2002}\u{2003}\u{2004}\u{2005}\u{2006}\u{2007}\u{2008}\u{2009}\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}", c)
 
@@ -200,27 +189,34 @@ function atom_end(str, num) as (text, first)
         i += 1
     return i
 
-function append_atom(vec, str) as (tokens, text)
+function unsigned_token(str) as (text)
     if count(text) > 1 and (text[0] == "+" or text[0] == "-")
-        unsigned = text[1 .. count(text) - 1]
-        if number_token(unsigned)
-            return append(append(tokens, text[0]), unsigned)
-    if contains(text, ".")
-        parts = split(text, ".")
-        start = 0
-        if parts[0] == ""
-            start = 1
-        fields = true
-        for i in [start .. count(parts) - 1]
-            if not plain_field_segment(parts[i])
-                fields = false
-        if fields
-            for i in [start .. count(parts) - 1]
-                if i > 0
-                    tokens = append(tokens, ".")
-                tokens = append(tokens, parts[i])
-            return tokens
+        return text[1 .. count(text) - 1]
+    return text
+
+function append_word(vec, str) as (tokens, text)
+    if text == ""
+        return tokens
+    unsigned = unsigned_token(text)
+    if unsigned != text and number_token(unsigned)
+        return append(append(tokens, text[0]), unsigned)
     return append(tokens, text)
+
+function append_atom(vec, str) as (tokens, text)
+    if not contains(text, ".")
+        return append_word(tokens, text)
+    parts = split(text, ".")
+    first = parts[0]
+    next_part = 1
+    if count(parts) > 1
+        decimal = first + "." + parts[1]
+        if number_token(unsigned_token(decimal))
+            first = decimal
+            next_part = 2
+    tokens = append_word(tokens, first)
+    for i in [next_part .. count(parts) - 1]
+        tokens = append_word(append(tokens, "."), parts[i])
+    return tokens
 
 function tokenize(str, num, vec, vec) as (text, line, comment, else_tail)
     tokens = []
