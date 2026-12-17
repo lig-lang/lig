@@ -160,13 +160,13 @@ function atom_end(str, num) as (text, first)
         i += 1
     return i
 
-function append_atom(vec, str) as (tokens, atom)
-    if count(atom) > 1 and (atom[0] == "+" or atom[0] == "-")
-        unsigned = atom[1 .. count(atom) - 1]
+function append_atom(vec, str) as (tokens, text)
+    if count(text) > 1 and (text[0] == "+" or text[0] == "-")
+        unsigned = text[1 .. count(text) - 1]
         if number_token(unsigned)
-            return append(append(tokens, atom[0]), unsigned)
-    if contains(atom, ".")
-        parts = split(atom, ".")
+            return append(append(tokens, text[0]), unsigned)
+    if contains(text, ".")
+        parts = split(text, ".")
         start = 0
         if parts[0] == ""
             start = 1
@@ -180,7 +180,7 @@ function append_atom(vec, str) as (tokens, atom)
                     tokens = append(tokens, ".")
                 tokens = append(tokens, parts[i])
             return tokens
-    return append(tokens, atom)
+    return append(tokens, text)
 
 function tokenize(str, num, vec, vec) as (text, line, comment, else_tail)
     tokens = []
