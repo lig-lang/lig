@@ -771,5 +771,17 @@
     "out": "",
     "status": 1,
     "errorPattern": "(?m)^Error: return outside a function\\n\\(line 1\\) return 1\\n {9}\\^{8}\\n\\([^\\n]*main\\.lig\\)$"
+  },
+  {
+    "name": "Unicode operators and inherited object parameter types",
+    "source": "objects/specific-operator-types.lig",
+    "out": "[49, 42, 10, 8]\n3D\nvector\nboth\n5\n-5\ntrue\n"
+  },
+  {
+    "name": "incomparable object overloads are ambiguous",
+    "source": "objects/ambiguous-overload.lig",
+    "status": 1,
+    "out": "",
+    "diagnostic": "ambiguous overload"
   }
 ]

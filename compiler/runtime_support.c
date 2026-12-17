@@ -52,6 +52,7 @@ typedef Value (LIG_ABI *OptionBuiltin)(const Vector *args, size_t positional, co
 typedef struct {
     const Text *name;
     uint64_t tag;
+    const Class *object_type;
 } Parameter;
 
 typedef struct {
@@ -124,7 +125,7 @@ static Object *objects;
 _Static_assert(sizeof(Class) == 48 && sizeof(Field) == 24 && sizeof(Method) == 56, "assembly object layout");
 
 _Static_assert(offsetof(Callable, signatures) == 56, "assembly callable layout");
-_Static_assert(sizeof(Signature) == 32 && sizeof(Parameter) == 16, "assembly signature layout");
+_Static_assert(sizeof(Signature) == 32 && sizeof(Parameter) == 24, "assembly signature layout");
 
 _Static_assert(sizeof(Value) == 16, "assembly value layout");
 _Static_assert(offsetof(Vector, items) == 8, "assembly vector layout");
@@ -986,7 +987,21 @@ static int matches_parameter(uint64_t expected, Value value) {
     return value.tag == expected || (expected == INTEGER && value.tag == REAL);
 }
 
-static int bind_arguments(size_t arity, const Parameter *parameters, const Vector *args, Value *bound) {
+static size_t parameter_rank(const Parameter *parameter, Value value) {
+    if (!matches_parameter(parameter->tag, value))
+        return SIZE_MAX;
+    if (!parameter->object_type)
+        return parameter->tag == OBJECT ? SIZE_MAX - 1 : 0;
+    const Object *object = (const Object *)value.payload;
+    size_t distance = 0;
+    for (const Class *type = object->type; type; type = type->parent, ++distance)
+        if (type == parameter->object_type)
+            return distance;
+    return SIZE_MAX;
+}
+
+static int bind_arguments(size_t arity, const Parameter *parameters, const Vector *args,
+                          Value *bound, size_t *ranks) {
     memset(bound, 0, args->length * sizeof(*bound));
     for (size_t i = 0; i < args->length; ++i) {
         size_t slot = i;
@@ -998,12 +1013,89 @@ static int bind_arguments(size_t arity, const Parameter *parameters, const Vecto
                     break;
             }
         }
-        if (slot == arity || bound[slot].tag ||
-            !matches_parameter(parameters[slot].tag, args->items[i]))
+        if (slot == arity || bound[slot].tag)
+            return 0;
+        size_t rank = parameter_rank(&parameters[slot], args->items[i]);
+        if (rank == SIZE_MAX)
             return 0;
         bound[slot] = args->items[i];
+        if (ranks)
+            ranks[i] = rank;
     }
     return 1;
+}
+
+typedef struct Overload {
+    struct Overload *next;
+    size_t index;
+    size_t ranks[];
+} Overload;
+
+static int dominates(const size_t *a, const size_t *b, size_t arity) {
+    int closer = 0;
+    for (size_t i = 0; i < arity; ++i) {
+        if (a[i] > b[i])
+            return 0;
+        closer |= a[i] < b[i];
+    }
+    return closer;
+}
+
+static void consider_overload(Overload **choices, size_t index, const Parameter *parameters,
+                              const Vector *args, Value *bound, size_t *ranks) {
+    if (!bind_arguments(args->length, parameters, args, bound, ranks))
+        return;
+    for (const Overload *match = *choices; match; match = match->next)
+        if (dominates(match->ranks, ranks, args->length))
+            return;
+    for (Overload **link = choices; *link;) {
+        Overload *match = *link;
+        if (dominates(ranks, match->ranks, args->length)) {
+            *link = match->next;
+            free(match);
+        } else {
+            link = &match->next;
+        }
+    }
+    Overload *match = allocate(args->length, sizeof(*ranks), sizeof(*match));
+    match->index = index;
+    memcpy(match->ranks, ranks, args->length * sizeof(*ranks));
+    match->next = *choices;
+    *choices = match;
+}
+
+static size_t take_overload(Overload *choices) {
+    if (!choices)
+        return SIZE_MAX;
+    if (choices->next)
+        fail("ambiguous overload");
+    size_t index = choices->index;
+    free(choices);
+    return index;
+}
+
+static const Signature *select_signature(const Callable *group, const Vector *args, Value *bound) {
+    if (!group->count)
+        return NULL;
+    if (group->count == 1) {
+        const Signature *signature = &group->signatures[0];
+        return signature->arity == args->length &&
+            bind_arguments(signature->arity, signature->parameters, args, bound, NULL) ? signature : NULL;
+    }
+    Overload *choices = NULL;
+    size_t *ranks = allocate(args->length ? args->length : 1, sizeof(*ranks), 0);
+    for (size_t i = 0; i < group->count; ++i) {
+        const Signature *signature = &group->signatures[i];
+        if (signature->arity == args->length)
+            consider_overload(&choices, i, signature->parameters, args, bound, ranks);
+    }
+    free(ranks);
+    size_t index = take_overload(choices);
+    if (index == SIZE_MAX)
+        return NULL;
+    const Signature *signature = &group->signatures[index];
+    bind_arguments(signature->arity, signature->parameters, args, bound, NULL);
+    return signature;
 }
 
 LIG_ABI int lig_native_compare(Value left, Value right, int ordered);
@@ -1028,7 +1120,7 @@ LIG_ABI void lig_native_register_special(const Callable *group, Vector *args, Va
     int matches = 0;
     for (size_t i = 0; i < group->count; ++i) {
         const Signature *signature = &group->signatures[i];
-        if (signature->allows_special && signature->arity == args->length && bind_arguments(signature->arity, signature->parameters, args, bound)) {
+        if (signature->allows_special && signature->arity == args->length && bind_arguments(signature->arity, signature->parameters, args, bound, NULL)) {
             matches = 1;
             break;
         }
@@ -1062,7 +1154,8 @@ static int same_method(const Method *a, const Method *b) {
     if (a->arity != b->arity || !text_matches(a->name, b->name))
         return 0;
     for (size_t i = 0; i < a->arity; ++i)
-        if (a->parameters[i].tag != b->parameters[i].tag)
+        if (a->parameters[i].tag != b->parameters[i].tag ||
+            a->parameters[i].object_type != b->parameters[i].object_type)
             return 0;
     return 1;
 }
@@ -1218,21 +1311,31 @@ static Value call_object(Value target, const Vector *args, const Class *caller) 
     uint64_t role = member ? REGULAR_METHOD : CONSTRUCTOR;
     int has_constructor = 0;
     Value *bound = allocate(args->length ? args->length : 1, sizeof(Value), 0);
-    for (const Class *owner = type; owner; owner = owner->parent)
+    size_t *ranks = allocate(args->length ? args->length : 1, sizeof(*ranks), 0);
+    for (const Class *owner = type; owner; owner = owner->parent) {
+        Overload *choices = NULL;
         for (size_t i = 0; i < owner->method_count; ++i) {
             const Method *method = &owner->methods[i];
             if (method->role != role || (member && !text_matches(member->name, method->name)))
                 continue;
             has_constructor = 1;
-            if (method->arity != args->length || !bind_arguments(method->arity, method->parameters, args, bound))
-                continue;
-            if (member && !method->public && owner != caller)
-                fail("object method is private");
-            Object *object = member ? member->receiver : new_object(type, NULL);
-            Value result = method->body(bound, object);
-            free(bound);
-            return member ? result : (Value){(uintptr_t)object, OBJECT};
+            if (method->arity == args->length)
+                consider_overload(&choices, i, method->parameters, args, bound, ranks);
         }
+        size_t index = take_overload(choices);
+        if (index == SIZE_MAX)
+            continue;
+        const Method *method = &owner->methods[index];
+        if (member && !method->public && owner != caller)
+            fail("object method is private");
+        bind_arguments(method->arity, method->parameters, args, bound, NULL);
+        free(ranks);
+        Object *object = member ? member->receiver : new_object(type, NULL);
+        Value result = method->body(bound, object);
+        free(bound);
+        return member ? result : (Value){(uintptr_t)object, OBJECT};
+    }
+    free(ranks);
     free(bound);
     if (member)
         fail("no matching object method");
@@ -1283,21 +1386,19 @@ static Value call_value(Value target, const Vector *args, int use_special, const
         body = callable->builtin;
     } else {
         bound = allocate(args->length ? args->length : 1, sizeof(Value), 0);
-        for (const Callable *group = callable; group && !body; group = group->fallback)
-            for (size_t i = 0; i < group->count; ++i) {
-                const Signature *signature = &group->signatures[i];
-                if (signature->arity == args->length && bind_arguments(signature->arity, signature->parameters, args, bound)) {
-                    if (use_special && !named && signature->allows_special) {
-                        const SpecialValue *entry = find_special(group, bound, args->length);
-                        if (entry) {
-                            free(bound);
-                            return entry->result;
-                        }
-                    }
-                    body = signature->body;
-                    break;
+        for (const Callable *group = callable; group && !body; group = group->fallback) {
+            const Signature *signature = select_signature(group, args, bound);
+            if (!signature)
+                continue;
+            if (use_special && !named && signature->allows_special) {
+                const SpecialValue *entry = find_special(group, bound, args->length);
+                if (entry) {
+                    free(bound);
+                    return entry->result;
                 }
             }
+            body = signature->body;
+        }
     }
     if (!body)
         fail("no matching function signature");

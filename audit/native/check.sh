@@ -28,12 +28,12 @@ test "$status" -eq 1
 test ! -s "$work/native"
 grep -q 'integer out of range' "$work/error"
 printf 'PASS integer overflow\n'
-printf 'unsupported = @\n' > "$work/unsupported.lig"
+printf 'unsupported = )\n' > "$work/unsupported.lig"
 status=0
 "$root/compiler/build-native.sh" "$lig" "$work/unsupported.lig" "$work/unsupported" > "$work/native" 2> "$work/error" || status=$?
 test "$status" -eq 1
 test ! -e "$work/unsupported"
-grep -q 'unsupported source character' "$work/error"
+grep -q 'expected an expression' "$work/error"
 printf 'PASS unsupported input is rejected\n'
 printf '%s\n' 'print("\u{d800}")' > "$work/invalid-unicode.lig"
 status=0

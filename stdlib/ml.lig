@@ -12,7 +12,7 @@ export function matvec(vec, vec) as (matrix, vector)
 
 export function sigmoid(num) as (x)
     if x >= 0
-        return 1 / (1 + exp(-x))
+        return 1 / (1 + exp(- x))
     e = exp(x)
     return e / (1 + e)
 
