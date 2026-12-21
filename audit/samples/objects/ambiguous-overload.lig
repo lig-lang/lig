@@ -1,10 +1,13 @@
 object Vector {
 }
 
-function choose(obj(Vector), obj) as (left, right)
+object Child from Vector {
+}
+
+function choose(*Vector, *Child) as (left, right)
     return 1
 
-function choose(obj, obj(Vector)) as (left, right)
+function choose(*Child, *Vector) as (left, right)
     return 2
 
-print(choose(Vector(), Vector()))
+print(choose( & Child(), & Child()))

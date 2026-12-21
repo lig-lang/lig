@@ -81,7 +81,7 @@ impl Names {
             Expr::Name(name) => self.symbol(name),
             Expr::Vec(items) => self.entries(items),
             Expr::Get(a, b) | Expr::Range(a, b) => { self.expression(a); self.expression(b); }
-            Expr::Field(base, _) | Expr::Expand(base) => self.expression(base),
+            Expr::Field(base, _) | Expr::Expand(base) | Expr::Address(base) => self.expression(base),
             Expr::Call(base, args) => { self.expression(base); self.entries(args); }
             Expr::Unary(op, operand) => { self.symbol(op); self.expression(operand); }
             Expr::Binary(op, left, right) => {

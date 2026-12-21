@@ -1,5 +1,5 @@
 function diff(num, num) as (x, y)
     return x - y
 print(diff("y": 3, "x": 9))
-print([(1 + 1) .. 4, [9, 10] ...])
+print( & [(1 + 1) .. 4, [9, 10] ...])
 print("abc"[0 .. -1])

@@ -1,0 +1,15 @@
+object Base {
+}
+object Child from Base {
+}
+object Holder {
+    public:
+        *Base item
+        *vec data
+}
+h = & Holder()
+c = & Child()
+h.item = c
+h.data = & [10]
+print(h.item == c)
+print(h.data[0])

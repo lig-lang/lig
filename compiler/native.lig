@@ -1,18 +1,18 @@
 import "frontend.lig"
 import "modules.lig"
 
-function indexof(vec, str) as (items, name)
+function indexof(*vec, str) as (items, name)
     for i in [0 .. count(items) - 1]
         if items[i] == name
             return i
     return -1
 
-function addname(vec, str) as (items, name)
+function addname(*vec, str) as (items, name)
     if indexof(items, name) == -1
-        return append(items, name)
+        return & append(items, name)
     return items
 
-function bindings(vec, vec, bool) as (body, names, scratch)
+function bindings(*vec, *vec, bool) as (body, names, scratch)
     for stmt in body
         kind = stmt[0]
         if kind == "set" and not scratch
@@ -28,7 +28,7 @@ function bindings(vec, vec, bool) as (body, names, scratch)
             names = bindings(stmt[4], names, scratch)
     return names
 
-function label(vec) as (state)
+function label(*vec) as (state)
     state[2] += 1
     return ".Ljump" + tostr(state[2])
 
@@ -50,7 +50,7 @@ function loadpair(str, str) as (payload, tag)
 function savepair(str, str) as (payload, tag)
     return "    movq %rax, " + payload + "\n    movq %rdx, " + tag + "\n"
 
-function iteration_slot(vec, str) as (context, name)
+function iteration_slot(*vec, str) as (context, name)
     iterations = context[3]
     i = count(iterations) - 1
     loop i >= 0
@@ -59,7 +59,7 @@ function iteration_slot(vec, str) as (context, name)
         i -= 1
     return -1
 
-function read_name(vec, str) as (context, name)
+function read_name(*vec, str) as (context, name)
     loopslot = iteration_slot(context, name)
     if loopslot >= 0
         return loadpair(localpos(loopslot, 0), localpos(loopslot, 1))
@@ -102,7 +102,7 @@ function read_name(vec, str) as (context, name)
         return code + callable_value(".Lbuiltin_descriptor_" + name) + loaded + ":\n"
     return code + "    jmp .Lundefined\n" + loaded + ":\n"
 
-function write_name(vec, str) as (context, name)
+function write_name(*vec, str) as (context, name)
     if count(context[5]) == 0
         return write_binding(context, name)
     done = label(context[0])
@@ -114,10 +114,10 @@ function write_name(vec, str) as (context, name)
     code += "    testl %eax, %eax\n    popq %rax\n    popq %rdx\n    jne " + done + "\n"
     return code + write_binding(context, name) + done + ":\n"
 
-function reserved_name(vec, num, str) as (state, moduleid, name)
-    return find_function(state[1][moduleid], name) >= 0 or find_class(state[4][moduleid][1], name, false) >= 0 or indexof(["num", "bool", "str", "vec", "obj", "func"], name) >= 0
+function reserved_name(*vec, num, str) as (state, moduleid, name)
+    return find_function(state[1][moduleid], name) >= 0 or find_class(state[4][moduleid][1], name, false) >= 0 or indexof( & ["num", "bool", "str", "vec", "obj", "func"], name) >= 0 or (startswith(name, "*") and count(name) > 1 and not startswith(name, "**") and name != "*obj" and name != "*inst")
 
-function write_binding(vec, str) as (context, name)
+function write_binding(*vec, str) as (context, name)
     if iteration_slot(context, name) >= 0
         return "    jmp .Lreadonly\n"
     if reserved_name(context[0], context[4], name) or builtin_arity(name) >= 0
@@ -135,10 +135,13 @@ function require_tag(num) as (tag)
 function require_bool()
     return "    cmpq $2, %rdx\n    jne .Lexpected_bool\n"
 
+function value_transform(str) as (name)
+    return "    movq %rax, %rdi\n    movq %rdx, %rsi\n    call lig_native_" + name + "\n"
+
 function require_value()
     return "    testq %rdx, %rdx\n    je .Lvoid\n"
 
-function arithmetic(str, vec) as (op, state)
+function arithmetic(str, *vec) as (op, state)
     operation = "    movl $'" + op + "', %r10d\n    call .Larithmetic\n"
     if op != "+"
         return operation
@@ -163,21 +166,21 @@ function compare(str) as (op)
         suffix = "ge"
     return "    movl $" + ordered + ", %r10d\n    call .Lcompare_values\n    testl %eax, %eax\n    set" + suffix + " %al\n    movzbq %al, %rax\n    movq $2, %rdx\n"
 
-function find_function(vec, str) as (functions, name)
+function find_function(*vec, str) as (functions, name)
     for i in [0 .. count(functions) - 1]
         if functions[i][2] == name
             return i
     return -1
 
 function builtin_names()
-    zero = ["args", "input", "random"]
-    one = ["print", "put", "warn", "count", "exit", "floor", "tostr", "cantostr", "readfile", "readlines", "exists", "tonum", "cantonum", "veccopy", "objcopy", "ceil", "round", "abs", "sqrt", "sort", "min", "max", "upper", "lower", "trim", "sum", "reverse", "seed", "mlexp", "mllog", "lig_compiler_scalar", "lig_compiler_path"]
-    two = ["pad", "append", "contains", "find", "startswith", "endswith", "writefile", "appendfile", "split", "join", "randint", "mldot", "mlmatvec"]
-    three = ["replace", "set"]
-    return [zero, one, two, three]
+    zero = & ["args", "input", "random"]
+    one = & ["print", "put", "warn", "count", "exit", "floor", "tostr", "cantostr", "readfile", "readlines", "exists", "tonum", "cantonum", "veccopy", "objcopy", "ceil", "round", "abs", "sqrt", "sort", "min", "max", "upper", "lower", "trim", "sum", "reverse", "seed", "mlexp", "mllog", "lig_compiler_scalar", "lig_compiler_path"]
+    two = & ["pad", "append", "contains", "find", "startswith", "endswith", "writefile", "appendfile", "split", "join", "randint", "mldot", "mlmatvec"]
+    three = & ["replace", "set"]
+    return & [zero, one, two, three]
 
 function c_builtins()
-    return ["print", "put", "warn", "tostr", "cantostr", "pad", "sort", "min", "max", "input", "random", "seed", "randint", "upper", "lower", "trim", "reverse", "find", "replace", "set", "sum", "mlexp", "mllog", "mldot", "mlmatvec", "lig_compiler_scalar", "lig_compiler_path"]
+    return & ["print", "put", "warn", "tostr", "cantostr", "pad", "sort", "min", "max", "input", "random", "seed", "randint", "upper", "lower", "trim", "reverse", "find", "replace", "set", "sum", "mlexp", "mllog", "mldot", "mlmatvec", "lig_compiler_scalar", "lig_compiler_path"]
 
 function builtin_arity(str) as (name)
     lists = builtin_names()
@@ -195,31 +198,31 @@ function group_symbol(num, num, bool) as (moduleid, slot, public_only)
 function callable_value(str) as (symbol)
     return "    leaq " + symbol + "(%rip), %rax\n    movq $7, %rdx\n"
 
-function emit_entries(vec, vec) as (context, entries)
+function emit_entries(*vec, *vec, bool) as (context, entries, literal)
     code = "    movq $" + tostr(count(entries)) + ", %rdi\n    call lig_native_literal\n    pushq %rdx\n    pushq %rax\n"
     for entry in entries
-        code += emit_vector_entry(context, entry)
+        code += emit_vector_entry(context, entry, literal)
     return code + "    popq %rax\n    popq %rdx\n"
 
-function owner_register(vec, str) as (context, target_register)
+function owner_register(*vec, str) as (context, target_register)
     if count(context[5]) == 0
         return "    movq $0, " + target_register + "\n"
     return "    leaq " + context[5][0] + "(%rip), " + target_register + "\n"
 
-function member_read(vec, str) as (context, name)
+function member_read(*vec, str) as (context, name)
     code = "    movq %rax, %rdi\n    movq %rdx, %rsi\n"
     code += "    leaq " + constant_text(context[0], escape_source(name)) + "(%rip), %rdx\n"
     return code + owner_register(context, "%rcx") + "    call lig_native_member\n"
 
-function emit_call(vec, vec, vec, bool) as (context, target, args, need_value)
+function emit_call(*vec, *vec, *vec, bool) as (context, target, args, need_value)
     code = emit_expr(context, target) + "    pushq %rdx\n    pushq %rax\n"
-    code += emit_entries(context, args)
+    code += emit_entries(context, args, false)
     code += "    movq %rax, %rdx\n    popq %rdi\n    popq %rsi\n" + owner_register(context, "%rcx") + "    call lig_native_call\n"
     if need_value
         code += require_value()
     return code
 
-function operator_descriptor(vec, str) as (context, name)
+function operator_descriptor(*vec, str) as (context, name)
     state = context[0]
     moduleid = context[4]
     slot = find_function(state[1][moduleid], name)
@@ -240,7 +243,7 @@ function custom_operator(str, num) as (descriptor, arity)
         code = "    movq %rax, %r8\n    movq %rdx, %r9\n"
     return code + "    leaq " + descriptor + "(%rip), %rdi\n    movl $" + tostr(arity) + ", %esi\n    movq %rdx, %r11\n    movq %r8, %rdx\n    movq %r9, %rcx\n    movq %rax, %r8\n    movq %r11, %r9\n    call lig_native_operator\n"
 
-function binary_fallback(vec, str, str) as (context, op, standard)
+function binary_fallback(*vec, str, str) as (context, op, standard)
     descriptor = operator_descriptor(context, op)
     if descriptor == "" or op == "==" or op == "!="
         return standard
@@ -260,12 +263,12 @@ function binary_fallback(vec, str, str) as (context, op, standard)
     code += "    cmpq $1, %rdx\n    je " + builtin + "\n    cmpq $5, %rdx\n    je " + builtin + "\n"
     return code + fallback + ":\n" + custom_operator(descriptor, 2) + "    jmp " + done + "\n" + builtin + ":\n" + standard + done + ":\n"
 
-function relation_code(vec, str) as (context, op)
+function relation_code(*vec, str) as (context, op)
     if op == "==" or op == "!=" or op == "<" or op == "<=" or op == ">" or op == ">="
         return binary_fallback(context, op, compare(op))
     return custom_operator(operator_descriptor(context, op), 2)
 
-function unary_code(vec, str) as (context, op)
+function unary_code(*vec, str) as (context, op)
     descriptor = operator_descriptor(context, op)
     if op != "+" and op != "-"
         return custom_operator(descriptor, 1)
@@ -276,7 +279,7 @@ function unary_code(vec, str) as (context, op)
     done = label(context[0])
     return "    cmpq $1, %rdx\n    je " + numeric + "\n    cmpq $5, %rdx\n    je " + numeric + "\n" + custom_operator(descriptor, 1) + "    jmp " + done + "\n" + numeric + ":\n" + code + done + ":\n"
 
-function emit_vector_entry(vec, vec) as (context, entry)
+function emit_vector_entry(*vec, *vec, bool) as (context, entry, literal)
     kind = entry[0]
     code = emit_expr(context, entry[1])
     if kind == "spread"
@@ -287,46 +290,52 @@ function emit_vector_entry(vec, vec) as (context, entry)
         return code + "    movq (%rsp), %rdi\n    call lig_native_literal_range\n"
     if kind == "key"
         code += require_tag(3) + "    pushq $0\n    pushq %rax\n" + emit_expr(context, entry[2])
+        if literal
+            code += value_transform("materialize")
         code += "    popq %rsi\n    addq $8, %rsp\n"
     else
+        if literal
+            code += value_transform("materialize")
         code += "    xorl %esi, %esi\n"
     return code + "    movq (%rsp), %rdi\n    movq %rdx, %rcx\n    movq %rax, %rdx\n    call lig_native_literal_entry\n"
 
-function emit_expr(vec, vec) as (context, expr)
+function emit_expr(*vec, *vec) as (context, expr)
     return emit_expression(context, expr, true)
 
-function emit_expression(vec, vec, bool) as (context, expr, need_value)
+function emit_expression(*vec, *vec, bool) as (context, expr, need_value)
     kind = expr[0]
     if kind == "name"
         return read_name(context, expr[1])
     if kind == "int"
         return "    movabsq $" + expr[1] + ", %rax\n    movq $1, %rdx\n"
     if kind == "real"
-        return emit_expr(context, ["str", expr[1]]) + "    call .Ltonum\n"
+        return emit_expr(context, & ["str", expr[1]]) + "    call .Ltonum\n"
     if kind == "str"
         state = context[0]
         number = count(state[3])
         state[3][tostr(number)] = expr[1]
         return "    leaq .Lstring" + tostr(number) + "(%rip), %rax\n    movq $3, %rdx\n"
+    if kind == "address"
+        return emit_expr(context, expr[1]) + value_transform("address")
     if kind == "general_vec"
-        return emit_entries(context, expr[1])
+        return emit_entries(context, expr[1], true) + value_transform("raw")
     if kind == "vec"
         code = ""
         for item in expr[1]
-            code += emit_expr(context, item) + "    pushq %rdx\n    pushq %rax\n"
+            code += emit_expr(context, item) + value_transform("materialize") + "    pushq %rdx\n    pushq %rax\n"
         length = count(expr[1])
-        return code + "    movq %rsp, %rdi\n    movq $" + tostr(length) + ", %rsi\n    call .Lmake_vec\n    addq $" + tostr(16 * length) + ", %rsp\n"
+        return code + "    movq %rsp, %rdi\n    movq $" + tostr(length) + ", %rsi\n    call .Lmake_vec\n    addq $" + tostr(16 * length) + ", %rsp\n" + value_transform("raw")
     if kind == "field"
-        return emit_expr(context, expr[1]) + member_read(context, expr[2])
+        return emit_expr(context, expr[1]) + value_transform("materialize") + member_read(context, expr[2])
     if kind == "get"
-        code = emit_expr(context, expr[1]) + "    pushq %rdx\n    pushq %rax\n"
+        code = emit_expr(context, expr[1]) + value_transform("materialize") + "    pushq %rdx\n    pushq %rax\n"
         code += emit_expr(context, expr[2]) + "    popq %r8\n    popq %r9\n"
         return code + "    call .Lget_item\n"
     if kind == "slice"
-        code = emit_expr(context, expr[1]) + "    pushq %rdx\n    pushq %rax\n"
+        code = emit_expr(context, expr[1]) + value_transform("materialize") + "    pushq %rdx\n    pushq %rax\n"
         code += emit_expr(context, expr[2]) + "    pushq %rdx\n    pushq %rax\n"
         code += emit_expr(context, expr[3]) + "    popq %r10\n    popq %r11\n    popq %r8\n    popq %r9\n"
-        return code + "    call .Lslice_value\n"
+        return code + "    call .Lslice_value\n" + value_transform("raw")
     if kind == "bool"
         if expr[1] == "true"
             return "    movq $1, %rax\n    movq $2, %rdx\n"
@@ -368,31 +377,31 @@ function emit_expression(vec, vec, bool) as (context, expr, need_value)
         code += require_value()
     return code
 
-function emit_for(vec, vec) as (context, stmt)
+function emit_for(*vec, *vec) as (context, stmt)
     row = tostr(stmt[1])
     counter = indexof(context[1], "$index" + row)
     sequence = localpos(indexof(context[1], "$sequence" + row), 0)
     offset = localpos(indexof(context[1], "$offset" + row), 0)
     repeat = label(context[0])
     done = label(context[0])
-    code = emit_expr(context, stmt[3]) + "    call .Literable_snapshot\n"
+    code = emit_expr(context, stmt[3]) + value_transform("materialize") + "    call .Literable_snapshot\n"
     code += "    movq %rax, " + sequence + "\n    movq $0, " + offset + "\n" + repeat + ":\n"
     code += "    movq " + sequence + ", %r8\n    movq " + offset + ", %rcx\n"
     code += "    cmpq (%r8), %rcx\n    jae " + done + "\n"
     code += "    shlq $4, %rcx\n    movq 8(%r8), %r8\n    movq (%r8,%rcx), %rax\n    movq 8(%r8,%rcx), %rdx\n"
     code += savepair(localpos(counter, 0), localpos(counter, 1))
-    inner = [context[0], context[1], context[2], append(context[3], [stmt[2], counter]), context[4], context[5], context[6]]
+    inner = & [context[0], context[1], context[2], & append(context[3], & [stmt[2], counter]), context[4], context[5], context[6]]
     code += emit_block(inner, stmt[4])
     return code + "    incq " + offset + "\n    jmp " + repeat + "\n" + done + ":\n"
 
-function emit_statement(vec, vec) as (context, stmt)
+function emit_statement(*vec, *vec) as (context, stmt)
     kind = stmt[0]
     if kind == "function" or kind == "one_value" or kind == "object"
         return ""
     if kind == "set"
         if stmt[3] == "="
-            return emit_expr(context, stmt[4]) + write_name(context, stmt[2])
-        return read_assignment_name(context, stmt[2]) + "    pushq %rdx\n    pushq %rax\n" + emit_expr(context, stmt[4]) + "    popq %r8\n    popq %r9\n" + binary_fallback(context, stmt[3][0], arithmetic(stmt[3][0], context[0])) + require_value() + write_name(context, stmt[2])
+            return emit_expr(context, stmt[4]) + value_transform("storable") + write_name(context, stmt[2])
+        return read_assignment_name(context, stmt[2]) + "    pushq %rdx\n    pushq %rax\n" + emit_expr(context, stmt[4]) + "    popq %r8\n    popq %r9\n" + binary_fallback(context, stmt[3][0], arithmetic(stmt[3][0], context[0])) + require_value() + value_transform("storable") + write_name(context, stmt[2])
     if kind == "expr_stmt"
         return emit_expression(context, stmt[2], false)
     if kind == "set_index"
@@ -405,8 +414,8 @@ function emit_statement(vec, vec) as (context, stmt)
         return "    xorq %rdx, %rdx\n" + return_code(context[6])
     if kind == "return"
         if not context[2]
-            return emit_expr(context, stmt[2]) + "    jmp .Lreturn\n"
-        return emit_expr(context, stmt[2]) + return_code(context[6])
+            return emit_expr(context, stmt[2]) + value_transform("storable") + "    jmp .Lreturn\n"
+        return emit_expr(context, stmt[2]) + value_transform("storable") + return_code(context[6])
     if kind == "for"
         if reserved_name(context[0], context[4], stmt[2])
             fail(stmt[1], "iteration variable is reserved by another definition: " + stmt[2])
@@ -420,7 +429,7 @@ function emit_statement(vec, vec) as (context, stmt)
         return code + "    jmp " + begin + "\n" + next + ":\n"
     return code + "    jmp " + done + "\n" + next + ":\n" + emit_block(context, stmt[4]) + done + ":\n"
 
-function read_assignment_name(vec, str) as (context, name)
+function read_assignment_name(*vec, str) as (context, name)
     if count(context[5]) == 0
         return read_name(context, name)
     done = label(context[0])
@@ -430,8 +439,8 @@ function read_assignment_name(vec, str) as (context, name)
     code += "    testq %rdx, %rdx\n    jne " + done + "\n"
     return code + read_name(context, name) + done + ":\n"
 
-function emit_field_assignment(vec, vec) as (context, stmt)
-    code = emit_expr(context, stmt[2]) + require_tag(6) + "    pushq %rdx\n    pushq %rax\n"
+function emit_field_assignment(*vec, *vec) as (context, stmt)
+    code = emit_expr(context, stmt[2]) + value_transform("materialize") + require_tag(6) + "    pushq %rdx\n    pushq %rax\n"
     if stmt[4] != "="
         code += "    movq %rax, %rdi\n" + owner_register(context, "%rsi")
         code += "    leaq " + constant_text(context[0], escape_source(stmt[3])) + "(%rip), %rdx\n"
@@ -440,13 +449,14 @@ function emit_field_assignment(vec, vec) as (context, stmt)
         code += binary_fallback(context, stmt[4][0], arithmetic(stmt[4][0], context[0])) + require_value()
     else
         code += emit_expr(context, stmt[5])
+    code += value_transform("storable")
     code += "    movq %rax, %rcx\n    movq %rdx, %r8\n    popq %rdi\n    addq $8, %rsp\n"
     code += owner_register(context, "%rsi")
     code += "    leaq " + constant_text(context[0], escape_source(stmt[3])) + "(%rip), %rdx\n"
     return code + "    xorl %r9d, %r9d\n    call lig_native_field_set\n"
 
-function emit_index_assignment(vec, vec) as (context, stmt)
-    code = emit_expr(context, stmt[2]) + require_tag(4) + "    pushq %rdx\n    pushq %rax\n"
+function emit_index_assignment(*vec, *vec) as (context, stmt)
+    code = emit_expr(context, stmt[2]) + value_transform("materialize") + require_tag(4) + "    pushq %rdx\n    pushq %rax\n"
     index_valid = label(context[0])
     code += emit_expr(context, stmt[3])
     code += "    cmpq $3, %rdx\n    je " + index_valid + "\n" + require_tag(1) + index_valid + ":\n"
@@ -457,10 +467,11 @@ function emit_index_assignment(vec, vec) as (context, stmt)
         code += "    popq %r8\n    popq %r9\n" + binary_fallback(context, stmt[4][0], arithmetic(stmt[4][0], context[0])) + require_value()
     else
         code += emit_expr(context, stmt[5])
+    code += value_transform("storable")
     code += "    movq %rax, %rcx\n    movq %rdx, %r8\n"
     return code + "    popq %rsi\n    popq %rdx\n    popq %rdi\n    addq $8, %rsp\n    call lig_native_vec_set\n"
 
-function emit_block(vec, vec) as (context, body)
+function emit_block(*vec, *vec) as (context, body)
     code = ""
     for stmt in body
         if stmt[0] != "function" and stmt[0] != "object" and stmt[0] != "one_value" and stmt[0] != "loop" and stmt[0] != "if"
@@ -468,12 +479,12 @@ function emit_block(vec, vec) as (context, body)
         code += emit_statement(context, stmt)
     return code
 
-function statement_location(vec, num) as (context, line)
+function statement_location(*vec, num) as (context, line)
     state = context[0]
     moduleid = context[4]
     key = tostr(count(state[5]))
     location = ".Llocation" + key
-    state[5][key] = [moduleid, line]
+    state[5][key] = & [moduleid, line]
     return "    leaq " + location + "(%rip), %r11\n    movq %r11, lig_native_location(%rip)\n"
 
 function return_code(str) as (saved)
@@ -493,17 +504,17 @@ function prologue(num) as (slots)
         code += "    movq %rsp, %rdi\n    movq $" + tostr(2 * slots) + ", %rcx\n    xorq %rax, %rax\n    rep stosq\n"
     return code
 
-function emit_function(vec, vec, num, str, str) as (state, stmt, moduleid, symbol, owner)
+function emit_function(*vec, *vec, num, str, str) as (state, stmt, moduleid, symbol, owner)
     body = stmt[4]
     params = stmt[3]
     for name in params
         if reserved_name(state, moduleid, name)
             fail(stmt[1], "parameter is reserved by another definition: " + name)
     locals = bindings(body, bindings(body, params, false), true)
-    receiver = []
+    receiver = & []
     if owner != ""
-        receiver = [owner, localpos(count(locals), 0)]
-        locals = append(locals, "$receiver")
+        receiver = & [owner, localpos(count(locals), 0)]
+        locals = & append(locals, "$receiver")
     saved = localpos(count(locals), 0)
     code = symbol + ":\n" + prologue(count(locals) + 1)
     code += "    movq lig_native_location(%rip), %r11\n    movq %r11, " + saved + "\n"
@@ -513,17 +524,17 @@ function emit_function(vec, vec, num, str, str) as (state, stmt, moduleid, symbo
         offset = 16 * i
         code += loadpair(tostr(offset) + "(%r10)", tostr(offset + 8) + "(%r10)")
         code += savepair(localpos(i, 0), localpos(i, 1))
-    return code + emit_block([state, locals, true, [], moduleid, receiver, saved], body) + "    xorq %rdx, %rdx\n" + return_code(saved)
+    return code + emit_block( & [state, locals, true, & [], moduleid, receiver, saved], body) + "    xorq %rdx, %rdx\n" + return_code(saved)
 
-function functions_in(vec) as (body)
-    functions = []
+function functions_in(*vec) as (body)
+    functions = & []
     for stmt in body
         if stmt[0] == "function"
             signature = join(stmt[5], ",")
             for previous in functions
                 if previous[2] == stmt[2] and join(previous[5], ",") == signature
                     fail_conflict(previous[1], stmt[1], "duplicate function signature for " + stmt[2])
-            functions = append(functions, stmt)
+            functions = & append(functions, stmt)
         if stmt[0] == "one_value"
             found = false
             for previous in functions
@@ -533,7 +544,7 @@ function functions_in(vec) as (body)
                 fail(stmt[1], "one-value definition must follow its function in this file")
     return functions
 
-function constant_text(vec, str) as (state, value)
+function constant_text(*vec, str) as (state, value)
     slot = count(state[3])
     state[3][tostr(slot)] = value
     return ".Lstring" + tostr(slot)
@@ -541,7 +552,7 @@ function constant_text(vec, str) as (state, value)
 function signature_symbol(num, num) as (moduleid, slot)
     return ".Lparams" + tostr(moduleid) + "_" + tostr(slot)
 
-function emit_descriptors(vec, bool) as (state, windows)
+function emit_descriptors(*vec, bool) as (state, windows)
     section = ".section .data.rel.ro\n"
     if windows
         section = ".section .rdata,\"dr\"\n"
@@ -575,7 +586,7 @@ function emit_descriptors(vec, bool) as (state, windows)
                 code += emit_group(state, moduleid, slot, true)
     return code
 
-function emit_group(vec, num, num, bool) as (state, moduleid, slot, public_only)
+function emit_group(*vec, num, num, bool) as (state, moduleid, slot, public_only)
     functions = state[1][moduleid]
     name = functions[slot][2]
     canonical = group_symbol(moduleid, slot, false)
@@ -601,21 +612,21 @@ function emit_group(vec, num, num, bool) as (state, moduleid, slot, public_only)
 function special_symbol(num, num) as (moduleid, slot)
     return group_symbol(moduleid, slot, false) + "_special"
 
-function emit_specials(vec, num) as (state, moduleid)
+function emit_specials(*vec, num) as (state, moduleid)
     code = ""
-    context = [state, [], false, [], moduleid, [], ""]
+    context = & [state, & [], false, & [], moduleid, & [], ""]
     for stmt in state[4][moduleid][1]
         if stmt[0] == "one_value"
             slot = find_function(state[1][moduleid], stmt[2])
             descriptor = group_symbol(moduleid, slot, false)
-            code += statement_location(context, stmt[1]) + emit_entries(context, stmt[3]) + "    pushq %rdx\n    pushq %rax\n"
-            code += emit_expr(context, stmt[4])
+            code += statement_location(context, stmt[1]) + emit_entries(context, stmt[3], false) + "    pushq %rdx\n    pushq %rax\n"
+            code += emit_expr(context, stmt[4]) + value_transform("storable")
             code += "    movq %rdx, %rcx\n    movq %rax, %rdx\n    popq %rsi\n    addq $8, %rsp\n"
             code += "    leaq " + descriptor + "(%rip), %rdi\n    call lig_native_register_special\n"
     return code
 
 function type_tag(str) as (type)
-    return tostr(indexof(["", "num", "bool", "str", "vec", "", "obj", "func"], type))
+    return tostr(indexof( & ["", "num", "bool", "str", "*vec", "", "obj", "func"], type))
 
 function class_symbol(num, num) as (moduleid, slot)
     return ".Lclass" + tostr(moduleid) + "_" + tostr(slot)
@@ -623,14 +634,14 @@ function class_symbol(num, num) as (moduleid, slot)
 function class_value(str) as (symbol)
     return "    leaq " + symbol + "(%rip), %rax\n    movq $8, %rdx\n"
 
-function find_class(vec, str, bool) as (body, name, public_only)
+function find_class(*vec, str, bool) as (body, name, public_only)
     for i in [0 .. count(body) - 1]
         item = body[i]
         if item[0] == "object" and item[2] == name and (not public_only or item[6])
             return i
     return -1
 
-function resolve_class_symbol(vec, num, str) as (state, moduleid, name)
+function resolve_class_symbol(*vec, num, str) as (state, moduleid, name)
     local = find_class(state[4][moduleid][1], name, false)
     if local >= 0
         return class_symbol(moduleid, local)
@@ -641,7 +652,7 @@ function resolve_class_symbol(vec, num, str) as (state, moduleid, name)
             return class_symbol(dependency, slot)
     return "0"
 
-function parent_symbol(vec, num, vec) as (state, moduleid, declaration)
+function parent_symbol(*vec, num, *vec) as (state, moduleid, declaration)
     name = declaration[3]
     if name == ""
         return "0"
@@ -650,11 +661,11 @@ function parent_symbol(vec, num, vec) as (state, moduleid, declaration)
         fail(declaration[1], "unknown parent object " + name)
     return symbol
 
-function parameter_descriptor(vec, num, str, str, num) as (state, moduleid, name, kind, line)
+function parameter_descriptor(*vec, num, str, str, num) as (state, moduleid, name, kind, line)
     class = "0"
     tag = type_tag(kind)
-    if startswith(kind, "obj(")
-        class_name = kind[4 .. count(kind) - 2]
+    if startswith(kind, "*") and kind != "*vec"
+        class_name = kind[1 .. count(kind) - 1]
         class = resolve_class_symbol(state, moduleid, class_name)
         if class == "0"
             fail(line, "unknown parameter object " + class_name)
@@ -669,7 +680,7 @@ function flag(bool) as (enabled)
         return "1"
     return "0"
 
-function emit_class_descriptor(vec, num, num) as (state, moduleid, slot)
+function emit_class_descriptor(*vec, num, num) as (state, moduleid, slot)
     declaration = state[4][moduleid][1][slot]
     symbol = class_symbol(moduleid, slot)
     fields = declaration[4]
@@ -678,7 +689,14 @@ function emit_class_descriptor(vec, num, num) as (state, moduleid, slot)
     code += ", " + tostr(count(fields)) + ", " + symbol + "_fields, " + tostr(count(methods)) + ", " + symbol + "_methods\n"
     code += symbol + "_fields:\n"
     for field in fields
-        code += "    .quad " + constant_text(state, escape_source(field[0])) + ", " + type_tag(field[1]) + ", " + flag(field[2]) + "\n"
+        field_tag = type_tag(field[1])
+        field_class = "0"
+        if startswith(field[1], "*") and field[1] != "*vec"
+            field_tag = type_tag("obj")
+            field_class = resolve_class_symbol(state, moduleid, field[1][1 .. count(field[1]) - 1])
+            if field_class == "0"
+                fail(declaration[1], "unknown field object")
+        code += "    .quad " + constant_text(state, escape_source(field[0])) + ", " + field_tag + ", " + flag(field[2]) + ", " + field_class + "\n"
     code += symbol + "_methods:\n"
     for i in [0 .. count(methods) - 1]
         method = methods[i]
@@ -700,22 +718,22 @@ function emit_class_descriptor(vec, num, num) as (state, moduleid, slot)
 function diagnostic_path(str, str) as (path, entry_directory)
     if startswith(path, entry_directory)
         return path[count(entry_directory) .. count(path) - 1]
-    parts = split(path, "/")
+    parts = & split(path, "/")
     return parts[count(parts) - 1]
 
-function compile_program(vec, str, bool) as (modules, destination, windows)
-    globals = []
-    functions = []
-    diagnostic_paths = []
+function compile_program(*vec, str, bool) as (modules, destination, windows)
+    globals = & []
+    functions = & []
+    diagnostic_paths = & []
     // The entry module is loaded after its dependencies.
-    entry_parts = split(modules[count(modules) - 1][0], "/")
+    entry_parts = & split(modules[count(modules) - 1][0], "/")
     entry_directory = join(entry_parts[0 .. count(entry_parts) - 2], "/") + "/"
     for module in modules
         diagnostic_source(module[0], module[5])
-        diagnostic_paths = append(diagnostic_paths, escape_source(diagnostic_path(module[0], entry_directory)))
-        globals = append(globals, bindings(module[1], [], false))
-        functions = append(functions, functions_in(module[1]))
-    state = [globals, functions, 0, [], modules, []]
+        diagnostic_paths = & append(diagnostic_paths, escape_source(diagnostic_path(module[0], entry_directory)))
+        globals = & append(globals, bindings(module[1], & [], false))
+        functions = & append(functions, functions_in(module[1]))
+    state = & [globals, functions, 0, & [], modules, & []]
     code = ".set LIG_WINDOWS, " + flag(windows) + "\n.text\n.globl lig_native_main\nlig_native_main:\n" + prologue(0)
     code += "    movl %edi, %edi\n    subq $1, %rdi\n    movq %rdi, .Largument_count(%rip)\n"
     code += "    addq $8, %rsi\n    movq %rsi, .Largument_list(%rip)\n"
@@ -731,56 +749,56 @@ function compile_program(vec, str, bool) as (modules, destination, windows)
                 prior_function = find_function(functions[moduleid], declaration[2])
                 if prior_function >= 0
                     fail_conflict(functions[moduleid][prior_function][1], declaration[1], "duplicate definition for " + declaration[2])
-                code += statement_location([state, [], false, [], moduleid, [], ""], declaration[1])
+                code += statement_location( & [state, & [], false, & [], moduleid, & [], ""], declaration[1])
                 code += "    leaq " + class_symbol(moduleid, slot) + "(%rip), %rdi\n    call lig_native_validate_class\n"
     for moduleid in [0 .. count(modules) - 1]
         code += emit_specials(state, moduleid)
     for moduleid in [0 .. count(modules) - 1]
         code += "    call .Lmodule" + tostr(moduleid) + "\n"
     code += "    call lig_native_finalize\n    xorl %eax, %eax\n    leave\n    ret\n"
-    checkio(writefile(destination, code))
+    checkio( & writefile(destination, code))
     for moduleid in [0 .. count(modules) - 1]
         diagnostic_source(modules[moduleid][0], modules[moduleid][5])
         body = modules[moduleid][1]
-        locals = bindings(body, [], true)
+        locals = bindings(body, & [], true)
         code = ".Lmodule" + tostr(moduleid) + ":\n" + prologue(count(locals))
-        code += emit_block([state, locals, false, [], moduleid, [], ""], body) + "    leave\n    ret\n"
-        checkio(appendfile(destination, code))
+        code += emit_block( & [state, locals, false, & [], moduleid, & [], ""], body) + "    leave\n    ret\n"
+        checkio( & appendfile(destination, code))
         for slot in [0 .. count(functions[moduleid]) - 1]
-            checkio(appendfile(destination, emit_function(state, functions[moduleid][slot], moduleid, function_symbol(moduleid, slot), "")))
+            checkio( & appendfile(destination, emit_function(state, functions[moduleid][slot], moduleid, function_symbol(moduleid, slot), "")))
         for slot in [0 .. count(body) - 1]
             declaration = body[slot]
             if declaration[0] == "object"
                 owner = class_symbol(moduleid, slot)
                 for i in [0 .. count(declaration[5]) - 1]
-                    checkio(appendfile(destination, emit_function(state, declaration[5][i], moduleid, method_symbol(owner, i), owner)))
+                    checkio( & appendfile(destination, emit_function(state, declaration[5][i], moduleid, method_symbol(owner, i), owner)))
     code = ".bss\n.p2align 4\n"
     for moduleid in [0 .. count(modules) - 1]
         for slot in [0 .. count(globals[moduleid]) - 1]
             code += global_symbol(moduleid, slot) + ": .zero 16\n"
-    checkio(appendfile(destination, code + emit_descriptors(state, windows)))
+    checkio( & appendfile(destination, code + emit_descriptors(state, windows)))
     for moduleid in [0 .. count(modules) - 1]
         diagnostic_source(modules[moduleid][0], modules[moduleid][5])
         body = modules[moduleid][1]
         for slot in [0 .. count(body) - 1]
             if body[slot][0] == "object"
-                checkio(appendfile(destination, emit_class_descriptor(state, moduleid, slot)))
+                checkio( & appendfile(destination, emit_class_descriptor(state, moduleid, slot)))
     for i in [0 .. count(state[5]) - 1]
         location = state[5][i]
         module = modules[location[0]]
         line = location[1]
         raw = module[6][line - 1]
         code = ".Llocation" + tostr(i) + ": .quad " + constant_text(state, diagnostic_paths[location[0]]) + ", " + tostr(line) + ", " + constant_text(state, escape_source(raw)) + "\n"
-        checkio(appendfile(destination, code))
+        checkio( & appendfile(destination, code))
     if windows
-        checkio(appendfile(destination, ".section .rdata,\"dr\"\n"))
+        checkio( & appendfile(destination, ".section .rdata,\"dr\"\n"))
     else
-        checkio(appendfile(destination, ".section .rodata\n"))
+        checkio( & appendfile(destination, ".section .rodata\n"))
     for i in [0 .. count(state[3]) - 1]
         name = ".Lstring" + tostr(i)
         code = ".p2align 3\n" + name + ": .quad " + name + "_end - " + name + " - 8\n"
         code += "    .ascii " + assembly_string(state[3][i]) + "\n" + name + "_end: .byte 0\n"
-        checkio(appendfile(destination, code))
+        checkio( & appendfile(destination, code))
 
 function escape_source(str) as (text)
     escaped = replace(replace(text, "\\", "\\\\"), "\"", "\\\"")
@@ -824,15 +842,15 @@ function utf8_octal(num) as (scalar)
     third = octet(128 + floor(scalar / 4096) % 64)
     return octet(240 + floor(scalar / 262144)) + third + middle + low
 
-function checkio(vec) as (result)
+function checkio(*vec) as (result)
     if not result["ok"]
         fail(0, result["reason"])
 
-arguments = args()
+arguments = & args()
 windows = count(arguments) == 4 and arguments[3] == "windows"
 if count(arguments) != 3 and not windows
     fail(0, "usage: native.lig source.lig destination.s runtime.s [windows]")
-runtime = readfile(arguments[2])
+runtime = & readfile(arguments[2])
 checkio(runtime)
 compile_program(load_program(arguments[0]), arguments[1], windows)
-checkio(appendfile(arguments[1], runtime["value"]))
+checkio( & appendfile(arguments[1], runtime["value"]))

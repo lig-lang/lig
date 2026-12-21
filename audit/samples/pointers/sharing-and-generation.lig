@@ -1,0 +1,53 @@
+object Hero {
+    public:
+        num hp
+        function Hero(num) as (initial)
+            hp = initial
+}
+object Mage from Hero {
+}
+function total(*vec) as (data)
+    return sum(data)
+function get(bool) as (flag)
+    if flag
+        return & [1, 2, 3]
+    return 100
+function hit(*Hero) as (hero)
+    hero.hp -= 10
+a = get(true)
+b = a
+b[0] = 20
+print(a[0])
+print(get(false))
+print(total( & [1, 2, 3]))
+print(sum([1, 2, 3]))
+print([1, 2])
+h = & Mage(100)
+other = h
+hit(other)
+print(h.hp)
+copied = & objcopy(h)
+copied.hp = 50
+print(h.hp)
+print(copied.hp)
+matrix = & [[1, 2], [3, 4]]
+row = matrix[0]
+row[1] = 99
+print(matrix[0][1])
+copy = & veccopy(matrix)
+copy[0][0] = 77
+print(matrix[0][0])
+slice = & a[0 .. 1]
+slice[0] = 9
+print(a[0])
+print(slice[0])
+text = "abc"[0 .. 1]
+print(text)
+for i in [1 .. 2]
+    print(i)
+for i in [3, 4]
+    print(i)
+for i in a
+    print(i)
+for i in "x"
+    print(i)

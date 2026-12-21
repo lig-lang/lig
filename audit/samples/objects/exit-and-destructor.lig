@@ -2,5 +2,5 @@ object A {
     function ~A()
         print("A")
 }
-x = A()
+x = & A()
 exit(0)

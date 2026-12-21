@@ -6,5 +6,5 @@ object B from A {
     function ~B()
         print("B")
 }
-animal = B()
+animal = & B()
 print("alive")

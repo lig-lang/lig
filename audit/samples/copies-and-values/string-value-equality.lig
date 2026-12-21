@@ -6,4 +6,4 @@ print(saved != other)
 original = "はな"
 print(saved)
 print(original == saved)
-print([saved] == [other])
+print( & [saved] == & [other])

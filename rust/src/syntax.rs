@@ -86,7 +86,7 @@ fn delimiter(c: char) -> bool {
 }
 
 fn operator_name(token: &str) -> bool {
-    !token.is_empty() && !matches!(token,
+    !token.is_empty() && !token.contains('&') && !matches!(token,
         "(" | ")" | "[" | "]" | "{" | "}" | "," | ":" | "." | ".." | "..." |
         "=" | "+=" | "-=" | "*=" | "/=" | "@" | "@override" |
         "if" | "elif" | "else" | "for" | "in" | "loop" | "return" | "import" |
@@ -118,6 +118,7 @@ fn append_number(atom: &str, tokens: &mut Vec<Token>) -> Result<bool> {
 }
 
 fn append_word(word: &str, tokens: &mut Vec<Token>) -> Result<()> {
+    if word.contains('&') && word != "&" { return Err("address marker & requires spaces on both sides".into()); }
     if !word.is_empty() && !append_number(word, tokens)? {
         tokens.push(Token::Word(word.into()));
     }
@@ -219,6 +220,12 @@ pub fn lex(source: &str) -> Result<Vec<Line>> {
                     }
                     atom.push(chars.next().unwrap());
                 }
+                if atom == "&" {
+                    let start = line.chars().count() - chars.clone().count() - 1;
+                    if start == 0 || line.chars().nth(start - 1) != Some(' ') || chars.peek() != Some(&' ') {
+                        return Err(format!("address marker & requires spaces on both sides (line {})", row + 1));
+                    }
+                }
                 atom_tokens(&atom, &mut tokens).map_err(|err| format!("{err} (line {})", row + 1))?;
                 if let Some(start) = tail_start {
                     let end = line.chars().count() - chars.clone().count();
@@ -255,6 +262,7 @@ pub enum Expr {
     Bool(bool),
     Name(Symbol),
     Vec(Vec<(Option<Expr>, Expr)>),
+    Address(Box<Expr>),
     Get(Box<Expr>, Box<Expr>),
     Field(Box<Expr>, String),
     Call(Box<Expr>, Vec<(Option<Expr>, Expr)>),
@@ -380,6 +388,7 @@ impl<'a> Cursor<'a> {
             Token::Word(ref s) if s == "[" => {
                 Expr::Vec(self.entries("]")?)
             }
+            Token::Word(ref s) if s == "&" => Expr::Address(Box::new(self.expr(10)?)),
             Token::Word(ref s) if s == "true" || s == "false" => Expr::Bool(s == "true"),
             Token::Word(s) if s == "not" || s == "+" || s == "-" || self.ops.prefix.contains(&s) => {
                 if s == "-" && self.tokens.get(self.pos) == Some(&Token::MinimumMagnitude)
@@ -468,15 +477,9 @@ impl<'a> Cursor<'a> {
         let mut types = Vec::new();
         if self.eat(")") { return Ok(types); }
         loop {
-            let name = self.name()?;
-            let kind = if name == "obj" && self.eat("(") {
-                let class = self.name()?;
-                self.expect(")")?;
-                format!("obj({class})")
-            } else {
-                if !is_type(&name) { return Err(format!("unsupported parameter type {name}")); }
-                name
-            };
+            let kind = self.peek().ok_or("expected a parameter type")?.to_string();
+            if !is_type(&kind) { return Err(format!("unsupported parameter type {kind}")); }
+            self.pos += 1;
             types.push(kind);
             if self.eat(")") { return Ok(types); }
             self.expect(",")?;
@@ -756,9 +759,9 @@ impl Parser<'_> {
 }
 
 pub fn is_type(s: &str) -> bool {
-    matches!(s, "num" | "str" | "bool" | "vec" | "obj" | "func")
+    matches!(s, "num" | "str" | "bool" | "*vec" | "func") || object_type(s).is_some()
 }
 
 pub fn object_type(kind: &str) -> Option<&str> {
-    kind.strip_prefix("obj(")?.strip_suffix(')')
+    kind.strip_prefix('*').filter(|name| !matches!(*name, "" | "vec" | "obj" | "inst") && bare_name(name) && !name.starts_with('*'))
 }

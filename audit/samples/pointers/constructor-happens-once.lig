@@ -1,0 +1,7 @@
+object Example {
+    function Example()
+        print(42)
+}
+a = & Example()
+b = a
+print(a == b)

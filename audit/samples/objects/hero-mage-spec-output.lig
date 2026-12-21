@@ -14,7 +14,7 @@ object Hero {
 
 object Mage from Hero {
     public:
-        obj aaa
+        *Hero aaa
         @override
         function damage(num) as (amount)
             super.damage(amount / 2)  // 同じ Mage に対して Hero の damage を使う。
@@ -44,13 +44,13 @@ object Mage {
 }
 */
 
-mage = Mage(100)                 // Mage のインスタンスを作り、固有の名前 mage を定義する。
+mage = & Mage(100)                 // Mage のインスタンスを作り、固有の名前 mage を定義する。
 mage.damage(10)
 print(mage.hp)                    // 95.0
 
 //mage.abc = 3 これはエラー
 
-mage2 = objcopy(mage)             // mageの指し示すインスタンスをコピーした新しいインスタンスを作って、そのポインタをmage2に保存する。
+mage2 = & objcopy(mage)             // mageの指し示すインスタンスをコピーした新しいインスタンスを作って、そのポインタをmage2に保存する。
 temp = mage                       // mageにtemp というラベルを付ける。
 temp.hp = 3                       // mageのhpに書き込む
 //temp.hp = "abc" Mageのhpはnum指定なのでstrは入らないのでここでエラー

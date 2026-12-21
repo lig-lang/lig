@@ -1,0 +1,3 @@
+function total(*vec) as (data)
+    return sum(data)
+print(total([1]))

@@ -4,4 +4,4 @@ object Thing {
         function f(num) as (hp)
             return hp
 }
-a = Thing()
+a = & Thing()

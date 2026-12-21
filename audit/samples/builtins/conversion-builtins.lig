@@ -1,6 +1,6 @@
 print(tonum("-0x1f"))
 print(cantonum("1__0"))
-print(cantostr([print]))
+print(cantostr( & [print]))
 print(tostr(2.675, "digits": 2))
 print(tostr(1234.5, "digits": 2, "sep": ","))
 print(tostr(0.00001))

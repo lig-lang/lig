@@ -4,11 +4,11 @@ export function exp(num) as (x)
 export function log(num) as (x)
     return mllog(x)
 
-export function dot(vec, vec) as (left, right)
+export function dot(*vec, *vec) as (left, right)
     return mldot(left, right)
 
-export function matvec(vec, vec) as (matrix, vector)
-    return mlmatvec(matrix, vector)
+export function matvec(*vec, *vec) as (matrix, vector)
+    return & mlmatvec(matrix, vector)
 
 export function sigmoid(num) as (x)
     if x >= 0
@@ -22,16 +22,16 @@ export function binaryentropy(num) as (p)
     q = 1 - p
     return -(p * log(p) + q * log(q))
 
-export function vsum(vec) as (values)
+export function vsum(*vec) as (values)
     total = 0
     for value in values
         total += value
     return total
 
-export function mean(vec) as (values)
+export function mean(*vec) as (values)
     return vsum(values) / count(values)
 
-export function argmax(vec) as (values)
+export function argmax(*vec) as (values)
     best = 0
     largest = values[0]
     for i in [1 .. count(values) - 1]
@@ -46,9 +46,9 @@ function shiftedexp(num, num) as (score, peak)
         return 0.0
     return exp(score - peak)
 
-export function softmax(vec) as (scores)
+export function softmax(*vec) as (scores)
     peak = max(scores)
-    weights = [0 .. count(scores) - 1]
+    weights = & [0 .. count(scores) - 1]
     normalizer = 0.0
     for i in [0 .. count(scores) - 1]
         weight = shiftedexp(scores[i], peak)
@@ -58,7 +58,7 @@ export function softmax(vec) as (scores)
         weights[i] = weights[i] / normalizer
     return weights
 
-export function crossentropy(vec, num) as (scores, label)
+export function crossentropy(*vec, num) as (scores, label)
     correct = scores[label]
     peak = max(scores)
     normalizer = 0.0
@@ -71,27 +71,27 @@ export function crossentropy(vec, num) as (scores, label)
         gap = (peak + 0.0) - correct
     return gap + log(normalizer)
 
-export function matmat(vec, vec) as (left, right)
+export function matmat(*vec, *vec) as (left, right)
     if count(left) == 0 or count(right) == 0
-        return ["ok": false, "reason": "matmat requires nonempty matrices"]
+        return & ["ok": false, "reason": "matmat requires nonempty matrices"]
     inner = count(right)
     width = count(right[0])
     for row in left
         if count(row) != inner
-            return ["ok": false, "reason": "matmat dimension mismatch"]
+            return & ["ok": false, "reason": "matmat dimension mismatch"]
     for row in right
         if count(row) != width
-            return ["ok": false, "reason": "matmat requires rectangular matrices"]
-    columns = [0 .. width - 1]
+            return & ["ok": false, "reason": "matmat requires rectangular matrices"]
+    columns = & [0 .. width - 1]
     for j in [0 .. width - 1]
-        column = [0 .. inner - 1]
+        column = & [0 .. inner - 1]
         for k in [0 .. inner - 1]
             column[k] = right[k][j]
         columns[j] = column
-    result = [0 .. count(left) - 1]
+    result = & [0 .. count(left) - 1]
     for i in [0 .. count(left) - 1]
-        row = [0 .. width - 1]
+        row = & [0 .. width - 1]
         for j in [0 .. width - 1]
             row[j] = dot(left[i], columns[j])
         result[i] = row
-    return ["ok": true, "value": result]
+    return & ["ok": true, "value": result]

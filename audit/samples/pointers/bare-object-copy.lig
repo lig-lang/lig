@@ -1,0 +1,4 @@
+object Example {
+}
+a = & Example()
+b = objcopy(a)

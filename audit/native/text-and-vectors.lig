@@ -1,10 +1,10 @@
-function first(vec) as (values)
+function first(*vec) as (values)
     return values[0]
 
 function twice(str) as (text)
     return text + text
 
-values = ["山", 9, false]
+values = & ["山", 9, false]
 print(count(values))
 print(first(values))
 print(values[-2])
@@ -16,14 +16,14 @@ print(count(values[1 .. -1]))
 print(values[0 .. 1][1])
 print(count(values[20 .. 19]))
 print([values][0] == values)
-print([1] == [1])
+print( & [1] == & [1])
 print(twice("あ"))
 print(count(twice("あ")))
 print("東京" == "東" + "京")
 print("東京" != "大阪")
 print("a" < "b")
 print("" + "quoted: \"x\"")
-print(count([]))
+print(count( & []))
 escaped = "\u{41}\u{e9}\u{1F338}\u{0}B"
 print(count(escaped))
 print(escaped == "Aé🌸\u{0}B")
@@ -33,7 +33,7 @@ print("A\u{0}B" > "A")
 for c in escaped[3 .. 4]
     print(count(c))
 
-function setfirst(vec) as (items)
+function setfirst(*vec) as (items)
     items[0] += "!"
     return
 

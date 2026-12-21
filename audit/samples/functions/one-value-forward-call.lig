@@ -10,5 +10,5 @@ function apply(func, num) as (action, input)
     return action(input)
 
 evaluate = fib
-tools = ["run": evaluate]
+tools = & ["run": evaluate]
 print(apply(tools["run"], 6))      // 8

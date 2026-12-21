@@ -1,6 +1,6 @@
-first = []
+first = & []
 for i in [1 .. 2]
-    a = [i, 2.5]
+    a = & [i, 2.5]
     if i == 1
         first = a
 print(first)

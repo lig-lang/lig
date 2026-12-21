@@ -69,7 +69,7 @@ jobs:
           set -euo pipefail
           sample_dir="$(mktemp -d)"
           cat > "$sample_dir/data.lig" <<'LIG'
-          export scores = [3, 1, 2]
+          export scores = & [3, 1, 2]
           export function add(num, num) as (x, y)
               return x + y
           LIG
@@ -108,7 +108,7 @@ jobs:
                   print("child")
           }
           function create()
-              return Child()
+              return & Child()
           instance = create()
           LIG
           actual="$(timeout 15 rust/target/debug/lig "$sample_dir/dev.lig")"
@@ -120,7 +120,7 @@ jobs:
                   function hidden()
                       return 1
           }
-          instance = Example()
+          instance = & Example()
           method = instance.hidden
           LIG
           if timeout 15 rust/target/debug/lig "$sample_dir/private.lig" 2>"$sample_dir/error"; then
@@ -187,9 +187,9 @@ jobs:
           cp stdlib/ml.lig "$sample_dir/ml.lig"
           cat > "$sample_dir/kernels.lig" <<'LIG'
           import "ml.lig"
-          print(dot([1, 2], [3, 4]))
-          print(dot([], []))
-          print(matvec([[1, 2], [3, 4]], [2, 3]))
+          print(dot( & [1, 2], & [3, 4]))
+          print(dot( & [], & []))
+          print(matvec( & [[1, 2], [3, 4]], & [2, 3]))
           print(exp(0))
           print(log(1))
           print(sigmoid(-1000))
@@ -211,10 +211,10 @@ jobs:
             grep -F "$diagnostic" "$sample_dir/stderr"
           }
 
-          expect_error 'dot([1, 2], [3])' 'dimension mismatch'
-          expect_error 'dot([1, "x"], [3, 4])' 'requires numeric values'
-          expect_error 'matvec([[1, 2], [3]], [2, 3])' 'dimension mismatch'
-          expect_error 'matvec([], ["x"])' 'requires numeric values'
+          expect_error 'dot( & [1, 2], & [3])' 'dimension mismatch'
+          expect_error 'dot( & [1, "x"], & [3, 4])' 'requires numeric values'
+          expect_error 'matvec( & [[1, 2], [3]], & [2, 3])' 'dimension mismatch'
+          expect_error 'matvec( & [], & ["x"])' 'requires numeric values'
           expect_error 'log(0)' 'requires a positive number'
           expect_error 'exp(1000)' 'non-finite result'
       - name: Compile and run standalone LIG executables

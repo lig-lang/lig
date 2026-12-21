@@ -1,4 +1,4 @@
-result = readfile("scores.txt")
+result = & readfile("scores.txt")
 if result["ok"]
     print(result["value"])
 else

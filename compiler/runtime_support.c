@@ -26,7 +26,9 @@
 #define LIG_ABI
 #endif
 
-enum { INTEGER = 1, LIG_BOOL = 2, TEXT = 3, VECTOR = 4, REAL = 5, OBJECT = 6, CALLABLE = 7, CLASS = 8, METHOD = 9, SUPER = 10 };
+/* RAW tags distinguish freshly produced bodies from stored pointer values.
+ * The payload, object layout and vector storage remain unchanged. */
+enum { INTEGER = 1, LIG_BOOL = 2, TEXT = 3, VECTOR = 4, REAL = 5, OBJECT = 6, CALLABLE = 7, CLASS = 8, METHOD = 9, SUPER = 10, RAW_VECTOR = 11, RAW_OBJECT = 12 };
 
 typedef struct {
     uintptr_t payload;
@@ -86,6 +88,7 @@ typedef struct {
     const Text *name;
     uint64_t tag;
     uint64_t public;
+    const Class *object_type;
 } Field;
 
 typedef struct {
@@ -122,7 +125,7 @@ typedef struct {
 enum { REGULAR_METHOD, CONSTRUCTOR, DESTRUCTOR };
 static Object *objects;
 
-_Static_assert(sizeof(Class) == 48 && sizeof(Field) == 24 && sizeof(Method) == 56, "assembly object layout");
+_Static_assert(sizeof(Class) == 48 && sizeof(Field) == 32 && sizeof(Method) == 56, "assembly object layout");
 
 _Static_assert(offsetof(Callable, signatures) == 56, "assembly callable layout");
 _Static_assert(sizeof(Signature) == 32 && sizeof(Parameter) == 24, "assembly signature layout");
@@ -294,6 +297,30 @@ static void push_entry(Vector *vector, const Text *key, Value value) {
     if (vector->keys)
         vector->keys[vector->length] = key;
     vector->items[vector->length++] = value;
+}
+
+LIG_ABI Value lig_native_raw(Value value) {
+    if (value.tag == VECTOR) value.tag = RAW_VECTOR;
+    else if (value.tag == OBJECT) value.tag = RAW_OBJECT;
+    return value;
+}
+
+LIG_ABI Value lig_native_materialize(Value value) {
+    if (value.tag == RAW_VECTOR) value.tag = VECTOR;
+    else if (value.tag == RAW_OBJECT) value.tag = OBJECT;
+    return value;
+}
+
+LIG_ABI Value lig_native_address(Value value) {
+    if (value.tag != RAW_VECTOR && value.tag != RAW_OBJECT)
+        fail("& requires a vector or instance body");
+    return lig_native_materialize(value);
+}
+
+LIG_ABI Value lig_native_storable(Value value) {
+    if (value.tag == RAW_VECTOR || value.tag == RAW_OBJECT)
+        fail("vector or instance body requires &");
+    return value;
 }
 
 LIG_ABI Value lig_native_literal(size_t capacity) {
@@ -661,6 +688,7 @@ static void append_characters(Vector *result, const Text *text) {
 }
 
 LIG_ABI void lig_native_literal_spread(Vector *result, Value value) {
+    value = lig_native_materialize(value);
     if (value.tag == TEXT) {
         append_characters(result, (const Text *)value.payload);
         return;
@@ -1293,11 +1321,12 @@ LIG_ABI int lig_native_field_set(Object *object, const Class *caller, const Text
     }
     if (!field->public && owner != caller)
         fail("object field is private");
-    if (!matches_parameter(field->tag, value)) {
+    Parameter expected = {field->name, field->tag, field->object_type};
+    if (parameter_rank(&expected, value) == SIZE_MAX) {
         static const char *const errors[] = {
             [INTEGER] = "field expects num", [LIG_BOOL] = "field expects bool",
-            [TEXT] = "field expects str", [VECTOR] = "field expects vec",
-            [OBJECT] = "field expects obj", [CALLABLE] = "field expects func"
+            [TEXT] = "field expects str", [VECTOR] = "field expects *vec",
+            [OBJECT] = "field expects the declared instance pointer type", [CALLABLE] = "field expects func"
         };
         fail(errors[field->tag]);
     }
@@ -1364,18 +1393,41 @@ static Value call_value(Value target, const Vector *args, int use_special, const
             fail("positional arguments must precede named arguments");
     }
 
-    if (target.tag == CLASS || target.tag == METHOD)
-        return call_object(target, args, caller);
+    if (target.tag == CLASS || target.tag == METHOD) {
+        Value result = call_object(target, args, caller);
+        return target.tag == CLASS ? lig_native_raw(result) : result;
+    }
     if (target.tag == SUPER)
         fail("super must name a method");
     if (target.tag != CALLABLE)
         fail("value is not callable");
     const Callable *callable = (const Callable *)target.payload;
 
+    int builtin = callable->builtin || callable->options;
+    Vector normalized = *args;
+    Value *normalized_items = NULL;
+    if (builtin) {
+        for (size_t i = 0; i < args->length; ++i) {
+            if (args->items[i].tag != RAW_VECTOR && args->items[i].tag != RAW_OBJECT)
+                continue;
+            normalized_items = allocate(args->length, sizeof(Value), 0);
+            for (size_t j = 0; j < args->length; ++j)
+                normalized_items[j] = lig_native_materialize(args->items[j]);
+            normalized.items = normalized_items;
+            args = &normalized;
+            break;
+        }
+    }
+    int returns_existing = builtin && callable->name &&
+        ((callable->name->length == 3 && memcmp(callable->name->bytes, "min", 3) == 0) ||
+         (callable->name->length == 3 && memcmp(callable->name->bytes, "max", 3) == 0));
+
     if (callable->options && (named || !callable->builtin)) {
         if (callable->count != SIZE_MAX && positional != callable->count)
             fail("no matching function signature");
-        return callable->options(args, positional, caller);
+        Value result = callable->options(args, positional, caller);
+        free(normalized_items);
+        return returns_existing ? result : lig_native_raw(result);
     }
 
     NativeBody body = NULL;
@@ -1405,6 +1457,10 @@ static Value call_value(Value target, const Vector *args, int use_special, const
 
     Value result = body(bound ? bound : args->items);
     free(bound);
+    if (builtin) {
+        free(normalized_items);
+        if (!returns_existing) result = lig_native_raw(result);
+    }
     return result;
 }
 
@@ -1456,6 +1512,8 @@ static Value reference_text(Value value) {
 }
 
 LIG_ABI int lig_native_compare(Value left, Value right, int ordered) {
+    left = lig_native_materialize(left);
+    right = lig_native_materialize(right);
     if (left.tag == INTEGER && right.tag == INTEGER)
         return ((int64_t)left.payload > (int64_t)right.payload) -
                ((int64_t)left.payload < (int64_t)right.payload);
