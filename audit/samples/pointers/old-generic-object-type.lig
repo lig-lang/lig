@@ -1,0 +1,2 @@
+function f(obj) as (value)
+    return 0

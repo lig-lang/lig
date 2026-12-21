@@ -1,0 +1,4 @@
+function key(*vec) as (value)
+    return value[0]
+a = & [1]
+b = & min([a], "key": key)

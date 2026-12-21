@@ -1,5 +1,5 @@
-a = [[1], 2]
-b = veccopy(a)
+a = & [[1], 2]
+b = & veccopy(a)
 b[0][0] = 9
 b[1] = 8
 print(a)

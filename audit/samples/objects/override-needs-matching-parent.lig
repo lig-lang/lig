@@ -4,4 +4,4 @@ object Thing {
         function f()
             return 1
 }
-t = Thing()
+t = & Thing()

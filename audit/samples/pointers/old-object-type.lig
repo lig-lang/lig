@@ -1,0 +1,4 @@
+object Example {
+}
+function f(obj(Example)) as (value)
+    return 0

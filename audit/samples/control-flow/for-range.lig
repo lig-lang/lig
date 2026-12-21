@@ -1,4 +1,4 @@
-function endpoint(vec, num) as (bounds, index)
+function endpoint(*vec, num) as (bounds, index)
     print(index)
     return bounds[index]
 
@@ -7,7 +7,7 @@ function firstvalue()
         return value
     return 0
 
-bounds = [2, 4]
+bounds = & [2, 4]
 i = 9
 for i in [endpoint(bounds, 0) .. endpoint(bounds, 1)]
     print(i)

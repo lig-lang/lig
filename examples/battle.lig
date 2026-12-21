@@ -9,11 +9,11 @@ object Hero {
             hp = hp - amount
 }
 
-function boostfirst(vec, num) as (attacks, bonus)
+function boostfirst(*vec, num) as (attacks, bonus)
     attacks[0] = attacks[0] + bonus
 
-hero = Hero(30)
-attacks = [8, 12, 15]
+hero = & Hero(30)
+attacks = & [8, 12, 15]
 boostfirst(attacks, 2)
 
 turns = 0

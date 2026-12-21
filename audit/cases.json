@@ -812,5 +812,268 @@
     "out": "",
     "diagnostic": "indentation must use ASCII spaces or tabs",
     "errorPattern": "\\(line 3\\)"
+  },
+  {
+    "name": "pointer: sharing and generation",
+    "out": "20\n100\n6\n6\n[1, 2]\n90\n90\n50\n99\n77\n20\n9\nab\n1\n2\n3\n4\n20\n2\n3\nx\n",
+    "source": "pointers/sharing-and-generation.lig",
+    "fixtures": []
+  },
+  {
+    "name": "pointer: builtin result classification",
+    "out": "5\n[5, 3]\nab\n[1, 2, 3]\n[\"a\", \"b\"]\n[\"b\", \"a\"]\n[\"c\", \"a\"]\n",
+    "source": "pointers/builtin-result-classification.lig",
+    "fixtures": []
+  },
+  {
+    "name": "pointer: typed instance field",
+    "out": "true\n10\n",
+    "source": "pointers/typed-instance-field.lig",
+    "fixtures": []
+  },
+  {
+    "name": "pointer: constructor happens once",
+    "out": "42\ntrue\n",
+    "source": "pointers/constructor-happens-once.lig",
+    "fixtures": []
+  },
+  {
+    "name": "pointer: bare vector",
+    "out": "",
+    "source": "pointers/bare-vector.lig",
+    "fixtures": [],
+    "status": 1,
+    "diagnostic": "requires &"
+  },
+  {
+    "name": "pointer: bare instance",
+    "out": "",
+    "source": "pointers/bare-instance.lig",
+    "fixtures": [],
+    "status": 1,
+    "diagnostic": "requires &"
+  },
+  {
+    "name": "pointer: bare return",
+    "out": "",
+    "source": "pointers/bare-return.lig",
+    "fixtures": [],
+    "status": 1,
+    "diagnostic": "requires &"
+  },
+  {
+    "name": "pointer: bare typed argument",
+    "out": "",
+    "source": "pointers/bare-typed-argument.lig",
+    "fixtures": [],
+    "status": 1,
+    "diagnostic": "no matching function"
+  },
+  {
+    "name": "pointer: bare copy",
+    "out": "",
+    "source": "pointers/bare-copy.lig",
+    "fixtures": [],
+    "status": 1,
+    "diagnostic": "requires &"
+  },
+  {
+    "name": "pointer: bare slice",
+    "out": "",
+    "source": "pointers/bare-slice.lig",
+    "fixtures": [],
+    "status": 1,
+    "diagnostic": "requires &"
+  },
+  {
+    "name": "pointer: bare append",
+    "out": "",
+    "source": "pointers/bare-append.lig",
+    "fixtures": [],
+    "status": 1,
+    "diagnostic": "requires &"
+  },
+  {
+    "name": "pointer: address existing pointer",
+    "out": "",
+    "source": "pointers/address-existing-pointer.lig",
+    "fixtures": [],
+    "status": 1,
+    "diagnostic": "requires a vector or instance body"
+  },
+  {
+    "name": "pointer: address function result",
+    "out": "",
+    "source": "pointers/address-function-result.lig",
+    "fixtures": [],
+    "status": 1,
+    "diagnostic": "requires a vector or instance body"
+  },
+  {
+    "name": "pointer: address scalar",
+    "out": "",
+    "source": "pointers/address-scalar.lig",
+    "fixtures": [],
+    "status": 1,
+    "diagnostic": "requires a vector or instance body"
+  },
+  {
+    "name": "pointer: address string",
+    "out": "",
+    "source": "pointers/address-string.lig",
+    "fixtures": [],
+    "status": 1,
+    "diagnostic": "requires a vector or instance body"
+  },
+  {
+    "name": "pointer: address bool",
+    "out": "",
+    "source": "pointers/address-bool.lig",
+    "fixtures": [],
+    "status": 1,
+    "diagnostic": "requires a vector or instance body"
+  },
+  {
+    "name": "pointer: address twice",
+    "out": "",
+    "source": "pointers/address-twice.lig",
+    "fixtures": [],
+    "status": 1,
+    "diagnostic": "requires a vector or instance body"
+  },
+  {
+    "name": "pointer: address no right space",
+    "out": "",
+    "source": "pointers/address-no-right-space.lig",
+    "fixtures": [],
+    "status": 1,
+    "diagnostic": "requires spaces"
+  },
+  {
+    "name": "pointer: address no left space",
+    "out": "",
+    "source": "pointers/address-no-left-space.lig",
+    "fixtures": [],
+    "status": 1,
+    "diagnostic": "requires spaces"
+  },
+  {
+    "name": "pointer: address compact constructor",
+    "out": "",
+    "source": "pointers/address-compact-constructor.lig",
+    "fixtures": [],
+    "status": 1,
+    "diagnostic": "requires spaces"
+  },
+  {
+    "name": "pointer: old vector type",
+    "out": "",
+    "source": "pointers/old-vector-type.lig",
+    "fixtures": [],
+    "status": 1,
+    "diagnostic": "unsupported parameter type"
+  },
+  {
+    "name": "pointer: old generic object type",
+    "out": "",
+    "source": "pointers/old-generic-object-type.lig",
+    "fixtures": [],
+    "status": 1,
+    "diagnostic": "unsupported parameter type"
+  },
+  {
+    "name": "pointer: old object type",
+    "out": "",
+    "source": "pointers/old-object-type.lig",
+    "fixtures": [],
+    "status": 1,
+    "diagnostic": "unsupported parameter type"
+  },
+  {
+    "name": "pointer: spaced pointer type",
+    "out": "",
+    "source": "pointers/spaced-pointer-type.lig",
+    "fixtures": [],
+    "status": 1,
+    "diagnostic": "unsupported parameter type"
+  },
+  {
+    "name": "pointer: generic pointer type",
+    "out": "",
+    "source": "pointers/generic-pointer-type.lig",
+    "fixtures": [],
+    "status": 1,
+    "diagnostic": "unsupported parameter type"
+  },
+  {
+    "name": "pointer: bare field assignment",
+    "out": "",
+    "source": "pointers/bare-field-assignment.lig",
+    "fixtures": [],
+    "status": 1,
+    "diagnostic": "requires &"
+  },
+  {
+    "name": "pointer: bare element assignment",
+    "out": "",
+    "source": "pointers/bare-element-assignment.lig",
+    "fixtures": [],
+    "status": 1,
+    "diagnostic": "requires &"
+  },
+  {
+    "name": "pointer: pointer typed field mismatch",
+    "out": "",
+    "source": "pointers/pointer-typed-field-mismatch.lig",
+    "fixtures": [],
+    "status": 1,
+    "diagnostic": "expects"
+  },
+  {
+    "name": "pointer: bare object copy",
+    "out": "",
+    "source": "pointers/bare-object-copy.lig",
+    "fixtures": [],
+    "status": 1,
+    "diagnostic": "requires &"
+  },
+  {
+    "name": "pointer: address existing min result",
+    "out": "",
+    "source": "pointers/address-existing-min-result.lig",
+    "fixtures": [],
+    "status": 1,
+    "diagnostic": "requires a vector or instance body"
+  },
+  {
+    "name": "pointer: address string append",
+    "out": "",
+    "source": "pointers/address-string-append.lig",
+    "fixtures": [],
+    "status": 1,
+    "diagnostic": "requires a vector or instance body"
+  },
+  {
+    "name": "pointer: generic instance pointer type",
+    "out": "",
+    "source": "pointers/generic-instance-pointer-type.lig",
+    "fixtures": [],
+    "status": 1,
+    "diagnostic": "unsupported parameter type"
+  },
+  {
+    "name": "pointer: bare instance parameter",
+    "out": "",
+    "source": "pointers/bare-instance-parameter.lig",
+    "fixtures": [],
+    "status": 1,
+    "diagnostic": "no matching function"
+  },
+  {
+    "name": "pointer: address operator reserved",
+    "out": "",
+    "source": "pointers/address-operator-reserved.lig",
+    "fixtures": [],
+    "status": 1
   }
 ]

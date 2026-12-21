@@ -269,6 +269,10 @@ impl Emitter<'_> {
                 self.out.push_str(", ");
                 self.entries(args)?;
             }
+            Expr::Address(base) => {
+                self.out.push_str("Address(");
+                self.boxed(base)?;
+            }
             Expr::Expand(base) => {
                 self.out.push_str("Expand(");
                 self.boxed(base)?;

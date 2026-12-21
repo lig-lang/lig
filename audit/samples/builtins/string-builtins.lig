@@ -1,7 +1,7 @@
 print(contains("猫犬", "猫"))
 print(find("猫犬", "犬"))
 print(replace("cat cat", "cat", "dog"))
-print(join(split("a,,b,", ","), "/"))
+print(join( & split("a,,b,", ","), "/"))
 print(upper("ß"))
 print(lower("ΟΣ"))
 print(trim("　 x　"))

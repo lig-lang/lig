@@ -1,13 +1,13 @@
 import "../stdlib/ml.lig"
 
-features = [[1.0, -2.0], [1.0, -1.0], [1.0, 1.0], [1.0, 2.0]]
-labels = [0.0, 0.0, 1.0, 1.0]
-weights = [0.0, 0.0]
+features = & [[1.0, -2.0], [1.0, -1.0], [1.0, 1.0], [1.0, 2.0]]
+labels = & [0.0, 0.0, 1.0, 1.0]
+weights = & [0.0, 0.0]
 rate = 0.1
 
 for epoch in [1 .. 40]
     scores = matvec(features, weights)
-    gradient = [0.0, 0.0]
+    gradient = & [0.0, 0.0]
     for i in [0 .. count(features) - 1]
         residual = sigmoid(scores[i]) - labels[i]
         for j in [0 .. count(weights) - 1]
@@ -19,7 +19,7 @@ print("predictions")
 for score in matvec(features, weights)
     print(score >= 0.0)
 
-pool = [[1.0, -3.0], [1.0, 0.0], [1.0, 3.0]]
+pool = & [[1.0, -3.0], [1.0, 0.0], [1.0, 3.0]]
 bestindex = 0
 bestentropy = -1.0
 for i in [0 .. count(pool) - 1]

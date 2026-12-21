@@ -3,6 +3,6 @@ object Thing {
         function f()
             return 10
 }
-t = Thing()
+t = & Thing()
 method = t.f
 print(method())

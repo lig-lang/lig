@@ -5,7 +5,7 @@ private:
 public:
     num hp
 }
-people1 = People(100) //Peopleを設計図に初期値100のインスタンスが作られる.そのポインタがpeople1に保存される **これがオブジェクトの定義文**
+people1 = & People(100) //Peopleを設計図に初期値100のインスタンスが作られる.そのポインタがpeople1に保存される **これがオブジェクトの定義文**
 people1.hp = 30 //people1のポインタの指す先のインスタンスのhpが30に変わる.
 //ラベル付けにあたる変数
 number = 42                       // num。整数と実数を扱う。
@@ -14,8 +14,8 @@ ready = true                      // bool。値は true と false。
 
 //ポインタ変数
 output = print                    // func。ポインタ変数.関数も値として扱う。funcはベクトルの識別番号(ポインタ)を保存する
-scores = [10, 20, 30]             // vec。ポインタ変数.順序のある並び。vecはベクトルの識別番号(ポインタ)を保存する
-profile = ["name": "Koji", "hp": 100]  // vec。名前付きのまとまり。
+scores = & [10, 20, 30]             // vec。ポインタ変数.順序のある並び。vecはベクトルの識別番号(ポインタ)を保存する
+profile = & ["name": "Koji", "hp": 100]  // vec。名前付きのまとまり。
 mage1 = people1 //obj. ポインタ変数.objも値として扱う.関数･配列と同じように識別番号(ポインタ)を保存する
 output(number)
 output(text)

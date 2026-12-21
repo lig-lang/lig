@@ -1,0 +1,5 @@
+object Example {
+}
+function f(*Example) as (value)
+    return 0
+print(f(Example()))

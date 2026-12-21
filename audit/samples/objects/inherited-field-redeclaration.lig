@@ -6,4 +6,4 @@ object B from A {
     public:
         num hp
 }
-a = B()
+a = & B()

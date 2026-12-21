@@ -1,0 +1,21 @@
+function key(*vec) as (item)
+    return item[0]
+a = & [1]
+b = & [2]
+items = & [b, a]
+chosen = min(items, "key": key)
+chosen[0] = 5
+print(a[0])
+helper = append
+c = & helper(a, 3)
+print(c)
+text = helper("a", "b")
+print(text)
+d = & sort([3, 1, 2])
+print(d)
+e = & split("a,b", ",")
+print(e)
+f = & reverse(e)
+print(f)
+g = & set(f, 0, "c")
+print(g)

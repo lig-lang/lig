@@ -1,0 +1,6 @@
+object Example {
+    public:
+        *vec data
+}
+a = & Example()
+a.data = [1]

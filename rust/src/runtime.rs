@@ -43,18 +43,35 @@ enum Value {
     Obj(usize),
     Call(Callable),
     Void,
+    // Temporary body tags use the same arena handles as the corresponding pointers.
+    RawVec(usize),
+    RawObj(usize),
 }
 
 impl Value {
     fn string(text: String) -> Self { Self::Str(Rc::from(text)) }
+
+    fn raw(self) -> Self {
+        match self { Self::Vec(id) => Self::RawVec(id), Self::Obj(id) => Self::RawObj(id), other => other }
+    }
+    fn materialize(self) -> Self {
+        match self { Self::RawVec(id) => Self::Vec(id), Self::RawObj(id) => Self::Obj(id), other => other }
+    }
+    fn address(self) -> Result<Self> {
+        if matches!(self, Self::RawVec(_) | Self::RawObj(_)) { Ok(self.materialize()) } else { Err("& requires a vector or instance body".into()) }
+    }
+    fn storable(self) -> Result<Self> {
+        if matches!(self, Self::RawVec(_) | Self::RawObj(_)) { Err("vector or instance body requires &".into()) } else { Ok(self) }
+    }
 
     fn kind(&self) -> &str {
         match self {
             Self::Int(_) | Self::Real(_) => "num",
             Self::Str(_) => "str",
             Self::Bool(_) => "bool",
-            Self::Vec(_) => "vec",
+            Self::Vec(_) => "*vec",
             Self::Obj(_) => "obj",
+            Self::RawVec(_) | Self::RawObj(_) => "body",
             Self::Call(_) => "func",
             Self::Void => "no value",
         }
@@ -433,7 +450,7 @@ impl Vm {
             for (name, args, value, line) in self.modules[module].program.special.clone() {
                 let args = args.iter().map(|e| self.literal(e)).collect::<Result<Vec<_>>>()
                     .map_err(|e| self.at(module, line, e))?;
-                let value = self.literal(&value).map_err(|e| self.at(module, line, e))?;
+                let value = self.literal(&value).and_then(Value::storable).map_err(|e| self.at(module, line, e))?;
                 let slot = self.names.slot(&name).expect("registered function");
                 let overloads = self.modules[module].overloads(slot);
                 if !overloads.iter().any(|(f, _)| f.types.len() == args.len()
@@ -461,7 +478,7 @@ impl Vm {
         let module = &self.modules[module];
         if self.names.slot(name).is_some_and(|slot| !module.overloads(slot).is_empty())
             || module.program.classes.iter().any(|(class, _)| class.name == name)
-            || syntax::is_type(name)
+            || syntax::is_type(name) || matches!(name, "vec" | "obj")
         {
             return Err(format!("{name:?} is reserved by another definition"));
         }
@@ -534,7 +551,7 @@ impl Vm {
                 distance += 1;
             }
         }
-        (kind == value.kind()).then_some(if kind == "obj" { usize::MAX } else { 0 })
+        (kind == value.kind()).then_some(0)
     }
 
     fn same_signature(&self, left_module: ModuleId, left: &Function, right_module: ModuleId, right: &Function) -> bool {
@@ -587,6 +604,9 @@ impl Vm {
         let mut fields = self.fields(parent)?;
         let definition = self.class(id);
         for field in &definition.fields {
+            if let Some(name) = syntax::object_type(&field.kind) {
+                if self.resolve_class(id.0, name).is_none() { return Err(self.at(id.0, field.line, format!("unknown field object {name}"))); }
+            }
             if fields.insert(field.name.clone(), (id, field.clone(), None)).is_some() {
                 return Err(self.at(id.0, field.line, format!("duplicate field {} in {}", field.name, definition.name)));
             }
@@ -705,10 +725,11 @@ impl Vm {
                 let mut data = Vec::new();
                 for (key, value) in items {
                     let name = key.as_ref().map(|k| self.literal(k).and_then(as_key)).transpose()?;
-                    insert_literal(&mut data, name, self.literal(value)?)?;
+                    insert_literal(&mut data, name, self.literal(value)?.materialize())?;
                 }
-                Ok(self.vector(data))
+                Ok(self.vector(data).raw())
             }
+            Expr::Address(value) => self.literal(value)?.address(),
             _ => Err("one-value definitions require literals".into()),
         }
     }
@@ -805,8 +826,9 @@ impl Vm {
                 let layout = frame.local.is_none().then(|| self.modules[frame.module].memory_layouts
                     .get(&stmt.line).copied()).flatten();
                 let value = match (layout, expression) {
-                    (Some(layout), Expr::Vec(items)) => {
-                        let data = self.eval_entries(frame, items)?;
+                    (Some(layout), Expr::Address(inner)) if matches!(inner.as_ref(), Expr::Vec(_)) => {
+                        let Expr::Vec(items) = inner.as_ref() else { unreachable!() };
+                        let data = self.eval_entries(frame, items, true)?;
                         self.placed_vector(layout, data)?
                     }
                     _ => self.value(frame, expression)?,
@@ -815,13 +837,13 @@ impl Vm {
                     let op = &op[..1];
                     self.binary(frame, op, self.names.slot(op), old, value)?
                 } else { value };
-                self.assign(frame, location, value)?;
+                self.assign(frame, location, value.storable()?)?;
             }
             Kind::Expression(expr) => { self.eval(frame, expr)?; }
             Kind::Return(expr) => {
                 let value = if let Some(expr) = expr { self.value(frame, expr)? } else { Value::Void };
                 if frame.local.is_none() { return Err("return outside a function".into()); }
-                return Ok(Flow::Return(value));
+                return Ok(Flow::Return(value.storable()?));
             }
             Kind::If(condition, yes, no) => {
                 let body = if self.value(frame, condition)?.boolean()? { yes } else { no };
@@ -840,7 +862,7 @@ impl Vm {
                         return self.for_values(frame, name.slot, body, (first..=last).map(Value::Int));
                     }
                 }
-                let values: Vec<Value> = match self.value(frame, expression)? {
+                let values: Vec<Value> = match self.value(frame, expression)?.materialize() {
                     Value::Vec(id) => self.vector_entries(id).iter().map(|(_, value)| value.clone()).collect(),
                     Value::Str(s) => s.chars().map(|ch| Value::string(ch.to_string())).collect(),
                     _ => return Err("for needs a vec or str".into()),
@@ -878,11 +900,11 @@ impl Vm {
                 Ok(Location::Name(name))
             }
             Expr::Get(base, index) => {
-                let Value::Vec(id) = self.value(frame, base)? else { return Err("element assignment needs a vec".into()); };
+                let Value::Vec(id) = self.value(frame, base)?.materialize() else { return Err("element assignment needs a vec".into()); };
                 Ok(Location::Element(id, Index::from(self.value(frame, index)?)?))
             }
             Expr::Field(base, name) => {
-                let Value::Obj(id) = self.value(frame, base)? else { return Err("field assignment needs an obj".into()); };
+                let Value::Obj(id) = self.value(frame, base)?.materialize() else { return Err("field assignment needs an obj".into()); };
                 Ok(Location::Field(id, name.clone()))
             }
             _ => Err("invalid assignment target".into()),
@@ -921,9 +943,9 @@ impl Vm {
             }
             Location::Field(id, name) => {
                 self.field_access(frame, id, &name)?;
-                let (_, field, slot) = self.objects[id].fields.get_mut(&name).unwrap();
-                if value.kind() != field.kind { return Err(format!("field {name} expects {}", field.kind)); }
-                *slot = Some(value);
+                let (owner, field, _) = &self.objects[id].fields[&name];
+                if self.parameter_rank(owner.0, &field.kind, &value).is_none() { return Err(format!("field {name} expects {}", field.kind)); }
+                self.objects[id].fields.get_mut(&name).unwrap().2 = Some(value);
             }
             Location::Element(id, Index::Offset(index)) => {
                 let index = normalize_index(index, self.vector_len(id))?;
@@ -947,7 +969,7 @@ impl Vm {
         if matches!(value, Value::Void) { Err("expression produced no value".into()) } else { Ok(value) }
     }
 
-    fn eval_entries(&mut self, frame: &mut Frame, items: &[(Option<Expr>, Expr)]) -> Result<Entries> {
+    fn eval_entries(&mut self, frame: &mut Frame, items: &[(Option<Expr>, Expr)], literal: bool) -> Result<Entries> {
         let mut data = Vec::new();
         for (key, expr) in items {
             let name = key.as_ref().map(|k| self.value(frame, k).and_then(as_key)).transpose()?;
@@ -959,14 +981,17 @@ impl Vm {
                     data.extend((first..=last).map(|n| (None, Value::Int(n))));
                 }
                 (None, Expr::Expand(expr)) => {
-                    let entries = match self.value(frame, expr)? {
+                    let entries = match self.value(frame, expr)?.materialize() {
                         Value::Vec(id) => self.vector_entries(id).into_owned(),
                         Value::Str(s) => s.chars().map(|c| (None, Value::string(c.to_string()))).collect(),
                         _ => return Err("expansion needs a vec or str".into()),
                     };
                     for (key, value) in entries { insert_literal(&mut data, key, value)?; }
                 }
-                (name, expr) => insert_literal(&mut data, name, self.value(frame, expr)?)?,
+                (name, expr) => {
+                    let value = self.value(frame, expr)?;
+                    insert_literal(&mut data, name, if literal { value.materialize() } else { value })?;
+                }
             }
         }
         Ok(data)
@@ -987,19 +1012,20 @@ impl Vm {
             Expr::Bool(b) => Ok(Value::Bool(*b)),
             Expr::Name(name) => self.lookup(frame, name),
             Expr::Vec(items) => {
-                let data = self.eval_entries(frame, items)?;
-                Ok(self.vector(data))
+                let data = self.eval_entries(frame, items, true)?;
+                Ok(self.vector(data).raw())
             }
+            Expr::Address(inner) => self.value(frame, inner)?.address(),
             Expr::Range(..) | Expr::Expand(..) => Err("range or expansion is not allowed here".into()),
             Expr::Get(base, index) => {
-                let base = self.value(frame, base)?;
+                let base = self.value(frame, base)?.materialize();
                 if let Expr::Range(first, last) = index.as_ref() {
                     let (first, last) = self.bounds(frame, first, last)?;
                     return match base {
                         Value::Vec(id) => {
                             let range = slice_range(first, last, self.vector_len(id))?;
                             let entries = self.vector_entries(id)[range].to_vec();
-                            Ok(self.vector(entries))
+                            Ok(self.vector(entries).raw())
                         }
                         Value::Str(s) => {
                             let range = slice_range(first, last, s.chars().count())?;
@@ -1019,7 +1045,7 @@ impl Vm {
                 }
             }
             Expr::Field(base, name) => {
-                match self.value(frame, base)? {
+                match self.value(frame, base)?.materialize() {
                     Value::Obj(id) if self.objects[id].fields.contains_key(name) => self.read_field(frame, id, name),
                     Value::Obj(id) if self.has_method(frame, self.objects[id].class, name)? =>
                         Ok(Value::Call(Callable::Method(id, self.objects[id].class, name.clone()))),
@@ -1030,7 +1056,7 @@ impl Vm {
             }
             Expr::Call(target, args) => {
                 let target = self.value(frame, target)?;
-                let args = self.eval_entries(frame, args)?;
+                let args = self.eval_entries(frame, args, false)?;
                 self.call(frame, target, args)
             }
             Expr::Unary(op, operand) => {
@@ -1116,7 +1142,12 @@ impl Vm {
             else if named { return Err("positional arguments must precede named arguments".into()); }
         }
         match target {
-            Callable::Builtin(name) => self.builtin(frame, &name, args),
+            Callable::Builtin(name) => {
+                let mut args = args;
+                for (_, value) in &mut args { *value = std::mem::replace(value, Value::Void).materialize(); }
+                let value = self.builtin(frame, &name, args)?;
+                if matches!(name.as_str(), "min" | "max") { Ok(value) } else { Ok(value.raw()) }
+            },
             Callable::Function(module, slot, exported_only) => {
                 let imported = if exported_only { None } else { self.modules[module].imported_from(slot) };
                 let sources = std::iter::once((module, exported_only)).chain(imported.map(|dep| (dep, true)));
@@ -1156,7 +1187,7 @@ impl Vm {
                 if let Some((owner, f, values)) = constructor {
                     self.invoke(owner.0, f, values, Some((instance, owner)))?;
                 }
-                Ok(Value::Obj(instance))
+                Ok(Value::Obj(instance).raw())
             }
             Callable::Method(instance, start, name) => {
                 let (owner, f, values) = self.find_method(start, &name, &args)?.ok_or_else(|| format!("no matching method {name}"))?;
@@ -1203,6 +1234,8 @@ impl Vm {
                 active.remove(id);
                 format!("[{elements}]")
             }
+            Value::RawVec(id) => self.display(&Value::Vec(*id)),
+            Value::RawObj(id) => self.display(&Value::Obj(*id)),
             Value::Obj(id) => format!("<{}>", self.class(self.objects[*id].class).name),
             Value::Call(Callable::Builtin(name) | Callable::Method(_, _, name)) => format!("<function {name}>"),
             Value::Call(Callable::Function(_, slot, _)) => format!("<function {}>", self.names.text(*slot)),
@@ -1341,7 +1374,7 @@ fn equal(a: &Value, b: &Value) -> bool {
         (Value::Int(_) | Value::Real(_), Value::Int(_) | Value::Real(_)) => number_cmp(a, b) == Ordering::Equal,
         (Value::Str(a), Value::Str(b)) => a == b,
         (Value::Bool(a), Value::Bool(b)) => a == b,
-        (Value::Vec(a), Value::Vec(b)) | (Value::Obj(a), Value::Obj(b)) => a == b,
+        (Value::Vec(a) | Value::RawVec(a), Value::Vec(b) | Value::RawVec(b)) | (Value::Obj(a) | Value::RawObj(a), Value::Obj(b) | Value::RawObj(b)) => a == b,
         // An exported view restricts which overloads can be called, but refers
         // to the same function as a value obtained inside the defining module.
         (Value::Call(Callable::Function(a_module, a_name, _)), Value::Call(Callable::Function(b_module, b_name, _))) => {

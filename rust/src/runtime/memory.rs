@@ -82,7 +82,7 @@ impl Placement {
 
 fn vector_definition(body: &[Stmt], placement: &Placement) -> bool {
     body.iter().any(|statement| match &statement.kind {
-        Kind::Set(Expr::Name(name), op, Expr::Vec(_), _) => {
+        Kind::Set(Expr::Name(name), op, Expr::Address(inner), _) if matches!(inner.as_ref(), Expr::Vec(_)) => {
             statement.line == placement.source_line && name.text == placement.name && op == "="
         }
         Kind::For(_, _, body) | Kind::Loop(_, body) => vector_definition(body, placement),

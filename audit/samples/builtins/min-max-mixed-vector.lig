@@ -1,1 +1,1 @@
-print(max([1, 2, "z"]))
+print(max( & [1, 2, "z"]))

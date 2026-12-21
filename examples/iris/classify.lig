@@ -2,12 +2,12 @@ import "../../stdlib/data.lig"
 import "../../stdlib/ml.lig"
 
 function zeros(num) as (size)
-    values = [0 .. size - 1]
+    values = & [0 .. size - 1]
     for i in [0 .. size - 1]
         values[i] = 0.0
     return values
 
-function normalize(vec, vec) as (train, test)
+function normalize(*vec, *vec) as (train, test)
     // Fit the scaling on the training rows only. Column zero is the bias.
     for j in [1 .. 4]
         center = 0.0
@@ -24,10 +24,10 @@ function normalize(vec, vec) as (train, test)
         for sample in test
             sample[0][j] = (sample[0][j] - center) / scale
 
-function fit(vec) as (train)
-    weights = [zeros(5), zeros(5), zeros(5)]
+function fit(*vec) as (train)
+    weights = & [zeros(5), zeros(5), zeros(5)]
     for epoch in [1 .. 120]
-        gradient = [zeros(5), zeros(5), zeros(5)]
+        gradient = & [zeros(5), zeros(5), zeros(5)]
         for sample in train
             features = sample[0]
             label = sample[1]
@@ -44,7 +44,7 @@ function fit(vec) as (train)
     return weights
 
 path = "examples/iris/iris.csv"
-parameters = args()
+parameters = & args()
 if count(parameters) > 0
     path = parameters[0]
 dataset = readcsv(path)
@@ -52,24 +52,24 @@ if not dataset["ok"]
     warn(dataset["reason"])
     exit(1)
 
-classes = ["Iris-setosa": 0, "Iris-versicolor": 1, "Iris-virginica": 2]
-testmask = [false, false, false]
+classes = & ["Iris-setosa": 0, "Iris-versicolor": 1, "Iris-virginica": 2]
+testmask = & [false, false, false]
 for k in [0 .. 2]
-    selected = shuffle([0 .. 49], 42 + k)
+    selected = shuffle( & [0 .. 49], 42 + k)
     mask = zeros(50)
     for j in [0 .. 9]
         mask[selected[j]] = 1
     testmask[k] = mask
 
-train = [0 .. 119]
-test = [0 .. 29]
-seen = [0, 0, 0]
+train = & [0 .. 119]
+test = & [0 .. 29]
+seen = & [0, 0, 0]
 traincount = 0
 testcount = 0
 for row in dataset["value"]
     label = classes[row[4]]
-    features = [1.0, tonum(row[0]), tonum(row[1]), tonum(row[2]), tonum(row[3])]
-    sample = [features, label]
+    features = & [1.0, tonum(row[0]), tonum(row[1]), tonum(row[2]), tonum(row[3])]
+    sample = & [features, label]
     if testmask[label][seen[label]] == 1
         test[testcount] = sample
         testcount += 1
@@ -82,7 +82,7 @@ normalize(train, test)
 weights = fit(train)
 correct = 0
 loss = 0.0
-confusion = [[0, 0, 0], [0, 0, 0], [0, 0, 0]]
+confusion = & [[0, 0, 0], [0, 0, 0], [0, 0, 0]]
 for sample in test
     label = sample[1]
     scores = matvec(weights, sample[0])
