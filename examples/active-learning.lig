@@ -6,7 +6,7 @@ weights = & [0.0, 0.0]
 rate = 0.1
 
 for epoch in [1 .. 40]
-    scores = matvec(features, weights)
+    scores = & matvec(features, weights)
     gradient = & [0.0, 0.0]
     for i in [0 .. count(features) - 1]
         residual = sigmoid(scores[i]) - labels[i]
