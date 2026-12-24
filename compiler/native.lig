@@ -2,8 +2,8 @@ import "frontend.lig"
 import "modules.lig"
 
 // These tables are initialized once per compiler invocation.
-builtin_groups = & [ & ["args", "input", "random"], & ["print", "put", "warn", "count", "exit", "floor", "tostr", "cantostr", "readfile", "readlines", "exists", "tonum", "cantonum", "veccopy", "veckeys", "objcopy", "ceil", "round", "abs", "sqrt", "sort", "min", "max", "upper", "lower", "trim", "sum", "reverse", "seed", "exp", "log", "lig_compiler_scalar", "lig_compiler_path"], & ["pad", "append", "contains", "haskey", "find", "startswith", "endswith", "writefile", "appendfile", "split", "join", "randint", "dot", "matvec"], & ["replace", "set"]]
-builtin_handlers = & ["print", "put", "warn", "tostr", "cantostr", "pad", "sort", "min", "max", "input", "random", "seed", "randint", "upper", "lower", "trim", "reverse", "find", "replace", "set", "veckeys", "haskey", "sum", "exp", "log", "dot", "matvec", "lig_compiler_scalar", "lig_compiler_path"]
+builtin_groups = & [ & ["args", "input", "random"], & ["print", "put", "warn", "count", "exit", "floor", "tostr", "cantostr", "readfile", "readlines", "exists", "tonum", "cantonum", "veccopy", "veckeys", "objcopy", "ceil", "round", "abs", "sqrt", "sort", "min", "max", "upper", "lower", "trim", "sum", "reverse", "seed", "exp", "log", "lig_compiler_scalar", "lig_compiler_path", "lig_compiler_source"], & ["pad", "append", "contains", "haskey", "find", "startswith", "endswith", "writefile", "appendfile", "split", "join", "randint", "dot", "matvec"], & ["replace", "set"]]
+builtin_handlers = & ["print", "put", "warn", "tostr", "cantostr", "pad", "sort", "min", "max", "input", "random", "seed", "randint", "upper", "lower", "trim", "reverse", "find", "replace", "set", "veckeys", "haskey", "sum", "exp", "log", "dot", "matvec", "lig_compiler_scalar", "lig_compiler_path", "lig_compiler_source"]
 builtin_lookup = & [ " " + join(builtin_groups[0], " ") + " ", " " + join(builtin_groups[1], " ") + " ", " " + join(builtin_groups[2], " ") + " ", " " + join(builtin_groups[3], " ") + " " ]
 reserved_types = & ["num", "bool", "str", "vec", "obj", "func"]
 

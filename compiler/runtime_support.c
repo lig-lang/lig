@@ -577,7 +577,7 @@ static int regular_file(const Text *path) {
 }
 #endif
 
-static Value read_text_file(const Text *path, int lines) {
+static Value read_text_file(const Text *path, int lines, int keep_bom) {
     if (memchr(path->bytes, 0, path->length))
         return io_error(EINVAL);
     FILE *file = open_text_path(path, "rb");
@@ -611,7 +611,7 @@ static Value read_text_file(const Text *path, int lines) {
         free(text);
         return io_error(error);
     }
-    size_t input = length >= 3 && memcmp(text->bytes, "\xef\xbb\xbf", 3) == 0 ? 3 : 0;
+    size_t input = !keep_bom && length >= 3 && memcmp(text->bytes, "\xef\xbb\xbf", 3) == 0 ? 3 : 0;
     size_t output = 0;
     while (input < length) {
         if (text->bytes[input] == '\r' && input + 1 < length && text->bytes[input + 1] == '\n')
@@ -640,11 +640,11 @@ static Value read_text_file(const Text *path, int lines) {
 }
 
 LIG_ABI Value lig_native_readfile(const Text *path) {
-    return read_text_file(path, 0);
+    return read_text_file(path, 0, 0);
 }
 
 LIG_ABI Value lig_native_readlines(const Text *path) {
-    return read_text_file(path, 1);
+    return read_text_file(path, 1, 0);
 }
 
 LIG_ABI Value lig_native_exists(const Text *path) {
@@ -2574,6 +2574,12 @@ LIG_ABI Value lig_native_options_lig_compiler_path(const Vector *args, size_t po
     return io_result(1, value);
 }
 
+/* The compiler reads sources with their BOM so that it can reject them. */
+LIG_ABI Value lig_native_options_lig_compiler_source(const Vector *args, size_t positional, const Class *caller) {
+    (void)caller;
+    reject_options(args, positional);
+    return read_text_file(as_text(args->items[0]), 0, 1);
+}
 
 LIG_ABI int lig_native_main(int argc, char **argv);
 
