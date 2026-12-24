@@ -2,8 +2,8 @@ import "frontend.lig"
 import "modules.lig"
 
 // These tables are initialized once per compiler invocation.
-builtin_groups = & [ & ["args", "input", "random"], & ["print", "put", "warn", "count", "exit", "floor", "tostr", "cantostr", "readfile", "readlines", "exists", "tonum", "cantonum", "veccopy", "objcopy", "ceil", "round", "abs", "sqrt", "sort", "min", "max", "upper", "lower", "trim", "sum", "reverse", "seed", "exp", "log", "lig_compiler_scalar", "lig_compiler_path"], & ["pad", "append", "contains", "find", "startswith", "endswith", "writefile", "appendfile", "split", "join", "randint", "dot", "matvec"], & ["replace", "set"]]
-builtin_handlers = & ["print", "put", "warn", "tostr", "cantostr", "pad", "sort", "min", "max", "input", "random", "seed", "randint", "upper", "lower", "trim", "reverse", "find", "replace", "set", "sum", "exp", "log", "dot", "matvec", "lig_compiler_scalar", "lig_compiler_path"]
+builtin_groups = & [ & ["args", "input", "random"], & ["print", "put", "warn", "count", "exit", "floor", "tostr", "cantostr", "readfile", "readlines", "exists", "tonum", "cantonum", "veccopy", "veckeys", "objcopy", "ceil", "round", "abs", "sqrt", "sort", "min", "max", "upper", "lower", "trim", "sum", "reverse", "seed", "exp", "log", "lig_compiler_scalar", "lig_compiler_path"], & ["pad", "append", "contains", "haskey", "find", "startswith", "endswith", "writefile", "appendfile", "split", "join", "randint", "dot", "matvec"], & ["replace", "set"]]
+builtin_handlers = & ["print", "put", "warn", "tostr", "cantostr", "pad", "sort", "min", "max", "input", "random", "seed", "randint", "upper", "lower", "trim", "reverse", "find", "replace", "set", "veckeys", "haskey", "sum", "exp", "log", "dot", "matvec", "lig_compiler_scalar", "lig_compiler_path"]
 builtin_lookup = & [ " " + join(builtin_groups[0], " ") + " ", " " + join(builtin_groups[1], " ") + " ", " " + join(builtin_groups[2], " ") + " ", " " + join(builtin_groups[3], " ") + " " ]
 reserved_types = & ["num", "bool", "str", "vec", "obj", "func"]
 
@@ -82,7 +82,7 @@ function read_name(*vec, str) as (context, name)
     if count(context[5]) > 0
         code += "    movq " + context[5][1] + ", %rdi\n"
         code += owner_register(context, "%rsi")
-        code += "    leaq " + constant_text(state, escape_source(name)) + "(%rip), %rdx\n    call lig_native_implicit\n"
+        code += "    leaq " + constant_text(state, escape_source(name)) + "(%rip), %rdx\n    movl $" + flag(context[5][2]) + ", %ecx\n    call lig_native_implicit\n"
         code += "    testq %rdx, %rdx\n    jne " + loaded + "\n"
     if global >= 0
         code += loadpair(globalpos(moduleid, global, 0), globalpos(moduleid, global, 1))
@@ -500,7 +500,7 @@ function prologue(num) as (slots)
         code += "    movq %rsp, %rdi\n    movq $" + tostr(2 * slots) + ", %rcx\n    xorq %rax, %rax\n    rep stosq\n"
     return code
 
-function emit_function(*vec, *vec, num, str, str) as (state, stmt, moduleid, symbol, owner)
+function emit_function(*vec, *vec, num, str, str, bool) as (state, stmt, moduleid, symbol, owner, constructor)
     body = stmt[4]
     params = stmt[3]
     for name in params
@@ -509,7 +509,7 @@ function emit_function(*vec, *vec, num, str, str) as (state, stmt, moduleid, sym
     locals = bindings(body, bindings(body, params, false), true)
     receiver = & []
     if owner != ""
-        receiver = & [owner, localpos(count(locals), 0)]
+        receiver = & [owner, localpos(count(locals), 0), constructor]
         locals = & append(locals, "$receiver")
     saved = localpos(count(locals), 0)
     code = symbol + ":\n" + prologue(count(locals) + 1)
@@ -761,17 +761,19 @@ function compile_program(*vec, str, bool) as (modules, destination, windows)
         code += emit_block( & [state, locals, false, & [], moduleid, & [], ""], body) + "    leave\n    ret\n"
         checkio( & appendfile(destination, code))
         for slot in [0 .. count(functions[moduleid]) - 1]
-            checkio( & appendfile(destination, emit_function(state, functions[moduleid][slot], moduleid, function_symbol(moduleid, slot), "")))
+            checkio( & appendfile(destination, emit_function(state, functions[moduleid][slot], moduleid, function_symbol(moduleid, slot), "", false)))
         for slot in [0 .. count(body) - 1]
             declaration = body[slot]
             if declaration[0] == "object"
                 owner = class_symbol(moduleid, slot)
                 for i in [0 .. count(declaration[5]) - 1]
-                    checkio( & appendfile(destination, emit_function(state, declaration[5][i], moduleid, method_symbol(owner, i), owner)))
-    code = ".bss\n.p2align 4\n"
+                    checkio( & appendfile(destination, emit_function(state, declaration[5][i], moduleid, method_symbol(owner, i), owner, declaration[5][i][2] == declaration[2])))
+    // The garbage collector scans the global slots between these labels.
+    code = ".bss\n.p2align 4\n.globl lig_native_globals, lig_native_globals_end\nlig_native_globals:\n"
     for moduleid in [0 .. count(modules) - 1]
         for slot in [0 .. count(globals[moduleid]) - 1]
             code += global_symbol(moduleid, slot) + ": .zero 16\n"
+    code += "lig_native_globals_end: .zero 16\n"
     checkio( & appendfile(destination, code + emit_descriptors(state, windows)))
     for moduleid in [0 .. count(modules) - 1]
         diagnostic_source(modules[moduleid][0], modules[moduleid][5])

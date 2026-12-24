@@ -893,20 +893,16 @@
     "diagnostic": "requires a vector or instance body"
   },
   {
-    "name": "pointer: address no right space",
+    "name": "pointer: address before a bracket",
     "out": "",
     "source": "pointers/address-no-right-space.lig",
-    "fixtures": [],
-    "status": 1,
-    "diagnostic": "requires spaces"
+    "fixtures": []
   },
   {
-    "name": "pointer: address no left space",
-    "out": "",
+    "name": "pointer: address after a bracket",
+    "out": "[1]\n",
     "source": "pointers/address-no-left-space.lig",
-    "fixtures": [],
-    "status": 1,
-    "diagnostic": "requires spaces"
+    "fixtures": []
   },
   {
     "name": "pointer: address compact constructor",
@@ -1026,5 +1022,118 @@
     "source": "pointers/address-operator-reserved.lig",
     "fixtures": [],
     "status": 1
+  },
+  {
+    "name": "pointer: address next to delimiters",
+    "out": "[2]\n[[1], [2]]\n[3]\n[4]\n",
+    "source": "pointers/address-delimiters.lig",
+    "fixtures": []
+  },
+  {
+    "name": "pointer: address joined to a name",
+    "out": "",
+    "source": "pointers/address-joined-name.lig",
+    "fixtures": [],
+    "status": 1,
+    "diagnostic": "requires spaces or brackets"
+  },
+  {
+    "name": "line breaks inside brackets",
+    "out": "[3, 1, 2, [\"nested\": 3]]\n20\nsame block\n4\n( [\n",
+    "source": "syntax/bracket-line-breaks.lig",
+    "fixtures": []
+  },
+  {
+    "name": "line break in brackets ignores wide indentation",
+    "out": "[1]\n",
+    "source": "syntax/bracket-wide-indentation.lig",
+    "fixtures": []
+  },
+  {
+    "name": "unclosed bracket reports the opening line",
+    "out": "",
+    "source": "syntax/unclosed-bracket.lig",
+    "fixtures": [],
+    "status": 1,
+    "errorPattern": "(?m)^Error: unclosed \"\\[\"\\n\\(line 2\\) "
+  },
+  {
+    "name": "unclosed bracket stops at the next definition",
+    "out": "",
+    "source": "syntax/unclosed-before-function.lig",
+    "fixtures": [],
+    "status": 1,
+    "errorPattern": "(?m)^Error: unclosed \"\\(\"\\n\\(line 1\\) "
+  },
+  {
+    "name": "mismatched brackets",
+    "out": "",
+    "source": "syntax/mismatched-brackets.lig",
+    "fixtures": [],
+    "status": 1,
+    "diagnostic": "(line 1)"
+  },
+  {
+    "name": "runtime error inside continued brackets",
+    "out": "",
+    "source": "syntax/continued-runtime-error.lig",
+    "fixtures": [],
+    "status": 1,
+    "errorPattern": "(?m)^Error: .*not defined\\n\\(line 2\\) "
+  },
+  {
+    "name": "parent constructor through super",
+    "out": "mage 51\n5\n",
+    "source": "objects/super-constructor.lig",
+    "fixtures": []
+  },
+  {
+    "name": "parent constructor without a definition",
+    "out": "1\n",
+    "source": "objects/super-default-constructor.lig",
+    "fixtures": []
+  },
+  {
+    "name": "parent constructor argument mismatch",
+    "out": "",
+    "source": "objects/super-constructor-mismatch.lig",
+    "fixtures": [],
+    "status": 1,
+    "diagnostic": "no matching constructor"
+  },
+  {
+    "name": "parent constructor outside a constructor",
+    "out": "A\n",
+    "source": "objects/super-constructor-in-method.lig",
+    "fixtures": [],
+    "status": 1,
+    "errorPattern": "(?m)^Error: unknown (object )?member"
+  },
+  {
+    "name": "parent constructor has no value",
+    "out": "",
+    "source": "objects/super-constructor-value.lig",
+    "fixtures": [],
+    "status": 1,
+    "diagnostic": "expression produced no value"
+  },
+  {
+    "name": "vector keys",
+    "out": "true\nfalse\n[\"name\", \"hp\"]\nname=Koji\nhp=100\ntrue\n0\ntrue\n",
+    "source": "builtins/vector-keys.lig",
+    "fixtures": []
+  },
+  {
+    "name": "vector key test needs a string",
+    "out": "",
+    "source": "builtins/haskey-number.lig",
+    "fixtures": [],
+    "status": 1
+  },
+  {
+    "name": "replaced values are released",
+    "out": "55600\nrow 1200\nrow 20\n109\n[[…]]\n",
+    "source": "memory/replaced-values.lig",
+    "fixtures": []
   }
 ]

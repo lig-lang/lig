@@ -1,0 +1,9 @@
+object A {
+    function A()
+        return 1
+}
+object B from A {
+    function B()
+        x = super.A()
+}
+b = & B()

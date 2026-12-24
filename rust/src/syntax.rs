@@ -99,6 +99,13 @@ fn bare_name(token: &str) -> bool {
         "+" | "-" | "*" | "/" | "%" | "^" | "==" | "!=" | "<" | ">" | "<=" | ">=")
 }
 
+// These words cannot continue an expression. Seeing one at the start of a row
+// means that an earlier bracket was left open.
+fn statement_keyword(token: &str) -> bool {
+    matches!(token, "if" | "elif" | "else" | "for" | "loop" | "return" | "import" | "export" | "object"
+        | "public" | "private" | "@override" | "function" | "operator" | "comparison" | "}")
+}
+
 fn append_number(atom: &str, tokens: &mut Vec<Token>) -> Result<bool> {
     let unsigned = atom.strip_prefix(['+', '-']).unwrap_or(atom);
     if !unsigned.starts_with(|c: char| c.is_ascii_digit()) {
@@ -118,7 +125,7 @@ fn append_number(atom: &str, tokens: &mut Vec<Token>) -> Result<bool> {
 }
 
 fn append_word(word: &str, tokens: &mut Vec<Token>) -> Result<()> {
-    if word.contains('&') && word != "&" { return Err("address marker & requires spaces on both sides".into()); }
+    if word.contains('&') && word != "&" { return Err("address marker & requires spaces or brackets on both sides".into()); }
     if !word.is_empty() && !append_number(word, tokens)? {
         tokens.push(Token::Word(word.into()));
     }
@@ -146,15 +153,16 @@ fn atom_tokens(atom: &str, tokens: &mut Vec<Token>) -> Result<()> {
 
 pub fn lex(source: &str) -> Result<Vec<Line>> {
     if source.starts_with('\u{feff}') { return Err("unexpected UTF-8 BOM (line 1)".into()); }
-    let mut lines = Vec::new();
+    let mut lines: Vec<Line> = Vec::new();
     let mut comment = None;
+    let mut open: Vec<(bool, usize)> = Vec::new();
     for (row, line) in source.lines().enumerate() {
         let mut chars = line.chars().peekable();
         let mut indent = 0;
         while matches!(chars.peek(), Some(' ' | '\t')) {
             indent += if chars.next() == Some('\t') { 4 } else { 1 };
         }
-        if comment.is_none() && chars.peek().is_some_and(|c| c.is_whitespace()) {
+        if comment.is_none() && open.is_empty() && chars.peek().is_some_and(|c| c.is_whitespace()) {
             return Err(format!("indentation must use ASCII spaces or tabs (line {})", row + 1));
         }
         let mut tokens = Vec::new();
@@ -220,12 +228,6 @@ pub fn lex(source: &str) -> Result<Vec<Line>> {
                     }
                     atom.push(chars.next().unwrap());
                 }
-                if atom == "&" {
-                    let start = line.chars().count() - chars.clone().count() - 1;
-                    if start == 0 || line.chars().nth(start - 1) != Some(' ') || chars.peek() != Some(&' ') {
-                        return Err(format!("address marker & requires spaces on both sides (line {})", row + 1));
-                    }
-                }
                 atom_tokens(&atom, &mut tokens).map_err(|err| format!("{err} (line {})", row + 1))?;
                 if let Some(start) = tail_start {
                     let end = line.chars().count() - chars.clone().count();
@@ -239,7 +241,24 @@ pub fn lex(source: &str) -> Result<Vec<Line>> {
                 else_tail = Some((else_tail.map_or(start, |(first, _)| first), end));
             }
         }
-        if !tokens.is_empty() { lines.push(Line { number: row + 1, indent, tokens, else_tail }); }
+        if tokens.is_empty() { continue; }
+        // A line break inside ( ) or [ ] is a space, so those rows join the line that opened them.
+        let continued = !open.is_empty();
+        if continued && word(tokens.first()).is_some_and(statement_keyword) { break; }
+        for token in &tokens {
+            match word(Some(token)) {
+                Some(bracket @ ("(" | "[")) => open.push((bracket == "(", row + 1)),
+                Some(bracket @ (")" | "]")) if open.last().is_some_and(|(round, _)| *round == (bracket == ")")) => { open.pop(); }
+                _ => {}
+            }
+        }
+        match lines.last_mut().filter(|_| continued) {
+            Some(line) => line.tokens.extend(tokens),
+            None => lines.push(Line { number: row + 1, indent, tokens, else_tail }),
+        }
+    }
+    if let Some((round, line)) = open.last() {
+        return Err(format!("unclosed {:?} (line {line})", if *round { "(" } else { "[" }));
     }
     if let Some(line) = comment { return Err(format!("unfinished block comment (line {line})")); }
     Ok(lines)

@@ -68,6 +68,7 @@ typedef struct SpecialValue {
     const Vector *arguments;
     Value result;
     struct SpecialValue *next;
+    struct SpecialValue *registered; /* definitions of all functions */
 } SpecialValue;
 
 typedef struct Callable {
@@ -120,10 +121,10 @@ typedef struct {
     Object *receiver;
     const Class *start;
     const Text *name;
+    uint64_t constructor; /* made or named through super inside a constructor */
 } Member;
 
 enum { REGULAR_METHOD, CONSTRUCTOR, DESTRUCTOR };
-static Object *objects;
 
 _Static_assert(sizeof(Class) == 48 && sizeof(Field) == 32 && sizeof(Method) == 56, "assembly object layout");
 
@@ -188,6 +189,8 @@ static _Noreturn void fail(const char *reason) {
     lig_native_fail(reason);
 }
 
+#include "runtime_heap.h"
+
 static const unsigned char *find_bytes(const void *haystack, size_t length,
                                        const void *needle, size_t needle_length) {
 #ifndef _WIN32
@@ -212,7 +215,7 @@ static const unsigned char *find_bytes(const void *haystack, size_t length,
 #endif
 }
 
-LIG_ABI void *lig_native_malloc(size_t bytes) { return malloc(bytes); }
+LIG_ABI void *lig_native_malloc(size_t bytes) { return new_cell(bytes, 1, 0, UNSCANNED); }
 LIG_ABI void *lig_native_memcpy(void *dest, const void *source, size_t bytes) {
     return memcpy(dest, source, bytes);
 }
@@ -224,6 +227,7 @@ LIG_ABI const void *lig_native_memmem(const void *text, size_t length, const voi
 }
 LIG_ABI _Noreturn void lig_native_exit(int status) { exit(status); }
 
+/* Temporary storage that holds no LIG values. */
 static void *allocate(size_t count, size_t unit, size_t overhead) {
     if (count > (SIZE_MAX - overhead) / unit)
         fail("memory allocation failed");
@@ -234,7 +238,7 @@ static void *allocate(size_t count, size_t unit, size_t overhead) {
 }
 
 static Text *new_text(size_t length) {
-    Text *text = allocate(length, 1, sizeof(Text) + 1);
+    Text *text = new_cell(length, 1, sizeof(Text) + 1, UNSCANNED);
     text->length = length;
     text->bytes[length] = 0;
     return text;
@@ -247,10 +251,11 @@ static Value text_value(const void *bytes, size_t length) {
 }
 
 static Vector *new_vector(size_t capacity) {
-    Vector *vector = allocate(1, sizeof(*vector), 0);
+    Vector *vector = new_cell(1, sizeof(*vector), 0, SCANNED);
     if (!capacity)
         capacity = 1;
-    *vector = (Vector){0, allocate(capacity, sizeof(Value), 0), NULL, capacity};
+    vector->items = new_cell(capacity, sizeof(Value), 0, SCANNED);
+    vector->capacity = capacity;
     return vector;
 }
 
@@ -277,23 +282,20 @@ static void push_entry(Vector *vector, const Text *key, Value value) {
         if (vector->capacity > SIZE_MAX / 2)
             fail("memory allocation failed");
         size_t capacity = vector->capacity * 2;
-        Value *items = allocate(capacity, sizeof(*items), 0);
+        Value *items = new_cell(capacity, sizeof(*items), 0, SCANNED);
         memcpy(items, vector->items, vector->length * sizeof(*items));
-        free(vector->items);
+        release_cell(vector->items);
         vector->items = items;
         if (vector->keys) {
-            const Text **keys = allocate(capacity, sizeof(*keys), 0);
+            const Text **keys = new_cell(capacity, sizeof(*keys), 0, SCANNED);
             memcpy(keys, vector->keys, vector->length * sizeof(*keys));
-            free(vector->keys);
+            release_cell(vector->keys);
             vector->keys = keys;
         }
         vector->capacity = capacity;
     }
-    if (key && !vector->keys) {
-        vector->keys = allocate(vector->capacity, sizeof(*vector->keys), 0);
-        for (size_t i = 0; i < vector->length; ++i)
-            vector->keys[i] = NULL;
-    }
+    if (key && !vector->keys)
+        vector->keys = new_cell(vector->capacity, sizeof(*vector->keys), 0, SCANNED);
     if (vector->keys)
         vector->keys[vector->length] = key;
     vector->items[vector->length++] = value;
@@ -583,7 +585,7 @@ static Value read_text_file(const Text *path, int lines) {
         return io_error(errno);
     size_t capacity = 4096;
     size_t length = 0;
-    Text *text = new_text(capacity);
+    Text *text = allocate(capacity, 1, sizeof(Text) + 1);
     int error = 0;
     for (;;) {
         length += fread(text->bytes + length, 1, capacity - length, file);
@@ -618,8 +620,11 @@ static Value read_text_file(const Text *path, int lines) {
     }
     text->length = output;
     text->bytes[output] = 0;
-    if (!lines)
-        return io_result(1, (Value){(uintptr_t)text, TEXT});
+    if (!lines) {
+        Value contents = text_value(text->bytes, output);
+        free(text);
+        return io_result(1, contents);
+    }
 
     Vector *result = new_vector(0);
     size_t start = 0;
@@ -1144,7 +1149,7 @@ static const SpecialValue *find_special(const Callable *group, const Value *valu
 }
 
 LIG_ABI void lig_native_register_special(const Callable *group, Vector *args, Value result) {
-    Value *bound = allocate(args->length ? args->length : 1, sizeof(Value), 0);
+    Value *bound = new_cell(args->length ? args->length : 1, sizeof(Value), 0, SCANNED);
     int matches = 0;
     for (size_t i = 0; i < group->count; ++i) {
         const Signature *signature = &group->signatures[i];
@@ -1153,13 +1158,14 @@ LIG_ABI void lig_native_register_special(const Callable *group, Vector *args, Va
             break;
         }
     }
-    free(bound);
+    release_cell(bound);
     if (!matches)
         fail("no matching function signature for one-value definition");
     if (find_special(group, args->items, args->length))
         fail("duplicate one-value definition");
-    SpecialValue *entry = allocate(1, sizeof(*entry), 0);
-    *entry = (SpecialValue){args, result, *group->special};
+    SpecialValue *entry = new_cell(1, sizeof(*entry), 0, SCANNED);
+    *entry = (SpecialValue){args, result, *group->special, special_values};
+    special_values = entry;
     *group->special = entry;
 }
 
@@ -1230,16 +1236,21 @@ LIG_ABI void lig_native_validate_class(const Class *type) {
 
 static Object *new_object(const Class *type, const Object *copied) {
     size_t count = 0;
-    for (const Class *owner = type; owner; owner = owner->parent)
+    int destructor = 0;
+    for (const Class *owner = type; owner; owner = owner->parent) {
         count += owner->field_count;
-    Object *object = allocate(count, sizeof(Value), sizeof(Object));
+        for (size_t i = 0; i < owner->method_count; ++i)
+            destructor |= owner->methods[i].role == DESTRUCTOR;
+    }
+    Object *object = new_cell(count, sizeof(Value), sizeof(Object), SCANNED);
     object->type = type;
-    object->previous = objects;
-    objects = object;
+    /* Destructors run when the program ends, so their instances are kept until then. */
+    if (destructor) {
+        object->previous = objects;
+        objects = object;
+    }
     if (copied)
         memcpy(object->fields, copied->fields, count * sizeof(Value));
-    else
-        memset(object->fields, 0, count * sizeof(Value));
     return object;
 }
 
@@ -1247,9 +1258,9 @@ LIG_ABI Value lig_native_objcopy(const Object *object) {
     return (Value){(uintptr_t)new_object(object->type, object), OBJECT};
 }
 
-static Value member_value(Object *object, const Class *start, const Text *name, uint64_t tag) {
-    Member *member = allocate(1, sizeof(*member), 0);
-    *member = (Member){object, start, name};
+static Value member_value(Object *object, const Class *start, const Text *name, uint64_t tag, uint64_t constructor) {
+    Member *member = new_cell(1, sizeof(*member), 0, SCANNED);
+    *member = (Member){object, start, name, constructor};
     return (Value){(uintptr_t)member, tag};
 }
 
@@ -1281,16 +1292,16 @@ static Value read_member(Object *object, const Class *start, const Text *name,
             const Method *method = &owner->methods[i];
             if (method->role == REGULAR_METHOD && text_matches(method->name, name) &&
                 (method->public || owner == caller))
-                return member_value(object, start, name, METHOD);
+                return member_value(object, start, name, METHOD, 0);
         }
     return (Value){0, 0};
 }
 
-LIG_ABI Value lig_native_implicit(Object *object, const Class *caller, const Text *name) {
+LIG_ABI Value lig_native_implicit(Object *object, const Class *caller, const Text *name, uint64_t constructor) {
     if (name->length == 5 && memcmp(name->bytes, "super", 5) == 0) {
         if (!caller->parent)
             fail("super has no parent");
-        return member_value(object, caller->parent, NULL, SUPER);
+        return member_value(object, caller->parent, NULL, SUPER, constructor);
     }
     return read_member(object, object->type, name, caller, 1);
 }
@@ -1302,6 +1313,8 @@ LIG_ABI Value lig_native_member(Value base, const Text *name, const Class *calle
         result = read_member(object, object->type, name, caller, 1);
     } else if (base.tag == SUPER) {
         const Member *member = (const Member *)base.payload;
+        if (member->constructor && text_matches(name, member->start->name))
+            return member_value(member->receiver, member->start, name, METHOD, 1);
         result = read_member(member->receiver, member->start, name, caller, 0);
     }
     if (!result.tag)
@@ -1334,18 +1347,21 @@ LIG_ABI int lig_native_field_set(Object *object, const Class *caller, const Text
     return 1;
 }
 
+/* Construction runs on a new instance, or on the existing one when a child
+ * constructor names its parent's constructor through super. */
 static Value call_object(Value target, const Vector *args, const Class *caller) {
     const Member *member = target.tag == METHOD ? (const Member *)target.payload : NULL;
     const Class *type = member ? member->start : (const Class *)target.payload;
-    uint64_t role = member ? REGULAR_METHOD : CONSTRUCTOR;
+    int constructing = !member || member->constructor;
+    uint64_t role = constructing ? CONSTRUCTOR : REGULAR_METHOD;
     int has_constructor = 0;
-    Value *bound = allocate(args->length ? args->length : 1, sizeof(Value), 0);
+    Value *bound = new_cell(args->length ? args->length : 1, sizeof(Value), 0, SCANNED);
     size_t *ranks = allocate(args->length ? args->length : 1, sizeof(*ranks), 0);
     for (const Class *owner = type; owner; owner = owner->parent) {
         Overload *choices = NULL;
         for (size_t i = 0; i < owner->method_count; ++i) {
             const Method *method = &owner->methods[i];
-            if (method->role != role || (member && !text_matches(member->name, method->name)))
+            if (method->role != role || (!constructing && !text_matches(member->name, method->name)))
                 continue;
             has_constructor = 1;
             if (method->arity == args->length)
@@ -1355,22 +1371,24 @@ static Value call_object(Value target, const Vector *args, const Class *caller) 
         if (index == SIZE_MAX)
             continue;
         const Method *method = &owner->methods[index];
-        if (member && !method->public && owner != caller)
+        if (!constructing && !method->public && owner != caller)
             fail("object method is private");
         bind_arguments(method->arity, method->parameters, args, bound, NULL);
         free(ranks);
         Object *object = member ? member->receiver : new_object(type, NULL);
         Value result = method->body(bound, object);
-        free(bound);
-        return member ? result : (Value){(uintptr_t)object, OBJECT};
+        release_cell(bound);
+        if (!member)
+            return (Value){(uintptr_t)object, OBJECT};
+        return constructing ? (Value){0, 0} : result;
     }
     free(ranks);
-    free(bound);
-    if (member)
+    release_cell(bound);
+    if (!constructing)
         fail("no matching object method");
     if (has_constructor || args->length)
         fail("no matching constructor");
-    return (Value){(uintptr_t)new_object(type, NULL), OBJECT};
+    return member ? (Value){0, 0} : (Value){(uintptr_t)new_object(type, NULL), OBJECT};
 }
 
 LIG_ABI void lig_native_finalize(void) {
@@ -1410,7 +1428,7 @@ static Value call_value(Value target, const Vector *args, int use_special, const
         for (size_t i = 0; i < args->length; ++i) {
             if (args->items[i].tag != RAW_VECTOR && args->items[i].tag != RAW_OBJECT)
                 continue;
-            normalized_items = allocate(args->length, sizeof(Value), 0);
+            normalized_items = new_cell(args->length, sizeof(Value), 0, SCANNED);
             for (size_t j = 0; j < args->length; ++j)
                 normalized_items[j] = lig_native_materialize(args->items[j]);
             normalized.items = normalized_items;
@@ -1426,7 +1444,7 @@ static Value call_value(Value target, const Vector *args, int use_special, const
         if (callable->count != SIZE_MAX && positional != callable->count)
             fail("no matching function signature");
         Value result = callable->options(args, positional, caller);
-        free(normalized_items);
+        release_cell(normalized_items);
         return returns_existing ? result : lig_native_raw(result);
     }
 
@@ -1437,7 +1455,7 @@ static Value call_value(Value target, const Vector *args, int use_special, const
             fail("no matching function signature");
         body = callable->builtin;
     } else {
-        bound = allocate(args->length ? args->length : 1, sizeof(Value), 0);
+        bound = new_cell(args->length ? args->length : 1, sizeof(Value), 0, SCANNED);
         for (const Callable *group = callable; group && !body; group = group->fallback) {
             const Signature *signature = select_signature(group, args, bound);
             if (!signature)
@@ -1445,7 +1463,7 @@ static Value call_value(Value target, const Vector *args, int use_special, const
             if (use_special && !named && signature->allows_special) {
                 const SpecialValue *entry = find_special(group, bound, args->length);
                 if (entry) {
-                    free(bound);
+                    release_cell(bound);
                     return entry->result;
                 }
             }
@@ -1456,9 +1474,9 @@ static Value call_value(Value target, const Vector *args, int use_special, const
         fail("no matching function signature");
 
     Value result = body(bound ? bound : args->items);
-    free(bound);
+    release_cell(bound);
     if (builtin) {
-        free(normalized_items);
+        release_cell(normalized_items);
         if (!returns_existing) result = lig_native_raw(result);
     }
     return result;
@@ -1472,9 +1490,9 @@ LIG_ABI Value lig_native_operator(const Callable *callable, size_t arity, Value 
 
 LIG_ABI Value lig_native_call(Value target, Vector *args, const Class *caller) {
     Value result = call_value(target, args, 1, caller);
-    free(args->items);
-    free(args->keys);
-    free(args);
+    release_cell(args->items);
+    release_cell(args->keys);
+    release_cell(args);
     return result;
 }
 
@@ -1539,7 +1557,7 @@ LIG_ABI int lig_native_compare(Value left, Value right, int ordered) {
     }
     if (left.tag == right.tag && (left.tag == METHOD || left.tag == SUPER)) {
         const Member *a = (const Member *)left.payload, *b = (const Member *)right.payload;
-        return a->receiver != b->receiver || a->start != b->start ||
+        return a->receiver != b->receiver || a->start != b->start || a->constructor != b->constructor ||
                (left.tag == METHOD && !text_matches(a->name, b->name));
     }
     return left.tag != right.tag || left.payload != right.payload;
@@ -1763,7 +1781,7 @@ LIG_ABI Value lig_native_options_tostr(const Vector *args, size_t positional, co
     }
     if (separator) {
         Text *grouped = group_decimal(text, separator);
-        free(text);
+        release_cell(text);
         text = grouped;
     }
     return (Value){(uintptr_t)text, TEXT};
@@ -1842,9 +1860,9 @@ static int compare_ranked(const void *left, const void *right) {
 }
 
 static void free_vector(Vector *vector) {
-    free(vector->keys);
-    free(vector->items);
-    free(vector);
+    release_cell(vector->keys);
+    release_cell(vector->items);
+    release_cell(vector);
 }
 
 static Value rank_values(const Vector *args, size_t positional, const Class *caller, int select) {
@@ -1868,7 +1886,7 @@ static Value rank_values(const Vector *args, size_t positional, const Class *cal
     size_t count = snapshot->length;
     if (select && !count)
         fail("cannot select from an empty sequence");
-    Ranked *ranking = allocate(count ? count : 1, sizeof(*ranking), 0);
+    Ranked *ranking = new_cell(count ? count : 1, sizeof(*ranking), 0, SCANNED);
     uint64_t kind = 0;
     for (size_t i = 0; i < count; ++i) {
         Value value = snapshot->items[i];
@@ -1902,13 +1920,13 @@ static Value rank_values(const Vector *args, size_t positional, const Class *cal
         if (target.tag == TEXT) {
             Text *empty = new_text(0);
             result = lig_native_join(sorted, empty);
-            free(empty);
+            release_cell(empty);
             free_vector(sorted);
         } else {
             result = vector_value(sorted);
         }
     }
-    free(ranking);
+    release_cell(ranking);
     return result;
 }
 
@@ -2049,7 +2067,7 @@ static void render_value(TextBuffer *out, Value value, const DisplayStack *stack
         Value formatted = value.tag == REAL ? format_real(value, 0) : reference_text(value);
         Text *text = (Text *)formatted.payload;
         buffer_append(out, text->bytes, text->length);
-        free(text);
+        release_cell(text);
     }
 }
 
@@ -2071,7 +2089,7 @@ static Value write_display(const Vector *args, size_t positional, FILE *stream, 
         (newline && fputc('\n', stream) == EOF) || fflush(stream) == EOF)
         fail("could not write output");
     if (args->items[0].tag != TEXT)
-        free((Text *)value.payload);
+        release_cell((Text *)value.payload);
     return (Value){0, 0};
 }
 
@@ -2127,6 +2145,26 @@ LIG_ABI Value lig_native_options_input(const Vector *args, size_t positional, co
         return io_error(EILSEQ);
     }
     return io_result(1, buffer_text(&line));
+}
+
+LIG_ABI Value lig_native_options_veckeys(const Vector *args, size_t positional, const Class *caller) {
+    (void)caller;
+    reject_options(args, positional);
+    const Vector *source = as_vector(args->items[0]);
+    Vector *result = new_vector(0);
+    for (size_t i = 0; i < source->length; ++i) {
+        const Text *key = entry_key(source, i);
+        if (key)
+            push_entry(result, NULL, (Value){(uintptr_t)key, TEXT});
+    }
+    return vector_value(result);
+}
+
+LIG_ABI Value lig_native_options_haskey(const Vector *args, size_t positional, const Class *caller) {
+    (void)caller;
+    reject_options(args, positional);
+    const Vector *source = as_vector(args->items[0]);
+    return (Value){find_key(source, as_text(args->items[1])) != source->length, LIG_BOOL};
 }
 
 LIG_ABI Value lig_native_options_find(const Vector *args, size_t positional, const Class *caller) {
@@ -2532,6 +2570,7 @@ LIG_ABI int lig_native_main(int argc, char **argv);
 
 #ifdef _WIN32
 int wmain(int argc, wchar_t **wide_argv) {
+    heap_start(__builtin_frame_address(0));
     SetConsoleCP(CP_UTF8);
     SetConsoleOutputCP(CP_UTF8);
     _setmode(_fileno(stdin), _O_BINARY);
@@ -2551,5 +2590,8 @@ int wmain(int argc, wchar_t **wide_argv) {
     return status;
 }
 #else
-int main(int argc, char **argv) { return lig_native_main(argc, argv); }
+int main(int argc, char **argv) {
+    heap_start(__builtin_frame_address(0));
+    return lig_native_main(argc, argv);
+}
 #endif

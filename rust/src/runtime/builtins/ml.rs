@@ -12,23 +12,23 @@ impl Vm {
                 finite(value.ln())
             }
             ("dot", [Value::Vec(left), Value::Vec(right)]) => {
-                let right_entries = self.vector_entries(*right);
+                let right_entries = right.entries();
                 let right = right_entries.iter().map(|(_, value)| number(value, "dot"));
-                finite(dot(&self.vector_entries(*left), right, "dot")?)
+                finite(dot(&left.entries(), right, "dot")?)
             }
             ("matvec", [Value::Vec(matrix), Value::Vec(vector)]) => {
-                let vector = self.vector_entries(*vector).iter()
+                let vector = vector.entries().iter()
                     .map(|(_, value)| number(value, "matvec")).collect::<Result<Vec<_>>>()?;
-                let rows = self.vector_entries(*matrix);
+                let rows = matrix.entries();
                 let mut result = Vec::with_capacity(rows.len());
                 for (_, row) in rows.iter() {
                     let Value::Vec(row) = row else {
                         return Err("matvec requires a matrix with vector rows".into());
                     };
-                    let value = dot(&self.vector_entries(*row), vector.iter().copied().map(Ok), "matvec")?;
+                    let value = dot(&row.entries(), vector.iter().copied().map(Ok), "matvec")?;
                     result.push((None, finite(value)?));
                 }
-                Ok(self.vector(result))
+                Ok(Value::vector(result))
             }
             _ => Err(format!("invalid arguments to {name}")),
         }

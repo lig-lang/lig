@@ -1,0 +1,11 @@
+object A {
+    function A()
+        print("A")
+}
+object B from A {
+    public:
+        function again()
+            super.A()
+}
+b = & B()
+b.again()

@@ -1,0 +1,32 @@
+function area(
+    num,
+    num
+) as (
+    width, // the first argument
+    height
+)
+    return (width *
+        height)
+
+scores = & [
+    3, 1, // comment ) ]
+
+  2,
+    /* another
+    comment ( [ */
+    ["nested": (1 +
+2)]
+]
+print(scores)
+print(area(
+    "height": 4,
+    "width": 5
+))
+if (scores[
+    0
+] == 3 and
+    true)
+    print("same block")
+print(count(scores))
+text = "( ["
+print(text)

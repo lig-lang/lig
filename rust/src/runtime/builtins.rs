@@ -80,10 +80,10 @@ impl Vm {
             ("replace", [Value::Str(s), Value::Str(from), Value::Str(to)]) if !from.is_empty() =>
                 Ok(Value::string(s.replace(from.as_ref(), to))),
             ("split", [Value::Str(s), Value::Str(sep)]) if !sep.is_empty() => {
-                Ok(self.vector(s.split(sep.as_ref()).map(|item| (None, Value::Str(item.into()))).collect()))
+                Ok(Value::vector(s.split(sep.as_ref()).map(|item| (None, Value::Str(item.into()))).collect()))
             }
-            ("join", [Value::Vec(id), Value::Str(sep)]) => {
-                let entries = self.vector_entries(*id);
+            ("join", [Value::Vec(vector), Value::Str(sep)]) => {
+                let entries = vector.entries();
                 let values = entries.iter().map(|(_, value)| match value {
                     Value::Str(s) => Ok(s.as_ref()),
                     _ => Err("join expects a vector of strings"),
@@ -95,20 +95,20 @@ impl Vm {
             ("trim", [Value::Str(s)]) => Ok(Value::Str(s.trim().into())),
             ("startswith", [Value::Str(s), Value::Str(t)]) => Ok(Value::Bool(s.starts_with(t.as_ref()))),
             ("endswith", [Value::Str(s), Value::Str(t)]) => Ok(Value::Bool(s.ends_with(t.as_ref()))),
-            ("sum", [Value::Vec(id)]) => {
+            ("sum", [Value::Vec(vector)]) => {
                 let mut total = Value::Int(0);
-                for (_, value) in self.vector_entries(*id).iter() {
+                for (_, value) in vector.entries().iter() {
                     total = numeric_binary("+", &total, value).ok_or("sum expects numbers")??;
                 }
                 Ok(total)
             }
-            ("reverse", [Value::Vec(id)]) => {
-                let entries = self.vector_entries(*id).iter().rev().cloned().collect();
-                Ok(self.vector(entries))
+            ("reverse", [Value::Vec(vector)]) => {
+                let entries = vector.entries().iter().rev().cloned().collect();
+                Ok(Value::vector(entries))
             }
             ("reverse", [Value::Str(s)]) => Ok(Value::string(s.chars().rev().collect())),
-            ("set", [Value::Vec(id), index, value]) => {
-                let mut data = self.vector_entries(*id).into_owned();
+            ("set", [Value::Vec(vector), index, value]) => {
+                let mut data = vector.entries().clone();
                 match Index::from(index.clone())? {
                     Index::Offset(n) => {
                         let offset = normalize_index(n, data.len())?;
@@ -120,17 +120,17 @@ impl Vm {
                         *target = value.clone();
                     }
                 }
-                Ok(self.vector(data))
+                Ok(Value::vector(data))
             }
             ("set", [Value::Str(s), Value::Int(index), Value::Str(value)]) if value.chars().count() == 1 => {
                 let offset = normalize_index(*index, s.chars().count())?;
                 let new = value.chars().next().ok_or("expected one character")?;
                 Ok(Value::string(s.chars().enumerate().map(|(i, c)| if i == offset { new } else { c }).collect()))
             }
-            ("append", [Value::Vec(id), value]) => {
-                let mut data = self.vector_entries(*id).into_owned();
+            ("append", [Value::Vec(vector), value]) => {
+                let mut data = vector.entries().clone();
                 data.push((None, value.clone()));
-                Ok(self.vector(data))
+                Ok(Value::vector(data))
             }
             ("append", [Value::Str(s), Value::Str(value)]) if value.chars().count() == 1 => {
                 Ok(Value::string(format!("{s}{value}")))
@@ -142,7 +142,7 @@ impl Vm {
                     if name == "readfile" { Value::string(file) }
                     else {
                         let items = file.split_terminator('\n').map(|line| (None, Value::Str(line.into()))).collect();
-                        self.vector(items)
+                        Value::vector(items)
                     }
                 });
                 Ok(self.io_result(result))
@@ -188,10 +188,10 @@ impl Vm {
     fn can_convert(&self, value: &Value, visiting: &mut HashSet<usize>) -> bool {
         match value {
             Value::Call(_) => false,
-            Value::Vec(id) => {
-                if !visiting.insert(*id) { return true; }
-                let valid = self.vector_entries(*id).iter().all(|(_, v)| self.can_convert(v, visiting));
-                visiting.remove(id);
+            Value::Vec(vector) => {
+                if !visiting.insert(vector.address()) { return true; }
+                let valid = vector.entries().iter().all(|(_, v)| self.can_convert(v, visiting));
+                visiting.remove(&vector.address());
                 valid
             }
             _ => true,
@@ -199,8 +199,8 @@ impl Vm {
     }
 
     fn rank(&mut self, frame: &Frame, name: &str, target: &Value, key: Option<Value>) -> Result<Value> {
-        if let ("min" | "max", None, Value::Vec(id)) = (name, &key, target) {
-            let entries = self.vector_entries(*id);
+        if let ("min" | "max", None, Value::Vec(vector)) = (name, &key, target) {
+            let entries = vector.entries();
             let mut values = entries.iter().map(|(_, value)| value);
             let mut best = values.next().ok_or("cannot select from an empty sequence")?;
             let kind = best.kind();
@@ -220,7 +220,7 @@ impl Vm {
 
         let str_input = matches!(target, Value::Str(_));
         let values: Entries = match target {
-            Value::Vec(id) => self.vector_entries(*id).into_owned(),
+            Value::Vec(vector) => vector.entries().clone(),
             Value::Str(s) => s.chars().map(|c| (None, Value::string(c.to_string()))).collect(),
             _ => return Err("expected vec or str".into()),
         };
@@ -246,7 +246,7 @@ impl Vm {
                 }
                 Ok(Value::string(value))
             } else {
-                Ok(self.vector(items))
+                Ok(Value::vector(items))
             }
         } else {
             let mut iter = ranked.into_iter();

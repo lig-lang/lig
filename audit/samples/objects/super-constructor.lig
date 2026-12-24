@@ -1,0 +1,26 @@
+object Unit {
+    function Unit(num, str) as (initial, label)
+        hp = initial
+        name = label
+    private:
+        str name
+    public:
+        num hp
+        function show()
+            print(name + " " + tostr(hp))
+}
+object Hero from Unit {
+    public:
+        num level
+}
+object Mage from Hero {
+    function Mage(num) as (power)
+        super.Hero(power * 10, "mage")
+        mp = power
+        hp += 1
+    public:
+        num mp
+}
+mage = & Mage(5)
+mage.show()
+print(mage.mp)

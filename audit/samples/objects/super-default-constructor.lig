@@ -1,0 +1,11 @@
+object A {
+    public:
+        num x
+}
+object B from A {
+    function B()
+        super.A()
+        x = 1
+}
+b = & B()
+print(b.x)

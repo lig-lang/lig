@@ -1,0 +1,12 @@
+hero = & ["name": "Koji", 7, "hp": 100]
+print(haskey(hero, "hp"))
+print(haskey(hero, "mp"))
+print(veckeys(hero))
+for key in veckeys(hero)
+    print(key + "=" + tostr(hero[key]))
+names = & veckeys(hero)
+names[0] = "changed"
+print(haskey(hero, "name"))
+print(count(veckeys([])))
+hero["mp"] = 3
+print(haskey(hero, "mp"))

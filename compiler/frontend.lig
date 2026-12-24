@@ -264,8 +264,8 @@ function tokenize(str, num, *vec, *vec) as (text, line, comment, else_tail)
             i = atom_end(text, i, size)
             spelling = text[start .. i - 1]
             if contains(spelling, "&")
-                if spelling != "&" or start == 0 or i == size or text[start - 1] != " " or text[i] != " "
-                    fail(line, "address marker & requires spaces on both sides")
+                if spelling != "&"
+                    fail(line, "address marker & requires spaces or brackets on both sides")
             tokens = append_atom(tokens, spelling)
         if previous_count > 0 and count(tokens) > previous_count and tokens[0] == "else"
             if previous_count == 1
@@ -273,8 +273,24 @@ function tokenize(str, num, *vec, *vec) as (text, line, comment, else_tail)
             else_tail[1] = i
     return tokens
 
+function closed_brackets(*vec, *vec, num) as (open, tokens, line)
+    // open lists the brackets not closed yet, each with its line.
+    for token in tokens
+        if token == "(" or token == "["
+            open = & append(open, & [token, line])
+        elif (token == ")" or token == "]") and count(open) > 0
+            last = open[count(open) - 1][0]
+            if (last == "(") == (token == ")")
+                // A slice ending at -1 would keep the last bracket.
+                if count(open) == 1
+                    open = & []
+                else
+                    open = & open[0 .. count(open) - 2]
+    return open
+
 function sourcelines(str) as (source)
     rows = & []
+    open = & []
     number = 0
     comment = & [0]
     for text in & split(source, "\n")
@@ -288,15 +304,33 @@ function sourcelines(str) as (source)
             else
                 indent += 1
             i += 1
-        if comment[0] == 0 and i < size and whitespace(text[i])
+        if comment[0] == 0 and count(open) == 0 and i < size and whitespace(text[i])
             fail(number, "indentation must use ASCII spaces or tabs")
         else_tail = & [0, 0]
         tokens = tokenize(text, number, comment, else_tail)
         if count(tokens) > 0
-            rows = & append(rows, & [number, indent, tokens, else_tail])
+            // A line break inside ( ) or [ ] is a space, so those rows join the line that opened them.
+            if count(open) == 0
+                rows = & append(rows, & [number, indent, tokens, else_tail])
+            else
+                if statement_keyword(tokens[0])
+                    fail(open[count(open) - 1][1], "unclosed \"" + open[count(open) - 1][0] + "\"")
+                row = rows[count(rows) - 1]
+                row[2] = & [row[2]..., tokens...]
+            open = closed_brackets(open, tokens, number)
+    if count(open) > 0
+        fail(open[count(open) - 1][1], "unclosed \"" + open[count(open) - 1][0] + "\"")
     if comment[0] != 0
         fail(comment[0], "unfinished block comment")
     return rows
+
+// These words cannot continue an expression. Seeing one at the start of a row
+// means that an earlier bracket was left open.
+function statement_keyword(str) as (token)
+    for keyword in ["if", "elif", "else", "for", "loop", "return", "import", "export", "object", "public", "private", "@override", "function", "operator", "comparison", "}"]
+        if token == keyword
+            return true
+    return false
 
 function peek(*vec) as (cursor)
     if cursor[1] >= count(cursor[0])

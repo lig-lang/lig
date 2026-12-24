@@ -1,0 +1,9 @@
+object A {
+    function A(num) as (x)
+        print(x)
+}
+object B from A {
+    function B()
+        super.A("text")
+}
+b = & B()

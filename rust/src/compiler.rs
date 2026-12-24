@@ -11,6 +11,7 @@ use std::{
 const RUNTIME_SOURCES: &[(&str, &str)] = &[
     ("syntax.rs", include_str!("syntax.rs")),
     ("runtime.rs", include_str!("runtime.rs")),
+    ("runtime/memory.rs", include_str!("runtime/memory.rs")),
     ("runtime/names.rs", include_str!("runtime/names.rs")),
     ("runtime/builtins.rs", include_str!("runtime/builtins.rs")),
     ("runtime/builtins/ml.rs", include_str!("runtime/builtins/ml.rs")),
@@ -63,12 +64,17 @@ pub fn compile_native(source: &Path, output: &Path) -> Result<()> {
         ("modules.lig", include_bytes!("../../compiler/modules.lig")),
         ("runtime.s", include_bytes!("../../compiler/runtime.s")),
         ("runtime_support.c", include_bytes!("../../compiler/runtime_support.c")),
+        ("runtime_heap.h", include_bytes!("../../compiler/runtime_heap.h")),
         ("runtime_width.h", include_bytes!("../../compiler/runtime_width.h")),
         ("runtime_unicode.h", include_bytes!("../../compiler/runtime_unicode.h")),
     ];
     let output = env::current_dir().map_err(|err| err.to_string())?.join(output);
-    if fs::symlink_metadata(&output).is_ok() {
-        return Err(format!("output already exists: {}", output.display()));
+    // Rebuilding replaces the previous executable, but never the source or a non-file.
+    if fs::symlink_metadata(&output).is_ok_and(|existing| !existing.is_file()) {
+        return Err(format!("output is not a regular file: {}", output.display()));
+    }
+    if fs::canonicalize(source).is_ok_and(|source| fs::canonicalize(&output).is_ok_and(|output| source == output)) {
+        return Err(format!("output would replace the source: {}", output.display()));
     }
     let parent = output.parent().ok_or("invalid output path")?;
     let scratch = BuildDirectory::create(parent).map_err(|err| {
@@ -112,7 +118,7 @@ pub fn compile_native(source: &Path, output: &Path) -> Result<()> {
         return Err(format!("native link failed ({}):\n{}", result.status,
             String::from_utf8_lossy(&result.stderr).trim_end()));
     }
-    fs::hard_link(&executable, &output)
+    fs::rename(&executable, &output)
         .map_err(|err| format!("cannot create {}: {err}", output.display()))
 }
 
