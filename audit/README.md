@@ -136,6 +136,9 @@ python3 audit/run.py rust/target/debug/lig audit/cases.json
 | [unclosed string in brackets reports its own line](samples/syntax/continued-unclosed-string.lig) | Error |
 | [invalid expression in brackets reports the first line](samples/syntax/continued-invalid-expression.lig) | Error |
 | [constructor search continues to ancestors by arguments](samples/objects/super-constructor-ancestor.lig) | 正常終了 |
+| [integer out of range in brackets reports its own line](samples/syntax/continued-large-integer.lig) | Error |
+| [real out of range in brackets reports its own line](samples/syntax/continued-large-real.lig) | Error |
+| [smallest integer without a minus reports its own line](samples/syntax/continued-integer-minimum.lig) | Error |
 
 ## CPython との速度比較
 

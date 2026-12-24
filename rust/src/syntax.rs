@@ -245,6 +245,14 @@ pub fn lex(source: &str) -> Result<Vec<Line>> {
         // A line break inside ( ) or [ ] is a space, so those rows join the line that opened them.
         let continued = !open.is_empty();
         if continued && word(tokens.first()).is_some_and(statement_keyword) { break; }
+        // The magnitude of the smallest integer is valid only after a minus sign.
+        let mut previous = lines.last().filter(|_| continued).and_then(|line| line.tokens.last());
+        for token in &tokens {
+            if *token == Token::MinimumMagnitude && word(previous) != Some("-") {
+                return Err(format!("integer out of range (line {})", row + 1));
+            }
+            previous = Some(token);
+        }
         for token in &tokens {
             match word(Some(token)) {
                 Some(bracket @ ("(" | "[")) => open.push((bracket == "(", row + 1)),

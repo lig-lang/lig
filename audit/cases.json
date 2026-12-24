@@ -1218,5 +1218,29 @@
     "out": "Base\nMid\nBase\n",
     "source": "objects/super-constructor-ancestor.lig",
     "fixtures": []
+  },
+  {
+    "name": "integer out of range in brackets reports its own line",
+    "out": "",
+    "source": "syntax/continued-large-integer.lig",
+    "fixtures": [],
+    "status": 1,
+    "diagnostic": "(line 2)"
+  },
+  {
+    "name": "real out of range in brackets reports its own line",
+    "out": "",
+    "source": "syntax/continued-large-real.lig",
+    "fixtures": [],
+    "status": 1,
+    "diagnostic": "(line 3)"
+  },
+  {
+    "name": "smallest integer without a minus reports its own line",
+    "out": "",
+    "source": "syntax/continued-integer-minimum.lig",
+    "fixtures": [],
+    "status": 1,
+    "diagnostic": "(line 3)"
   }
 ]

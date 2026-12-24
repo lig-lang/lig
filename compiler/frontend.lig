@@ -196,6 +196,10 @@ function unsigned_token(str) as (text)
         return text[1 .. count(text) - 1]
     return text
 
+function minimum_magnitude(str) as (token)
+    // The magnitude of the smallest integer is valid only after a minus sign.
+    return number_token(token) and not real_token(token) and not cantonum(token) and cantonum("-" + token)
+
 function append_word(*vec, str) as (tokens, text)
     if text == ""
         return tokens
@@ -267,6 +271,9 @@ function tokenize(str, num, *vec, *vec) as (text, line, comment, else_tail)
                 if spelling != "&"
                     fail(line, "address marker & requires spaces or brackets on both sides")
             tokens = append_atom(tokens, spelling)
+            for token in tokens[previous_count .. count(tokens) - 1]
+                if number_token(token) and not cantonum(token) and not minimum_magnitude(token)
+                    fail(line, "invalid number " + token)
         if previous_count > 0 and count(tokens) > previous_count and tokens[0] == "else"
             if previous_count == 1
                 else_tail[0] = start
@@ -309,6 +316,7 @@ function sourcelines(str) as (source)
         else_tail = & [0, 0]
         tokens = tokenize(text, number, comment, else_tail)
         if count(tokens) > 0
+            previous = ""
             // A line break inside ( ) or [ ] is a space, so those rows join the line that opened them.
             if count(open) == 0
                 rows = & append(rows, & [number, indent, tokens, else_tail])
@@ -316,7 +324,12 @@ function sourcelines(str) as (source)
                 if statement_keyword(tokens[0])
                     fail(open[count(open) - 1][1], "unclosed \"" + open[count(open) - 1][0] + "\"")
                 row = rows[count(rows) - 1]
+                previous = row[2][count(row[2]) - 1]
                 row[2] = & [row[2]..., tokens...]
+            for token in tokens
+                if previous != "-" and minimum_magnitude(token)
+                    fail(number, "integer out of range")
+                previous = token
             open = closed_brackets(open, tokens, number)
     if count(open) > 0
         fail(open[count(open) - 1][1], "unclosed \"" + open[count(open) - 1][0] + "\"")
@@ -409,9 +422,9 @@ function primary(*vec) as (cursor)
         return & ["unary", token, expression(cursor, 3)]
     if token == "-" or token == "+"
         following = peek(cursor)
-        if token == "-" and number_token(following) and not real_token(following) and not cantonum(following)
+        if token == "-" and minimum_magnitude(following)
             number = "-" + following
-            if cantonum(number) and (cursor[1] + 1 >= count(cursor[0]) or cursor[0][cursor[1] + 1] != "^")
+            if cursor[1] + 1 >= count(cursor[0]) or cursor[0][cursor[1] + 1] != "^"
                 take(cursor)
                 return & ["int", tostr(tonum(number))]
         return & ["unary", token, expression(cursor, 7)]
@@ -419,7 +432,7 @@ function primary(*vec) as (cursor)
         return & ["custom_unary", token, expression(cursor, 7)]
     if number_token(token)
         if not cantonum(token)
-            fail(cursor[2], "invalid number " + token)
+            fail(cursor[2], "integer out of range")
         if real_token(token)
             return & ["real", token]
         return & ["int", tostr(tonum(token))]
