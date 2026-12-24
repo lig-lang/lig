@@ -21,8 +21,13 @@ install -d "$stage/DEBIAN" "$stage/usr/share/doc/lig"
 # mktemp creates a private directory. The installed package root must be readable by users.
 chmod 755 "$stage"
 install -Dm755 "$1" "$stage/usr/bin/lig"
-install -m644 "$root/LICENSE" "$stage/usr/share/doc/lig/copyright"
-install -m644 "$root/THIRD-PARTY-NOTICES" "$stage/usr/share/doc/lig/"
+# Debian slim retains copyright but may exclude other documentation files.
+{
+    cat "$root/LICENSE"
+    printf '\n'
+    cat "$root/THIRD-PARTY-NOTICES"
+} > "$stage/usr/share/doc/lig/copyright"
+chmod 644 "$stage/usr/share/doc/lig/copyright"
 cat > "$stage/DEBIAN/control" <<CONTROL
 Package: lig
 Version: $version
