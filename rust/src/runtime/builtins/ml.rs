@@ -3,20 +3,20 @@ use super::*;
 impl Vm {
     pub(super) fn ml_builtin(&mut self, name: &str, args: &[Value]) -> Result<Value> {
         match (name, args) {
-            ("mlexp", [value]) => finite(number(value, "exp")?.exp()),
-            ("mllog", [value]) => {
+            ("exp", [value]) => finite(number(value, "exp")?.exp()),
+            ("log", [value]) => {
                 let value = number(value, "log")?;
                 if value <= 0.0 {
                     return Err("log requires a positive number".into());
                 }
                 finite(value.ln())
             }
-            ("mldot", [Value::Vec(left), Value::Vec(right)]) => {
+            ("dot", [Value::Vec(left), Value::Vec(right)]) => {
                 let right_entries = self.vector_entries(*right);
                 let right = right_entries.iter().map(|(_, value)| number(value, "dot"));
                 finite(dot(&self.vector_entries(*left), right, "dot")?)
             }
-            ("mlmatvec", [Value::Vec(matrix), Value::Vec(vector)]) => {
+            ("matvec", [Value::Vec(matrix), Value::Vec(vector)]) => {
                 let vector = self.vector_entries(*vector).iter()
                     .map(|(_, value)| number(value, "matvec")).collect::<Result<Vec<_>>>()?;
                 let rows = self.vector_entries(*matrix);
