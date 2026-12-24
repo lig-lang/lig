@@ -1135,5 +1135,42 @@
     "out": "55600\nrow 1200\nrow 20\n109\n[[…]]\n",
     "source": "memory/replaced-values.lig",
     "fixtures": []
+  },
+  {
+    "name": "break and next",
+    "out": "a2\nx\nafter a\nb2\nx\nafter b\n1\n3\n5\n2\n1\n0\n5\n9\nend\n",
+    "source": "control-flow/break-and-next.lig",
+    "fixtures": []
+  },
+  {
+    "name": "break outside a loop fails before execution",
+    "out": "",
+    "source": "control-flow/break-outside-loop.lig",
+    "fixtures": [],
+    "status": 1,
+    "errorPattern": "(?m)^Error: break must be inside for or loop\\n\\(line 3\\) "
+  },
+  {
+    "name": "next in a function called from a loop",
+    "out": "",
+    "source": "control-flow/next-in-called-function.lig",
+    "fixtures": [],
+    "status": 1,
+    "errorPattern": "(?m)^Error: next must be inside for or loop\\n\\(line 2\\) "
+  },
+  {
+    "name": "next is a reserved word",
+    "out": "",
+    "source": "control-flow/next-reserved.lig",
+    "fixtures": [],
+    "status": 1
+  },
+  {
+    "name": "break takes no value",
+    "out": "",
+    "source": "control-flow/break-value.lig",
+    "fixtures": [],
+    "status": 1,
+    "diagnostic": "(line 2)"
   }
 ]

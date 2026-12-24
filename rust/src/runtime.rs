@@ -141,7 +141,7 @@ impl Index {
     }
 }
 
-enum Flow { Next, Return(Value) }
+enum Flow { Done, Break, Next, Return(Value) }
 
 #[derive(Default)]
 struct Vm {
@@ -717,9 +717,9 @@ impl Vm {
     fn block(&mut self, frame: &mut Frame, body: &[Stmt]) -> Result<Flow> {
         for stmt in body {
             let flow = self.statement(frame, stmt).map_err(|e| self.at(frame.module, stmt.line, e))?;
-            if matches!(flow, Flow::Return(_)) { return Ok(flow); }
+            if !matches!(flow, Flow::Done) { return Ok(flow); }
         }
-        Ok(Flow::Next)
+        Ok(Flow::Done)
     }
 
     fn statement(&mut self, frame: &mut Frame, stmt: &Stmt) -> Result<Flow> {
@@ -746,9 +746,15 @@ impl Vm {
             }
             Kind::Loop(condition, body) => {
                 while self.value(frame, condition)?.boolean()? {
-                    if let Flow::Return(value) = self.block(frame, body)? { return Ok(Flow::Return(value)); }
+                    match self.block(frame, body)? {
+                        Flow::Break => break,
+                        Flow::Return(value) => return Ok(Flow::Return(value)),
+                        Flow::Done | Flow::Next => {}
+                    }
                 }
             }
+            Kind::Break => return Ok(Flow::Break),
+            Kind::Next => return Ok(Flow::Next),
             Kind::For(name, expression, body) => {
                 if let Expr::Vec(items) = expression {
                     if let [(None, Expr::Range(first, last))] = items.as_slice() {
@@ -765,7 +771,7 @@ impl Vm {
                 return self.for_values(frame, name.slot, body, values);
             }
         }
-        Ok(Flow::Next)
+        Ok(Flow::Done)
     }
 
     fn for_values(
@@ -779,9 +785,13 @@ impl Vm {
             frame.iteration.push((slot, value));
             let result = self.block(frame, body);
             frame.iteration.pop();
-            if let Flow::Return(value) = result? { return Ok(Flow::Return(value)); }
+            match result? {
+                Flow::Break => break,
+                Flow::Return(value) => return Ok(Flow::Return(value)),
+                Flow::Done | Flow::Next => {}
+            }
         }
-        Ok(Flow::Next)
+        Ok(Flow::Done)
     }
 
     fn location<'a>(&mut self, frame: &mut Frame, target: &'a Expr) -> Result<Location<'a>> {
@@ -1108,8 +1118,9 @@ impl Vm {
         let result = self.block(&mut frame, &function.body);
         self.call_depth -= 1;
         match result? {
-            Flow::Next => Ok(Value::Void),
             Flow::Return(value) => Ok(value),
+            // The parser rejects break and next outside a loop.
+            Flow::Done | Flow::Break | Flow::Next => Ok(Value::Void),
         }
     }
 

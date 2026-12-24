@@ -89,7 +89,7 @@ fn operator_name(token: &str) -> bool {
     !token.is_empty() && !token.contains('&') && !matches!(token,
         "(" | ")" | "[" | "]" | "{" | "}" | "," | ":" | "." | ".." | "..." |
         "=" | "+=" | "-=" | "*=" | "/=" | "@" | "@override" |
-        "if" | "elif" | "else" | "for" | "in" | "loop" | "return" | "import" |
+        "if" | "elif" | "else" | "for" | "in" | "loop" | "break" | "next" | "return" | "import" |
         "export" | "object" | "from" | "public" | "private" | "function" |
         "operator" | "comparison" | "as" | "true" | "false" | "not" | "and" | "or")
 }
@@ -102,7 +102,7 @@ fn bare_name(token: &str) -> bool {
 // These words cannot continue an expression. Seeing one at the start of a row
 // means that an earlier bracket was left open.
 fn statement_keyword(token: &str) -> bool {
-    matches!(token, "if" | "elif" | "else" | "for" | "loop" | "return" | "import" | "export" | "object"
+    matches!(token, "if" | "elif" | "else" | "for" | "loop" | "break" | "next" | "return" | "import" | "export" | "object"
         | "public" | "private" | "@override" | "function" | "operator" | "comparison" | "}")
 }
 
@@ -328,6 +328,8 @@ pub enum Kind {
     Return(Option<Expr>),
     If(Expr, Vec<Stmt>, Vec<Stmt>),
     Loop(Expr, Vec<Stmt>),
+    Break,
+    Next,
     For(Symbol, Expr, Vec<Stmt>),
 }
 
@@ -580,7 +582,7 @@ impl ParseError {
 }
 
 pub fn parse(lines: &[Line], ops: &Ops) -> ParseResult<Program> {
-    let mut p = Parser { lines, i: 0, ops };
+    let mut p = Parser { lines, i: 0, ops, loops: 0 };
     let mut program = Program { body: Vec::new(), functions: Vec::new(), classes: Vec::new(), special: Vec::new() };
     while let Some(line) = p.lines.get(p.i) {
         let line = line.clone();
@@ -628,7 +630,12 @@ pub fn parse(lines: &[Line], ops: &Ops) -> ParseResult<Program> {
     Ok(program)
 }
 
-struct Parser<'a> { lines: &'a [Line], i: usize, ops: &'a Ops }
+struct Parser<'a> {
+    lines: &'a [Line],
+    i: usize,
+    ops: &'a Ops,
+    loops: usize, // enclosing for and loop blocks
+}
 
 impl Parser<'_> {
     fn block(&mut self, parent: usize) -> ParseResult<Vec<Stmt>> {
@@ -644,6 +651,13 @@ impl Parser<'_> {
         Ok(stmts)
     }
 
+    fn loop_block(&mut self, parent: usize) -> ParseResult<Vec<Stmt>> {
+        self.loops += 1;
+        let body = self.block(parent);
+        self.loops -= 1;
+        body
+    }
+
     fn statement(&mut self, c: &mut Cursor<'_>, line: &Line, export: bool) -> ParseResult<Stmt> {
         let kind = match c.peek() {
             Some("if") if !export => self.if_branch(c, line.indent)?,
@@ -652,7 +666,12 @@ impl Parser<'_> {
                 c.pos += 1;
                 let cond = c.expr(0)?;
                 c.end()?;
-                Kind::Loop(cond, self.block(line.indent)?)
+                Kind::Loop(cond, self.loop_block(line.indent)?)
+            }
+            Some(word @ ("break" | "next")) if !export => {
+                if self.loops == 0 { return Err(format!("{word} must be inside for or loop").into()); }
+                c.pos += 1;
+                if word == "break" { Kind::Break } else { Kind::Next }
             }
             Some("for") if !export => {
                 c.pos += 1;
@@ -663,7 +682,7 @@ impl Parser<'_> {
                 c.expect("in")?;
                 let values = c.expr(0)?;
                 c.end()?;
-                Kind::For(name.into(), values, self.block(line.indent)?)
+                Kind::For(name.into(), values, self.loop_block(line.indent)?)
             }
             Some("return") if !export => {
                 c.pos += 1;

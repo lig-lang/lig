@@ -379,6 +379,7 @@ function emit_for(*vec, *vec) as (context, stmt)
     sequence = localpos(indexof(context[1], "$sequence" + row), 0)
     offset = localpos(indexof(context[1], "$offset" + row), 0)
     repeat = label(context[0])
+    following = label(context[0])
     done = label(context[0])
     code = emit_expr(context, stmt[3]) + value_transform("materialize") + "    call .Literable_snapshot\n"
     code += "    movq %rax, " + sequence + "\n    movq $0, " + offset + "\n" + repeat + ":\n"
@@ -386,9 +387,9 @@ function emit_for(*vec, *vec) as (context, stmt)
     code += "    cmpq (%r8), %rcx\n    jae " + done + "\n"
     code += "    shlq $4, %rcx\n    movq 8(%r8), %r8\n    movq (%r8,%rcx), %rax\n    movq 8(%r8,%rcx), %rdx\n"
     code += savepair(localpos(counter, 0), localpos(counter, 1))
-    inner = & [context[0], context[1], context[2], & append(context[3], & [stmt[2], counter]), context[4], context[5], context[6]]
+    inner = & [context[0], context[1], context[2], & append(context[3], & [stmt[2], counter]), context[4], context[5], context[6], & [following, done]]
     code += emit_block(inner, stmt[4])
-    return code + "    incq " + offset + "\n    jmp " + repeat + "\n" + done + ":\n"
+    return code + following + ":\n    incq " + offset + "\n    jmp " + repeat + "\n" + done + ":\n"
 
 function emit_statement(*vec, *vec) as (context, stmt)
     kind = stmt[0]
@@ -416,14 +417,21 @@ function emit_statement(*vec, *vec) as (context, stmt)
         if reserved_name(context[0], context[4], stmt[2])
             fail(stmt[1], "iteration variable is reserved by another definition: " + stmt[2])
         return emit_for(context, stmt)
+    elif kind == "next"
+        return "    jmp " + context[7][0] + "\n"
+    elif kind == "break"
+        return "    jmp " + context[7][1] + "\n"
     begin = label(context[0])
-    next = label(context[0])
+    otherwise = label(context[0])
     done = label(context[0])
-    code = begin + ":\n" + statement_location(context, stmt[1]) + emit_expr(context, stmt[2]) + require_bool()
-    code += "    testq %rax, %rax\n    je " + next + "\n" + emit_block(context, stmt[3])
+    inner = context
     if kind == "loop"
-        return code + "    jmp " + begin + "\n" + next + ":\n"
-    return code + "    jmp " + done + "\n" + next + ":\n" + emit_block(context, stmt[4]) + done + ":\n"
+        inner = & [context[0], context[1], context[2], context[3], context[4], context[5], context[6], & [begin, otherwise]]
+    code = begin + ":\n" + statement_location(context, stmt[1]) + emit_expr(context, stmt[2]) + require_bool()
+    code += "    testq %rax, %rax\n    je " + otherwise + "\n" + emit_block(inner, stmt[3])
+    if kind == "loop"
+        return code + "    jmp " + begin + "\n" + otherwise + ":\n"
+    return code + "    jmp " + done + "\n" + otherwise + ":\n" + emit_block(context, stmt[4]) + done + ":\n"
 
 function read_assignment_name(*vec, str) as (context, name)
     if count(context[5]) == 0

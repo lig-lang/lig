@@ -107,6 +107,29 @@ python3 audit/run.py rust/target/debug/lig audit/cases.json
 | [function identity across export boundary](samples/imports/function-identity-across-export-boundary/main.lig) | 正常終了 |
 | [slots follow assignments and recursive frames](samples/assignment-and-scope/scope-slots.lig) | 正常終了 |
 | [local slots shadow imported functions and variables](samples/imports/slot-shadow/main.lig) | 正常終了 |
+| [pointer: address before a bracket](samples/pointers/address-no-right-space.lig) | 正常終了 |
+| [pointer: address after a bracket](samples/pointers/address-no-left-space.lig) | 正常終了 |
+| [pointer: address next to delimiters](samples/pointers/address-delimiters.lig) | 正常終了 |
+| [pointer: address joined to a name](samples/pointers/address-joined-name.lig) | Error |
+| [line breaks inside brackets](samples/syntax/bracket-line-breaks.lig) | 正常終了 |
+| [line break in brackets ignores wide indentation](samples/syntax/bracket-wide-indentation.lig) | 正常終了 |
+| [unclosed bracket reports the opening line](samples/syntax/unclosed-bracket.lig) | Error |
+| [unclosed bracket stops at the next definition](samples/syntax/unclosed-before-function.lig) | Error |
+| [mismatched brackets](samples/syntax/mismatched-brackets.lig) | Error |
+| [runtime error inside continued brackets](samples/syntax/continued-runtime-error.lig) | Error |
+| [parent constructor through super](samples/objects/super-constructor.lig) | 正常終了 |
+| [parent constructor without a definition](samples/objects/super-default-constructor.lig) | 正常終了 |
+| [parent constructor argument mismatch](samples/objects/super-constructor-mismatch.lig) | Error |
+| [parent constructor outside a constructor](samples/objects/super-constructor-in-method.lig) | Error |
+| [parent constructor has no value](samples/objects/super-constructor-value.lig) | Error |
+| [vector keys](samples/builtins/vector-keys.lig) | 正常終了 |
+| [vector key test needs a string](samples/builtins/haskey-number.lig) | Error |
+| [replaced values are released](samples/memory/replaced-values.lig) | 正常終了 |
+| [break and next](samples/control-flow/break-and-next.lig) | 正常終了 |
+| [break outside a loop fails before execution](samples/control-flow/break-outside-loop.lig) | Error |
+| [next in a function called from a loop](samples/control-flow/next-in-called-function.lig) | Error |
+| [next is a reserved word](samples/control-flow/next-reserved.lig) | Error |
+| [break takes no value](samples/control-flow/break-value.lig) | Error |
 
 ## CPython との速度比較
 

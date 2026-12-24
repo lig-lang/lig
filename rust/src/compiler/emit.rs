@@ -169,6 +169,8 @@ impl Emitter<'_> {
                 self.out.push_str("Expression(");
                 self.expr(expr)?;
             }
+            Kind::Break => return self.out.write_str("Break }"),
+            Kind::Next => return self.out.write_str("Next }"),
             Kind::Return(expr) => {
                 self.out.push_str("Return(");
                 self.option(expr, Self::expr)?;

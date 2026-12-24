@@ -1,5 +1,5 @@
 diagnostic = & ["", & []]
-reserved_tokens = & ["&", ".", "..", "...", "=", "+=", "-=", "*=", "/=", "@", "@override", "if", "elif", "else", "for", "in", "loop", "return", "import", "export", "object", "from", "public", "private", "function", "operator", "comparison", "as", "true", "false", "not", "and", "or"]
+reserved_tokens = & ["&", ".", "..", "...", "=", "+=", "-=", "*=", "/=", "@", "@override", "if", "elif", "else", "for", "in", "loop", "break", "next", "return", "import", "export", "object", "from", "public", "private", "function", "operator", "comparison", "as", "true", "false", "not", "and", "or"]
 
 export function diagnostic_source(str, str) as (path, source)
     diagnostic[0] = path
@@ -327,7 +327,7 @@ function sourcelines(str) as (source)
 // These words cannot continue an expression. Seeing one at the start of a row
 // means that an earlier bracket was left open.
 function statement_keyword(str) as (token)
-    for keyword in ["if", "elif", "else", "for", "loop", "return", "import", "export", "object", "public", "private", "@override", "function", "operator", "comparison", "}"]
+    for keyword in ["if", "elif", "else", "for", "loop", "break", "next", "return", "import", "export", "object", "public", "private", "@override", "function", "operator", "comparison", "}"]
         if token == keyword
             return true
     return false
@@ -560,6 +560,13 @@ function nested(*vec, num) as (parser, parent)
         fail(row[0], "expected an indented block")
     return block(parser, row[1])
 
+function loop_body(*vec, num) as (parser, parent)
+    // parser[3] counts the enclosing for and loop blocks.
+    parser[3] += 1
+    body = nested(parser, parent)
+    parser[3] -= 1
+    return body
+
 function operator_header(*vec, str) as (cursor, keyword)
     types = & []
     style = "prefix"
@@ -655,15 +662,15 @@ function if_branch(*vec, num, *vec) as (cursor, indent, parser)
     yes = nested(parser, indent)
     no = & []
     if parser[1] < count(parser[0])
-        next = parser[0][parser[1]]
-        if next[1] == indent
-            if next[2][0] == "elif"
+        following = parser[0][parser[1]]
+        if following[1] == indent
+            if following[2][0] == "elif"
                 parser[1] += 1
-                no = & [if_branch( & [next[2], 1, next[0], parser[2]], indent, parser)]
+                no = & [if_branch( & [following[2], 1, following[0], parser[2]], indent, parser)]
             else
-                if next[2][0] == "else"
-                    if count(next[2]) != 1
-                        fail_else(next[0], next[3])
+                if following[2][0] == "else"
+                    if count(following[2]) != 1
+                        fail_else(following[0], following[3])
                     parser[1] += 1
                     no = nested(parser, indent)
     return & ["if", row, condition, yes, no]
@@ -695,7 +702,12 @@ function statement(*vec, num, *vec) as (cursor, indent, parser)
     if first == "loop"
         condition = expression(cursor, 1)
         done(cursor)
-        return & [first, row, condition, nested(parser, indent), & []]
+        return & [first, row, condition, loop_body(parser, indent), & []]
+    if first == "break" or first == "next"
+        done(cursor)
+        if parser[3] == 0
+            fail(row, first + " must be inside for or loop")
+        return & [first, row]
     if first == "for"
         name = name_token(cursor)
         if operator_style(cursor[3], name) != ""
@@ -703,7 +715,7 @@ function statement(*vec, num, *vec) as (cursor, indent, parser)
         expect(cursor, "in")
         values = expression(cursor, 1)
         done(cursor)
-        return & ["for", row, name, values, nested(parser, indent)]
+        return & ["for", row, name, values, loop_body(parser, indent)]
     if first == "object"
         return object_definition(cursor, parser, indent, exported)
     if first == "operator" or first == "comparison"
@@ -858,4 +870,4 @@ export function scan(*vec, str) as (headers, source)
     return rows
 
 export function parse(*vec, *vec) as (rows, operators)
-    return block( & [rows, 0, operators], 0)
+    return block( & [rows, 0, operators, 0], 0)

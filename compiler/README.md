@@ -41,7 +41,7 @@ Rust 製 LIG を使うのは最初のビルドだけ。各世代のコード生�
 - `put`、`input`、`cantostr`、`find`、`replace`、`upper`、`lower`、`trim`、`set`、`reverse`、`sum`、乱数、`exp`、`log`、`dot`、`matvec`。文字列の大文字・小文字変換は Unicode 15.0 のデータを使用する。
 - 組み込みの名前付きオプションは `tostr` の `"digits"`・`"sep"`、`pad` の `"align"`、`sort`・`min`・`max` の `"key"` に対応する。
 - `readfile`、`readlines`、`writefile`、`appendfile`。戻り値は `ok`、`value` または `reason` をキーで読み取れる。`exists` は通常のファイルの有無を返す。
-- `if` / `else`、`loop`、ベクトルや文字列を巡回する `for`、再帰、`return`。
+- `if` / `else`、`loop`、ベクトルや文字列を巡回する `for`、`break`、`next`、再帰、`return`。
 - `num`・`bool`・`str`・`*vec`・`*クラス名`・`func` を引数に取る関数、関数値、オーバーロード。関数呼び出しには位置引数と名前付き引数、範囲、展開を使える。対応済みの組み込み関数も関数値として使え、位置引数を受け取る。
 - 関数の一値定義。定義本体の後に書いた `fib(0) = 0` などのリテラルを、位置引数の呼び出しで通常の本体より先に照合する。
 - 独自演算子の前置・中置・後置、二項の独自比較、型によるオーバーロード。定義より前でも使え、独自比較も連鎖できる。
