@@ -7,7 +7,6 @@ matrix = & [[1, 2], [3, 4]]
 product = & matvec(matrix, [2, 3])
 print(product)
 print(sum([1, 2, 3]))
-print(vsum( & [1, 2, 3]))
 print(mean( & [1, 2, 3]))
 print(argmax( & [3, 3, 2]))
 print(tostr(binaryentropy(0.5), "digits": 6))
