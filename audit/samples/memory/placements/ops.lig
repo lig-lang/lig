@@ -1,5 +1,0 @@
-export function double(num) as (value)
-    return value * 2
-
-export operator (num) plus (num) as (left, right)
-    return left + right
