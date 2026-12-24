@@ -245,6 +245,20 @@ jobs:
             test "$status" -eq 1
             grep -F 'not defined' "$sample_dir/stderr"
           done
+          cat > "$sample_dir/error.lig" <<'LIG'
+          import "ml.lig"
+          print(vsum( & [1, 2, 3]))
+          LIG
+          for mode in direct native; do
+            status=0
+            if [[ "$mode" == direct ]]; then
+              timeout 15 "$binary" "$sample_dir/error.lig" 2>"$sample_dir/stderr" || status=$?
+            else
+              timeout 15 "$binary" "$sample_dir/error.lig" --run 2>"$sample_dir/stderr" || status=$?
+            fi
+            test "$status" -eq 1
+            grep -F 'not defined' "$sample_dir/stderr"
+          done
       - name: Compile and run standalone LIG executables
         shell: bash
         env:
