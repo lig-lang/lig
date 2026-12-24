@@ -31,6 +31,12 @@ jobs:
             cargo build --release --manifest-path rust/Cargo.toml
             packaging/build-deb.sh rust/target/release/lig dist
           '
+      - name: Verify DEB payload and license contents
+        run: |
+          set -euo pipefail
+          package=$(echo dist/lig_*_amd64.deb)
+          test "$(dpkg-deb --fsys-tarfile "$package" | tar -tf - | sort)" = "$(printf '%s\n' ./ ./usr/ ./usr/bin/ ./usr/bin/lig ./usr/share/ ./usr/share/doc/ ./usr/share/doc/lig/ ./usr/share/doc/lig/copyright | sort)"
+          { cat LICENSE; printf '\n'; cat THIRD-PARTY-NOTICES; } | cmp - <(dpkg-deb --fsys-tarfile "$package" | tar -xOf - ./usr/share/doc/lig/copyright)
       - name: Install and test the package on clean Debian 12
         run: |
           docker run --rm -v "$PWD/dist:/dist:ro" debian:12-slim bash -euc '
@@ -39,8 +45,9 @@ jobs:
             version=$(dpkg-query -W -f="\${Version}" lig)
             test "$(lig --version)" = "lig $version"
             grep -Fxq "MIT License" /usr/share/doc/lig/copyright
-            test -f /usr/share/doc/lig/THIRD-PARTY-NOTICES
-            test "$(dpkg-query -L lig | sort)" = "$(printf "%s\n" /. /usr /usr/bin /usr/bin/lig /usr/share /usr/share/doc /usr/share/doc/lig /usr/share/doc/lig/THIRD-PARTY-NOTICES /usr/share/doc/lig/copyright | sort)"
+            grep -Fxq "Third-party notices" /usr/share/doc/lig/copyright
+            grep -Fxq "UNICODE, INC. LICENSE AGREEMENT - DATA FILES AND SOFTWARE" /usr/share/doc/lig/copyright
+            test "$(dpkg-query -L lig | sort)" = "$(printf "%s\n" /. /usr /usr/bin /usr/bin/lig /usr/share /usr/share/doc /usr/share/doc/lig /usr/share/doc/lig/copyright | sort)"
             cd "$(mktemp -d)"
             printf "export function answer()\n    return 6 * 7\n" > library.lig
             printf "import \"library.lig\"\nprint(answer())\n" > main.lig
