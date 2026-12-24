@@ -1,21 +1,21 @@
 use crate::{
-    runtime::{CompiledModule, memory::{Layout, Placement}},
+    runtime::CompiledModule,
     syntax::{Class, Expr, Field, Function, Kind, Program, Stmt, Symbol, Token},
 };
 use std::fmt::{self, Write};
 
-pub(super) fn programs(modules: &[CompiledModule], placements: &[Placement], layouts: &[Layout]) -> String {
+pub(super) fn programs(modules: &[CompiledModule]) -> String {
     let mut source = String::from(
         r#"#![allow(dead_code)]
 mod runtime;
 mod syntax;
-use runtime::{CompiledModule, memory::Layout};
+use runtime::CompiledModule;
 use std::{env, path::PathBuf, process::ExitCode, rc::Rc};
 use syntax::*;
 
 fn main() -> ExitCode {
     let args = env::args_os().skip(1).map(|arg| arg.to_string_lossy().into_owned()).collect();
-    match runtime::run_compiled(args, programs, MEMORY_SLOTS, MEMORY_LAYOUTS) {
+    match runtime::run_compiled(args, programs) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("Error: {error}");
@@ -32,16 +32,6 @@ fn programs() -> Vec<CompiledModule> {
         writeln!(source, "        module_{i}(),").unwrap();
     }
     source.push_str("    ]\n}\n");
-    source.push_str("\nconst MEMORY_SLOTS: &[(&str, usize)] = &[\n");
-    for placement in placements.iter().filter(|placement| placement.end.is_none()) {
-        writeln!(source, "    ({:?}, {:#x}),", placement.name, placement.address).unwrap();
-    }
-    source.push_str("];\n");
-    source.push_str("\nconst MEMORY_LAYOUTS: &[Layout] = &[\n");
-    for &Layout { module, line, name_slot, binding, start, end } in layouts {
-        writeln!(source, "    Layout {{ module: {module}, line: {line}, name_slot: {name_slot}, binding: {binding}, start: {start}, end: {end} }},").unwrap();
-    }
-    source.push_str("];\n");
     for (i, module) in modules.iter().enumerate() {
         writeln!(source, "\nfn module_{i}() -> CompiledModule {{").unwrap();
         writeln!(
