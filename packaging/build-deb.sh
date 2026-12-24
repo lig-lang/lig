@@ -7,8 +7,12 @@ if [[ $# -ne 2 ]]; then
 fi
 
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-version=$(sed -n 's/^version = "\([^"]*\)"$/\1/p' "$root/rust/Cargo.toml")
-test -n "$version"
+version_output=$("$1" --version)
+if [[ ! "$version_output" =~ ^lig\ ([0-9]+\.[0-9]+\.[0-9]+(-dev)?)$ ]]; then
+    printf 'Unexpected LIG version: %s\n' "$version_output" >&2
+    exit 1
+fi
+version=${BASH_REMATCH[1]}
 test "$(dpkg --print-architecture)" = amd64
 mkdir -p -- "$2"
 stage=$(mktemp -d)
