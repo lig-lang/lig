@@ -4,7 +4,7 @@ mod syntax;
 
 use std::{env, ffi::OsString, path::Path, process::{self, ExitStatus}};
 
-const USAGE: &str = "Usage: lig program.lig [--] [arguments…]\n       lig program.lig --compile\n       lig program.lig --run [--] [arguments…]\n       lig compile program.lig [-o executable]";
+const USAGE: &str = "Usage: lig program.lig [--] [arguments…]\n       lig program.lig --compile\n       lig program.lig --run [--] [arguments…]\n       lig compile program.lig [-o executable]\n       lig --version";
 
 fn main() {
     match run() {
@@ -25,6 +25,13 @@ fn run() -> syntax::Result<i32> {
     };
     if command == "--help" || command == "-h" {
         println!("{USAGE}");
+        return Ok(0);
+    }
+    if command == "--version" || command == "-V" {
+        if args.next().is_some() {
+            return Err(USAGE.into());
+        }
+        println!("lig {}", env!("LIG_VERSION"));
         return Ok(0);
     }
     if command == "compile" {
