@@ -19,6 +19,9 @@ on:
 permissions:
   contents: read
 
+env:
+  LIG_RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+
 jobs:
   linux-deb:
     runs-on: ubuntu-latest
@@ -26,7 +29,7 @@ jobs:
       - uses: actions/checkout@v5
       - name: Build release and DEB on Debian 12
         run: |
-          docker run --rm -v "$PWD:/source" -w /source rust:bookworm bash -euc '
+          docker run --rm -e LIG_RELEASE_TAG -v "$PWD:/source" -w /source rust:bookworm bash -euc '
             cargo build --release --manifest-path rust/Cargo.toml
             packaging/build-deb.sh rust/target/release/lig dist
           '
@@ -35,6 +38,8 @@ jobs:
           docker run --rm -v "$PWD/dist:/dist:ro" debian:12-slim bash -euc '
             apt-get update
             apt-get install -y /dist/lig_*_amd64.deb
+            version=$(dpkg-query -W -f="\${Version}" lig)
+            test "$(lig --version)" = "lig $version"
             grep -Fxq "MIT License" /usr/share/doc/lig/copyright
             cd "$(mktemp -d)"
             printf "print(6 * 7)\n" > main.lig
@@ -73,7 +78,12 @@ jobs:
             choco install innosetup --yes --no-progress
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
-          $version = (Select-String -Path rust/Cargo.toml -Pattern '^version = "([^"]+)"$').Matches[0].Groups[1].Value
+          $versionOutput = & rust/target/release/lig.exe --version
+          if ($LASTEXITCODE -ne 0 -or $versionOutput -notmatch '^lig ([0-9]+\.[0-9]+\.[0-9]+(-dev)?)$') {
+            throw "Unexpected LIG version: $versionOutput"
+          }
+          $version = $Matches[1]
+          "LIG_PACKAGE_VERSION=$version" >> $env:GITHUB_ENV
           & $iscc "/DAppVersion=$version" packaging/windows/lig.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Install, test, and uninstall Windows package
@@ -95,6 +105,8 @@ jobs:
           if (Get-Command gcc.exe -ErrorAction SilentlyContinue) { throw 'GCC leaked onto PATH' }
           if (Test-Path (Join-Path $directory 'toolchain')) { throw 'Installer bundled a toolchain' }
           if (!(Test-Path (Join-Path $directory 'LICENSE'))) { throw 'Missing MIT license' }
+
+          if ((lig --version) -ne "lig $env:LIG_PACKAGE_VERSION" -or $LASTEXITCODE -ne 0) { throw 'Installed version does not match the package' }
 
           $test = Join-Path $env:RUNNER_TEMP 'lig-package-test'
           New-Item -ItemType Directory -Path $test | Out-Null
