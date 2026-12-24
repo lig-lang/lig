@@ -1,15 +1,3 @@
-export function exp(num) as (x)
-    return mlexp(x)
-
-export function log(num) as (x)
-    return mllog(x)
-
-export function dot(*vec, *vec) as (left, right)
-    return mldot(left, right)
-
-export function matvec(*vec, *vec) as (matrix, vector)
-    return & mlmatvec(matrix, vector)
-
 export function sigmoid(num) as (x)
     if x >= 0
         return 1 / (1 + exp(- x))
@@ -22,14 +10,8 @@ export function binaryentropy(num) as (p)
     q = 1 - p
     return -(p * log(p) + q * log(q))
 
-export function vsum(*vec) as (values)
-    total = 0
-    for value in values
-        total += value
-    return total
-
 export function mean(*vec) as (values)
-    return vsum(values) / count(values)
+    return sum(values) / count(values)
 
 export function argmax(*vec) as (values)
     best = 0
@@ -90,8 +72,8 @@ export function matmat(*vec, *vec) as (left, right)
         columns[j] = column
     result = & [0 .. count(left) - 1]
     for i in [0 .. count(left) - 1]
-        row = & [0 .. width - 1]
-        for j in [0 .. width - 1]
-            row[j] = dot(left[i], columns[j])
-        result[i] = row
+        if width == 0
+            result[i] = & []
+        else
+            result[i] = & matvec(columns, left[i])
     return & ["ok": true, "value": result]

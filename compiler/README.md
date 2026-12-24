@@ -38,7 +38,7 @@ Rust 製 LIG を使うのは最初のビルドだけ。各世代のコード生�
 - `/` と `/=` は実数を返す。`%` は右辺に符号を揃える。整数対実数の比較では整数の精度を保つ。`floor`、`ceil`、`round`、`abs`、`sqrt` と実数の表示・文字列化。
 - `args`、`contains`、`startswith`、`endswith`、ベクトルや文字列への `append`、数値・真偽値・文字列の `tostr` と `warn`、`exit`。
 - `split`、`join`、整数と実数の `tonum` と `cantonum`。
-- `put`、`input`、`cantostr`、`find`、`replace`、`upper`、`lower`、`trim`、`set`、`reverse`、`sum`、乱数と数値ライブラリ用の組み込み。文字列の大文字・小文字変換は Unicode 15.0 のデータを使用する。
+- `put`、`input`、`cantostr`、`find`、`replace`、`upper`、`lower`、`trim`、`set`、`reverse`、`sum`、乱数、`exp`、`log`、`dot`、`matvec`。文字列の大文字・小文字変換は Unicode 15.0 のデータを使用する。
 - 組み込みの名前付きオプションは `tostr` の `"digits"`・`"sep"`、`pad` の `"align"`、`sort`・`min`・`max` の `"key"` に対応する。
 - `readfile`、`readlines`、`writefile`、`appendfile`。戻り値は `ok`、`value` または `reason` をキーで読み取れる。`exists` は通常のファイルの有無を返す。
 - `if` / `else`、`loop`、ベクトルや文字列を巡回する `for`、再帰、`return`。

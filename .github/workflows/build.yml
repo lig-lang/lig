@@ -195,7 +195,7 @@ jobs:
           actual="$(timeout 15 rust/target/debug/lig examples/scope-slots.lig)"
           printf '%s\n' "$actual"
           test "$actual" = $'10\n11\n10\n11\n10\n10\n10\n0\n1\n2'
-      - name: Exercise experimental ML kernels
+      - name: Exercise mathematical built-ins and standard libraries
         shell: bash
         run: |
           set -euo pipefail
@@ -203,26 +203,30 @@ jobs:
           trap 'rm -rf "$sample_dir"' EXIT
           cp stdlib/ml.lig "$sample_dir/ml.lig"
           cat > "$sample_dir/kernels.lig" <<'LIG'
-          import "ml.lig"
           print(dot( & [1, 2], & [3, 4]))
           print(dot( & [], & []))
           print(matvec( & [[1, 2], [3, 4]], & [2, 3]))
           print(exp(0))
           print(log(1))
+          LIG
+          binary=rust/target/debug/lig
+          actual="$(timeout 15 "$binary" "$sample_dir/kernels.lig")"
+          test "$actual" = $'11.0\n0.0\n[8.0, 18.0]\n1.0\n0.0'
+          test "$(timeout 15 "$binary" "$sample_dir/kernels.lig" --run)" = "$actual"
+          cat > "$sample_dir/library.lig" <<'LIG'
+          import "ml.lig"
           print(sigmoid(-1000))
           print(sigmoid(1000))
           print(tostr(binaryentropy(0.5), "digits": 6))
           LIG
-          binary=rust/target/debug/lig
-          actual="$(timeout 15 "$binary" "$sample_dir/kernels.lig")"
-          test "$actual" = $'11.0\n0.0\n[8.0, 18.0]\n1.0\n0.0\n0.0\n1.0\n0.693147'
+          test "$(timeout 15 "$binary" "$sample_dir/library.lig")" = $'0.0\n1.0\n0.693147'
           actual="$(timeout 15 "$binary" examples/active-learning.lig)"
           printf '%s\n' "$actual"
           test "$actual" = $'predictions\nfalse\nfalse\ntrue\ntrue\nquery\n[1.0, 0.0]'
 
           expect_error() {
             local expression="$1" diagnostic="$2" status=0
-            printf 'import "ml.lig"\nprint(%s)\n' "$expression" > "$sample_dir/error.lig"
+            printf 'print(%s)\n' "$expression" > "$sample_dir/error.lig"
             timeout 15 "$binary" "$sample_dir/error.lig" 2>"$sample_dir/stderr" || status=$?
             test "$status" -eq 1
             grep -F "$diagnostic" "$sample_dir/stderr"
@@ -234,6 +238,27 @@ jobs:
           expect_error 'matvec( & [], & ["x"])' 'requires numeric values'
           expect_error 'log(0)' 'requires a positive number'
           expect_error 'exp(1000)' 'non-finite result'
+          for old in mlexp mllog mldot mlmatvec; do
+            expect_error "$old" 'not defined'
+            status=0
+            timeout 15 "$binary" "$sample_dir/error.lig" --run 2>"$sample_dir/stderr" || status=$?
+            test "$status" -eq 1
+            grep -F 'not defined' "$sample_dir/stderr"
+          done
+          cat > "$sample_dir/error.lig" <<'LIG'
+          import "ml.lig"
+          print(vsum( & [1, 2, 3]))
+          LIG
+          for mode in direct native; do
+            status=0
+            if [[ "$mode" == direct ]]; then
+              timeout 15 "$binary" "$sample_dir/error.lig" 2>"$sample_dir/stderr" || status=$?
+            else
+              timeout 15 "$binary" "$sample_dir/error.lig" --run 2>"$sample_dir/stderr" || status=$?
+            fi
+            test "$status" -eq 1
+            grep -F 'not defined' "$sample_dir/stderr"
+          done
       - name: Compile and run standalone LIG executables
         shell: bash
         env:

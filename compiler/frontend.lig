@@ -1,4 +1,5 @@
 diagnostic = & ["", & []]
+reserved_tokens = & ["&", ".", "..", "...", "=", "+=", "-=", "*=", "/=", "@", "@override", "if", "elif", "else", "for", "in", "loop", "return", "import", "export", "object", "from", "public", "private", "function", "operator", "comparison", "as", "true", "false", "not", "and", "or"]
 
 export function diagnostic_source(str, str) as (path, source)
     diagnostic[0] = path
@@ -28,7 +29,8 @@ export function source_line(num) as (line)
     if line > 0 and line <= count(diagnostic[1])
         raw = diagnostic[1][line - 1]
         start = 0
-        loop start < count(raw) and (raw[start] == " " or raw[start] == "\t")
+        size = count(raw)
+        loop start < size and (raw[start] == " " or raw[start] == "\t")
             start += 1
         before = ""
         if start > 0
@@ -115,8 +117,7 @@ function number_token(str) as (token)
 function operator_name(str) as (name)
     if name == "" or startswith(name, "\u{0}") or number_token(name) or delimiter(name) or contains(name, "&")
         return false
-    reserved = & ["&", ".", "..", "...", "=", "+=", "-=", "*=", "/=", "@", "@override", "if", "elif", "else", "for", "in", "loop", "return", "import", "export", "object", "from", "public", "private", "function", "operator", "comparison", "as", "true", "false", "not", "and", "or"]
-    for spelling in reserved
+    for spelling in reserved_tokens
         if name == spelling
             return false
     return true
@@ -133,11 +134,12 @@ function hex_value(str) as (character)
     return -1
 
 export function unicode_escape(str, num, num) as (text, open, line)
-    if open >= count(text) or text[open] != "{"
+    size = count(text)
+    if open >= size or text[open] != "{"
         fail(line, "expected { after Unicode escape")
     i = open + 1
     scalar = 0
-    loop i < count(text) and text[i] != "}"
+    loop i < size and text[i] != "}"
         hex = hex_value(text[i])
         if hex < 0
             fail(line, "invalid Unicode escape")
@@ -145,14 +147,14 @@ export function unicode_escape(str, num, num) as (text, open, line)
         if scalar > 1114111
             fail(line, "Unicode escape is outside the scalar range")
         i += 1
-    if i >= count(text) or i == open + 1 or (scalar >= 55296 and scalar <= 57343)
+    if i >= size or i == open + 1 or (scalar >= 55296 and scalar <= 57343)
         fail(line, "invalid Unicode escape")
     return & [scalar, i + 1]
 
-function string_token(str, num, num) as (text, first, line)
+function string_token(str, num, num, num) as (text, first, line, size)
     i = first + 1
     value = "\u{0}"
-    loop i < count(text)
+    loop i < size
         c = text[i]
         i += 1
         if c == "\""
@@ -160,7 +162,7 @@ function string_token(str, num, num) as (text, first, line)
         if c == "\r"
             fail(line, "unescaped carriage return in string")
         if c == "\\"
-            if i >= count(text)
+            if i >= size
                 fail(line, "unclosed string")
             escape = text[i]
             i += 1
@@ -176,13 +178,13 @@ function string_token(str, num, num) as (text, first, line)
             value += c
     fail(line, "unclosed string")
 
-function atom_end(str, num) as (text, first)
+function atom_end(str, num, num) as (text, first, size)
     i = first + 1
-    loop i < count(text)
+    loop i < size
         c = text[i]
         if whitespace(c) or delimiter(c) or c == "\u{0}"
             return i
-        if i + 1 < count(text)
+        if i + 1 < size
             pair = text[i .. i + 1]
             if pair == ".." or pair == "//" or pair == "/*"
                 return i
@@ -243,7 +245,7 @@ function tokenize(str, num, *vec, *vec) as (text, line, comment, else_tail)
         elif whitespace(c)
             i += 1
         elif c == "\""
-            quoted = string_token(text, i, line)
+            quoted = string_token(text, i, line, size)
             tokens = & append(tokens, quoted[0])
             i = quoted[1]
         elif pair == ".."
@@ -259,7 +261,7 @@ function tokenize(str, num, *vec, *vec) as (text, line, comment, else_tail)
         else
             if c == "\u{0}"
                 fail(line, "NUL in source")
-            i = atom_end(text, i)
+            i = atom_end(text, i, size)
             spelling = text[start .. i - 1]
             if contains(spelling, "&")
                 if spelling != "&" or start == 0 or i == size or text[start - 1] != " " or text[i] != " "
@@ -279,13 +281,14 @@ function sourcelines(str) as (source)
         number += 1
         indent = 0
         i = 0
-        loop i < count(text) and (text[i] == " " or text[i] == "\t")
+        size = count(text)
+        loop i < size and (text[i] == " " or text[i] == "\t")
             if text[i] == "\t"
                 indent += 4
             else
                 indent += 1
             i += 1
-        if comment[0] == 0 and i < count(text) and whitespace(text[i])
+        if comment[0] == 0 and i < size and whitespace(text[i])
             fail(number, "indentation must use ASCII spaces or tabs")
         else_tail = & [0, 0]
         tokens = tokenize(text, number, comment, else_tail)
@@ -330,15 +333,15 @@ export function operator_style(*vec, str) as (operators, name)
 function precedence(str, *vec) as (symbol, operators)
     if symbol == "or"
         return 1
-    if symbol == "and"
+    elif symbol == "and"
         return 2
-    if symbol == "==" or symbol == "!=" or symbol == "<" or symbol == ">" or symbol == "<=" or symbol == ">="
+    elif symbol == "==" or symbol == "!=" or symbol == "<" or symbol == ">" or symbol == "<=" or symbol == ">="
         return 3
-    if symbol == "+" or symbol == "-"
+    elif symbol == "+" or symbol == "-"
         return 5
-    if symbol == "*" or symbol == "/" or symbol == "%"
+    elif symbol == "*" or symbol == "/" or symbol == "%"
         return 6
-    if symbol == "^"
+    elif symbol == "^"
         return 8
     style = operator_style(operators, symbol)
     if style == "comparison"
