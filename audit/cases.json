@@ -1172,5 +1172,21 @@
     "fixtures": [],
     "status": 1,
     "diagnostic": "(line 2)"
+  },
+  {
+    "name": "parent constructor is not a value",
+    "out": "",
+    "source": "objects/super-constructor-stored.lig",
+    "fixtures": [],
+    "status": 1,
+    "errorPattern": "(?m)^Error: unknown (object )?member"
+  },
+  {
+    "name": "stored super cannot construct later",
+    "out": "1\n",
+    "source": "objects/super-stored.lig",
+    "fixtures": [],
+    "status": 1,
+    "errorPattern": "(?m)^Error: unknown (object )?member"
   }
 ]

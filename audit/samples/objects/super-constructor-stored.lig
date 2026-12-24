@@ -1,0 +1,14 @@
+object A {
+    function A(num) as (n)
+        x = n
+    public:
+        num x
+}
+object B from A {
+    function B()
+        later = super.A
+    public:
+        func later
+}
+b = & B()
+b.later(19)

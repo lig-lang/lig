@@ -130,6 +130,8 @@ python3 audit/run.py rust/target/debug/lig audit/cases.json
 | [next in a function called from a loop](samples/control-flow/next-in-called-function.lig) | Error |
 | [next is a reserved word](samples/control-flow/next-reserved.lig) | Error |
 | [break takes no value](samples/control-flow/break-value.lig) | Error |
+| [parent constructor is not a value](samples/objects/super-constructor-stored.lig) | Error |
+| [stored super cannot construct later](samples/objects/super-stored.lig) | Error |
 
 ## CPython との速度比較
 

@@ -121,7 +121,7 @@ typedef struct {
     Object *receiver;
     const Class *start;
     const Text *name;
-    uint64_t constructor; /* made or named through super inside a constructor */
+    uint64_t constructor; /* set only for a direct super.Parent(...) call */
 } Member;
 
 enum { REGULAR_METHOD, CONSTRUCTOR, DESTRUCTOR };
@@ -1297,11 +1297,11 @@ static Value read_member(Object *object, const Class *start, const Text *name,
     return (Value){0, 0};
 }
 
-LIG_ABI Value lig_native_implicit(Object *object, const Class *caller, const Text *name, uint64_t constructor) {
+LIG_ABI Value lig_native_implicit(Object *object, const Class *caller, const Text *name) {
     if (name->length == 5 && memcmp(name->bytes, "super", 5) == 0) {
         if (!caller->parent)
             fail("super has no parent");
-        return member_value(object, caller->parent, NULL, SUPER, constructor);
+        return member_value(object, caller->parent, NULL, SUPER, 0);
     }
     return read_member(object, object->type, name, caller, 1);
 }
@@ -1313,13 +1313,22 @@ LIG_ABI Value lig_native_member(Value base, const Text *name, const Class *calle
         result = read_member(object, object->type, name, caller, 1);
     } else if (base.tag == SUPER) {
         const Member *member = (const Member *)base.payload;
-        if (member->constructor && text_matches(name, member->start->name))
-            return member_value(member->receiver, member->start, name, METHOD, 1);
         result = read_member(member->receiver, member->start, name, caller, 0);
     }
     if (!result.tag)
         fail("unknown object member");
     return result;
+}
+
+/* Reads the target of super.name(...) written inside a constructor. Programs
+ * never hold the constructor itself as a value. */
+LIG_ABI Value lig_native_super_target(Value base, const Text *name, const Class *caller, Object *receiver) {
+    if (base.tag == SUPER) {
+        const Member *member = (const Member *)base.payload;
+        if (member->receiver == receiver && member->start == caller->parent && text_matches(name, member->start->name))
+            return member_value(receiver, member->start, name, METHOD, 1);
+    }
+    return lig_native_member(base, name, caller);
 }
 
 LIG_ABI int lig_native_field_set(Object *object, const Class *caller, const Text *name,
@@ -1557,7 +1566,7 @@ LIG_ABI int lig_native_compare(Value left, Value right, int ordered) {
     }
     if (left.tag == right.tag && (left.tag == METHOD || left.tag == SUPER)) {
         const Member *a = (const Member *)left.payload, *b = (const Member *)right.payload;
-        return a->receiver != b->receiver || a->start != b->start || a->constructor != b->constructor ||
+        return a->receiver != b->receiver || a->start != b->start ||
                (left.tag == METHOD && !text_matches(a->name, b->name));
     }
     return left.tag != right.tag || left.payload != right.payload;

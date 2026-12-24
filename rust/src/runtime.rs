@@ -25,8 +25,8 @@ enum Callable {
     Function(ModuleId, usize, bool),
     Class(ClassId),
     Method(Handle<Instance>, ClassId, String),
-    // The flag is set when super was read inside a constructor.
-    Parent(Handle<Instance>, ClassId, bool),
+    Parent(Handle<Instance>, ClassId),
+    // Only a direct super.Parent(...) call makes this, so programs never hold it as a value.
     Constructor(Handle<Instance>, ClassId),
 }
 
@@ -660,7 +660,7 @@ impl Vm {
         if let Some((instance, owner)) = &frame.receiver {
             if text == "super" {
                 let parent = self.parent(*owner)?.ok_or("super has no parent")?;
-                return Ok(Value::Call(Callable::Parent(instance.clone(), parent, frame.constructor)));
+                return Ok(Value::Call(Callable::Parent(instance.clone(), parent)));
             }
             if instance.fields().contains_key(text) { return self.read_field(frame, instance, text); }
             if self.has_method(frame, instance.class, text)? {
@@ -946,15 +946,16 @@ impl Vm {
                     Value::Obj(id) if id.fields().contains_key(name) => self.read_field(frame, &id, name),
                     Value::Obj(id) if self.has_method(frame, id.class, name)? =>
                         Ok(Value::Call(Callable::Method(id.clone(), id.class, name.clone()))),
-                    Value::Call(Callable::Parent(id, parent, true)) if self.class(parent).name == *name =>
-                        Ok(Value::Call(Callable::Constructor(id, parent))),
-                    Value::Call(Callable::Parent(id, parent, _)) if self.has_method(frame, parent, name)? =>
+                    Value::Call(Callable::Parent(id, parent)) if self.has_method(frame, parent, name)? =>
                         Ok(Value::Call(Callable::Method(id, parent, name.clone()))),
                     _ => Err(format!("unknown member {name}")),
                 }
             }
             Expr::Call(target, args) => {
-                let target = self.value(frame, target)?;
+                let target = match self.parent_constructor(frame, target)? {
+                    Some(constructor) => constructor,
+                    None => self.value(frame, target)?,
+                };
                 let args = self.eval_entries(frame, args, false)?;
                 self.call(frame, target, args)
             }
@@ -1032,6 +1033,17 @@ impl Vm {
             _ => {}
         }
         self.custom(frame, name, slot, vec![left, right])
+    }
+
+    // Recognizes super.Parent as a call target written inside a constructor.
+    fn parent_constructor(&mut self, frame: &mut Frame, target: &Expr) -> Result<Option<Value>> {
+        let Expr::Field(base, name) = target else { return Ok(None) };
+        if !frame.constructor || !matches!(&**base, Expr::Name(base) if base.text == "super") { return Ok(None); }
+        let Some((receiver, owner)) = frame.receiver.clone() else { return Ok(None) };
+        let Some(parent) = self.parent(owner)? else { return Ok(None) };
+        let own = Value::Call(Callable::Parent(receiver.clone(), parent));
+        if self.class(parent).name != *name || !equal(&self.value(frame, base)?, &own) { return Ok(None); }
+        Ok(Some(Value::Call(Callable::Constructor(receiver, parent))))
     }
 
     fn call(&mut self, frame: &Frame, target: Value, args: Entries) -> Result<Value> {

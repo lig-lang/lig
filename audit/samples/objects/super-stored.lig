@@ -1,0 +1,18 @@
+object A {
+    function A(num) as (n)
+        x = n
+    public:
+        num x
+}
+object B from A {
+    function B()
+        super.A(1)
+        keep = super
+        print(x)
+    public:
+        func keep
+        function late()
+            keep.A(7)
+}
+b = & B()
+b.late()

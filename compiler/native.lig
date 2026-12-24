@@ -82,7 +82,7 @@ function read_name(*vec, str) as (context, name)
     if count(context[5]) > 0
         code += "    movq " + context[5][1] + ", %rdi\n"
         code += owner_register(context, "%rsi")
-        code += "    leaq " + constant_text(state, escape_source(name)) + "(%rip), %rdx\n    movl $" + flag(context[5][2]) + ", %ecx\n    call lig_native_implicit\n"
+        code += "    leaq " + constant_text(state, escape_source(name)) + "(%rip), %rdx\n    call lig_native_implicit\n"
         code += "    testq %rdx, %rdx\n    jne " + loaded + "\n"
     if global >= 0
         code += loadpair(globalpos(moduleid, global, 0), globalpos(moduleid, global, 1))
@@ -212,8 +212,18 @@ function member_read(*vec, str) as (context, name)
     code += "    leaq " + constant_text(context[0], escape_source(name)) + "(%rip), %rdx\n"
     return code + owner_register(context, "%rcx") + "    call lig_native_member\n"
 
+function emit_target(*vec, *vec) as (context, target)
+    if count(context[5]) == 0 or target[0] != "field"
+        return emit_expr(context, target)
+    base = target[1]
+    if not context[5][2] or base[0] != "name" or base[1] != "super"
+        return emit_expr(context, target)
+    code = emit_expr(context, base) + value_transform("materialize") + "    movq %rax, %rdi\n    movq %rdx, %rsi\n"
+    code += "    leaq " + constant_text(context[0], escape_source(target[2])) + "(%rip), %rdx\n"
+    return code + owner_register(context, "%rcx") + "    movq " + context[5][1] + ", %r8\n    call lig_native_super_target\n"
+
 function emit_call(*vec, *vec, *vec, bool) as (context, target, args, need_value)
-    code = emit_expr(context, target) + "    pushq %rdx\n    pushq %rax\n"
+    code = emit_target(context, target) + "    pushq %rdx\n    pushq %rax\n"
     code += emit_entries(context, args, false)
     code += "    movq %rax, %rdx\n    popq %rdi\n    popq %rsi\n" + owner_register(context, "%rcx") + "    call lig_native_call\n"
     if need_value
