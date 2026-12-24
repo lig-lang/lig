@@ -1258,5 +1258,26 @@
     "fixtures": [],
     "status": 1,
     "diagnostic": "(line 3)"
+  },
+  {
+    "name": "byte order mark in a source file",
+    "out": "",
+    "source": "syntax/byte-order-mark.lig",
+    "fixtures": [],
+    "status": 1,
+    "errorPattern": "(?m)^Error: unexpected UTF-8 BOM\\n\\(line 1\\) "
+  },
+  {
+    "name": "byte order mark in an imported file",
+    "out": "",
+    "source": "imports/byte-order-mark/main.lig",
+    "fixtures": [
+      {
+        "source": "imports/byte-order-mark/part.lig",
+        "name": "part.lig"
+      }
+    ],
+    "status": 1,
+    "errorPattern": "(?m)^Error: unexpected UTF-8 BOM\\n\\(line 1\\) "
   }
 ]

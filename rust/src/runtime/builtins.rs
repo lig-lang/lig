@@ -136,10 +136,12 @@ impl Vm {
                 Ok(Value::string(format!("{s}{value}")))
             }
             ("exists", [Value::Str(path)]) => Ok(Value::Bool(Path::new(path.as_ref()).is_file())),
-            ("readfile" | "readlines", [Value::Str(path)]) => {
+            // The compiler reads sources with their BOM so that it can reject them.
+            ("readfile" | "readlines" | "lig_compiler_source", [Value::Str(path)]) => {
                 let result = fs::read_to_string(&*compiler_path_name(path)).map(|file| {
-                    let file = file.strip_prefix('\u{feff}').unwrap_or(&file).replace("\r\n", "\n");
-                    if name == "readfile" { Value::string(file) }
+                    let body = if name == "lig_compiler_source" { &file } else { file.strip_prefix('\u{feff}').unwrap_or(&file) };
+                    let file = body.replace("\r\n", "\n");
+                    if name != "readlines" { Value::string(file) }
                     else {
                         let items = file.split_terminator('\n').map(|line| (None, Value::Str(line.into()))).collect();
                         Value::vector(items)

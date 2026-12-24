@@ -43,7 +43,7 @@ function load_module(*vec, str, *vec, num) as (graph, requested_path, active, im
         return previous
     if includes(active, path)
         fail(importline, "import cycle through " + path)
-    result = & readfile(path)
+    result = & lig_compiler_source(path)
     if not result["ok"]
         fail(importline, "cannot read " + path + ": " + result["reason"])
     body = & []
@@ -53,6 +53,8 @@ function load_module(*vec, str, *vec, num) as (graph, requested_path, active, im
     import_lines = & []
     headers = & [[], & []]
     diagnostic_source(path, result["value"])
+    if startswith(result["value"], "\u{feff}")
+        fail(1, "unexpected UTF-8 BOM")
     rows = scan(headers, result["value"])
     operators = headers[1]
     for import_stmt in headers[0]
