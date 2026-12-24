@@ -139,6 +139,8 @@ python3 audit/run.py rust/target/debug/lig audit/cases.json
 | [integer out of range in brackets reports its own line](samples/syntax/continued-large-integer.lig) | Error |
 | [real out of range in brackets reports its own line](samples/syntax/continued-large-real.lig) | Error |
 | [smallest integer without a minus reports its own line](samples/syntax/continued-integer-minimum.lig) | Error |
+| [subtracted integer out of range reports its own line](samples/syntax/continued-integer-subtraction.lig) | Error |
+| [integer out of range before a power reports its own line](samples/syntax/continued-integer-power.lig) | Error |
 
 ## CPython との速度比較
 

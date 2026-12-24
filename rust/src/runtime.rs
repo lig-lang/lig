@@ -1241,7 +1241,7 @@ fn literal_token(token: &Token) -> Result<Value> {
         Token::Int(n) => Ok(Value::Int(*n)),
         Token::Real(n) => Ok(Value::Real(*n)),
         Token::Str(s) => Ok(Value::string(s.clone())),
-        Token::Word(_) | Token::MinimumMagnitude => Err("expected a literal".into()),
+        Token::Word(_) | Token::MinimumMagnitude(_) => Err("expected a literal".into()),
     }
 }
 

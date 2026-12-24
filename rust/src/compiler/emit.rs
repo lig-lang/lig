@@ -231,7 +231,7 @@ impl Emitter<'_> {
                     Token::Str(value) => write!(self.out, "Token::Str({value:?}.into())")?,
                     Token::Int(value) => write!(self.out, "Token::Int({value}i64)")?,
                     Token::Real(value) => write!(self.out, "Token::Real(f64::from_bits({}u64))", value.to_bits())?,
-                    Token::MinimumMagnitude => self.out.write_str("Token::MinimumMagnitude")?,
+                    Token::MinimumMagnitude(line) => write!(self.out, "Token::MinimumMagnitude({line})")?,
                 }
             }
             Expr::Bool(value) => write!(self.out, "Bool({value}")?,

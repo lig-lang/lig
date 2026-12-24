@@ -1242,5 +1242,21 @@
     "fixtures": [],
     "status": 1,
     "diagnostic": "(line 3)"
+  },
+  {
+    "name": "subtracted integer out of range reports its own line",
+    "out": "",
+    "source": "syntax/continued-integer-subtraction.lig",
+    "fixtures": [],
+    "status": 1,
+    "diagnostic": "(line 4)"
+  },
+  {
+    "name": "integer out of range before a power reports its own line",
+    "out": "",
+    "source": "syntax/continued-integer-power.lig",
+    "fixtures": [],
+    "status": 1,
+    "diagnostic": "(line 3)"
   }
 ]

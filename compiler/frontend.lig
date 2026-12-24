@@ -319,7 +319,8 @@ function sourcelines(str) as (source)
             previous = ""
             // A line break inside ( ) or [ ] is a space, so those rows join the line that opened them.
             if count(open) == 0
-                rows = & append(rows, & [number, indent, tokens, else_tail])
+                // The last element lists the line of each minimum_magnitude token.
+                rows = & append(rows, & [number, indent, tokens, else_tail, & []])
             else
                 if statement_keyword(tokens[0])
                     fail(open[count(open) - 1][1], "unclosed \"" + open[count(open) - 1][0] + "\"")
@@ -327,8 +328,11 @@ function sourcelines(str) as (source)
                 previous = row[2][count(row[2]) - 1]
                 row[2] = & [row[2]..., tokens...]
             for token in tokens
-                if previous != "-" and minimum_magnitude(token)
-                    fail(number, "integer out of range")
+                if minimum_magnitude(token)
+                    if previous != "-"
+                        fail(number, "integer out of range")
+                    row = rows[count(rows) - 1]
+                    row[4] = & append(row[4], number)
                 previous = token
             open = closed_brackets(open, tokens, number)
     if count(open) > 0
@@ -402,6 +406,14 @@ function real_token(str) as (token)
         return false
     return contains(token, ".") or contains(token, "e") or contains(token, "E")
 
+function minimum_line(*vec) as (cursor)
+    // The token was just taken. Its line has the same position as the token among its kind.
+    found = -1
+    for token in cursor[0][0 .. cursor[1] - 1]
+        if minimum_magnitude(token)
+            found += 1
+    return cursor[4][found]
+
 function primary(*vec) as (cursor)
     token = take(cursor)
     if startswith(token, "\u{0}")
@@ -432,7 +444,7 @@ function primary(*vec) as (cursor)
         return & ["custom_unary", token, expression(cursor, 7)]
     if number_token(token)
         if not cantonum(token)
-            fail(cursor[2], "integer out of range")
+            fail(minimum_line(cursor), "integer out of range")
         if real_token(token)
             return & ["real", token]
         return & ["int", tostr(tonum(token))]
@@ -679,7 +691,7 @@ function if_branch(*vec, num, *vec) as (cursor, indent, parser)
         if following[1] == indent
             if following[2][0] == "elif"
                 parser[1] += 1
-                no = & [if_branch( & [following[2], 1, following[0], parser[2]], indent, parser)]
+                no = & [if_branch( & [following[2], 1, following[0], parser[2], following[4]], indent, parser)]
             else
                 if following[2][0] == "else"
                     if count(following[2]) != 1
@@ -854,19 +866,19 @@ function block(*vec, num) as (parser, indent)
         if row[1] != indent
             fail(row[0], "unexpected indentation")
         parser[1] += 1
-        statements = & append(statements, statement( & [row[2], 0, row[0], parser[2]], indent, parser))
+        statements = & append(statements, statement( & [row[2], 0, row[0], parser[2], row[4]], indent, parser))
     return statements
 
 export function scan(*vec, str) as (headers, source)
     rows = sourcelines(source)
     seen_body = false
     for row in rows
-        cursor = & [row[2], 0, row[0], & []]
+        cursor = & [row[2], 0, row[0], & [], row[4]]
         first = take(cursor)
         if first == "import"
             if seen_body or row[1] != 0
                 fail(row[0], "import must be at the start of the file")
-            headers[0] = & append(headers[0], statement( & [row[2], 0, row[0], & []], 0, & []))
+            headers[0] = & append(headers[0], statement( & [row[2], 0, row[0], & [], row[4]], 0, & []))
         else
             seen_body = true
             exported = first == "export"

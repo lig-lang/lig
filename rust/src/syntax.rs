@@ -8,7 +8,7 @@ pub enum Token {
     Str(String),
     Int(i64),
     Real(f64),
-    MinimumMagnitude,
+    MinimumMagnitude(usize), // the line it is written on
 }
 
 #[derive(Clone)]
@@ -113,7 +113,7 @@ fn append_number(atom: &str, tokens: &mut Vec<Token>) -> Result<bool> {
     }
     let numeric = match number_literal(unsigned) {
         Err(_) if number(&format!("-{unsigned}")) == Ok(Token::Int(i64::MIN)) =>
-            Some(Token::MinimumMagnitude),
+            Some(Token::MinimumMagnitude(0)),
         result => result?,
     };
     let Some(numeric) = numeric else { return Ok(false); };
@@ -247,9 +247,10 @@ pub fn lex(source: &str) -> Result<Vec<Line>> {
         if continued && word(tokens.first()).is_some_and(statement_keyword) { break; }
         // The magnitude of the smallest integer is valid only after a minus sign.
         let mut previous = lines.last().filter(|_| continued).and_then(|line| line.tokens.last());
-        for token in &tokens {
-            if *token == Token::MinimumMagnitude && word(previous) != Some("-") {
-                return Err(format!("integer out of range (line {})", row + 1));
+        for token in &mut tokens {
+            if let Token::MinimumMagnitude(line) = token {
+                *line = row + 1;
+                if word(previous) != Some("-") { return Err(format!("integer out of range (line {line})")); }
             }
             previous = Some(token);
         }
@@ -420,7 +421,7 @@ impl<'a> Cursor<'a> {
             Token::Word(ref s) if s == "&" => Expr::Address(Box::new(self.expr(10)?)),
             Token::Word(ref s) if s == "true" || s == "false" => Expr::Bool(s == "true"),
             Token::Word(s) if s == "not" || s == "+" || s == "-" || self.ops.prefix.contains(&s) => {
-                if s == "-" && self.tokens.get(self.pos) == Some(&Token::MinimumMagnitude)
+                if s == "-" && matches!(self.tokens.get(self.pos), Some(Token::MinimumMagnitude(_)))
                     && word(self.tokens.get(self.pos + 1)) != Some("^") {
                     self.pos += 1;
                     Expr::Literal(Token::Int(i64::MIN))
@@ -429,7 +430,7 @@ impl<'a> Cursor<'a> {
                     Expr::Unary(s.into(), Box::new(self.expr(power)?))
                 }
             }
-            Token::MinimumMagnitude => return Err("integer out of range".into()),
+            Token::MinimumMagnitude(line) => return Err(format!("integer out of range (line {line})")),
             Token::Word(s) if bare_name(&s) && self.ops.precedence(&s).is_none()
                 && !self.ops.postfix.contains(&s) => Expr::Name(s.into()),
             Token::Word(s) => return Err(format!("unexpected {s:?} in expression")),
