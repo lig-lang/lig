@@ -9,8 +9,6 @@ on:
       - packaging/**
       - compiler/**
       - rust/**
-      - examples/**
-      - stdlib/**
       - LICENSE
       - THIRD-PARTY-NOTICES
   push:
@@ -33,6 +31,12 @@ jobs:
             cargo build --release --manifest-path rust/Cargo.toml
             packaging/build-deb.sh rust/target/release/lig dist
           '
+      - name: Verify DEB payload and license contents
+        run: |
+          set -euo pipefail
+          package=$(echo dist/lig_*_amd64.deb)
+          test "$(dpkg-deb --fsys-tarfile "$package" | tar -tf - | sort)" = "$(printf '%s\n' ./ ./usr/ ./usr/bin/ ./usr/bin/lig ./usr/share/ ./usr/share/doc/ ./usr/share/doc/lig/ ./usr/share/doc/lig/copyright | sort)"
+          { cat LICENSE; printf '\n'; cat THIRD-PARTY-NOTICES; } | cmp - <(dpkg-deb --fsys-tarfile "$package" | tar -xOf - ./usr/share/doc/lig/copyright)
       - name: Install and test the package on clean Debian 12
         run: |
           docker run --rm -v "$PWD/dist:/dist:ro" debian:12-slim bash -euc '
@@ -41,12 +45,17 @@ jobs:
             version=$(dpkg-query -W -f="\${Version}" lig)
             test "$(lig --version)" = "lig $version"
             grep -Fxq "MIT License" /usr/share/doc/lig/copyright
+            grep -Fxq "Third-party notices" /usr/share/doc/lig/copyright
+            grep -Fxq "UNICODE, INC. LICENSE AGREEMENT - DATA FILES AND SOFTWARE" /usr/share/doc/lig/copyright
+            test "$(dpkg-query -L lig | sort)" = "$(printf "%s\n" /. /usr /usr/bin /usr/bin/lig /usr/share /usr/share/doc /usr/share/doc/lig /usr/share/doc/lig/copyright | sort)"
             cd "$(mktemp -d)"
-            printf "print(6 * 7)\n" > main.lig
+            printf "export function answer()\n    return 6 * 7\n" > library.lig
+            printf "import \"library.lig\"\nprint(answer())\n" > main.lig
+            printf "not a memory configuration\n" > MEMORY.lig
             test "$(lig main.lig)" = 42
             test "$(lig main.lig --run)" = 42
             lig main.lig --compile
-            rm main.lig
+            rm main.lig library.lig MEMORY.lig
             test "$(./main.exe)" = 42
           '
       - uses: actions/upload-artifact@v4
@@ -105,13 +114,21 @@ jobs:
           if (Get-Command gcc.exe -ErrorAction SilentlyContinue) { throw 'GCC leaked onto PATH' }
           if (Test-Path (Join-Path $directory 'toolchain')) { throw 'Installer bundled a toolchain' }
           if (!(Test-Path (Join-Path $directory 'LICENSE'))) { throw 'Missing MIT license' }
+          if (!(Test-Path (Join-Path $directory 'THIRD-PARTY-NOTICES'))) { throw 'Missing third-party notices' }
+          $unexpected = @(Get-ChildItem -LiteralPath $directory -Force | Where-Object {
+            $_.PSIsContainer -or ($_.Name -notin @('lig.exe', 'LICENSE', 'THIRD-PARTY-NOTICES') -and
+              $_.Name -notmatch '^unins[0-9]{3}\.(exe|dat|msg)$')
+          })
+          if ($unexpected.Count -ne 0) { throw "Unexpected installed files: $($unexpected.Name -join ', ')" }
 
           if ((lig --version) -ne "lig $env:LIG_PACKAGE_VERSION" -or $LASTEXITCODE -ne 0) { throw 'Installed version does not match the package' }
 
           $test = Join-Path $env:RUNNER_TEMP 'lig-package-test'
           New-Item -ItemType Directory -Path $test | Out-Null
           Push-Location $test
-          Set-Content -Path main.lig -Value 'print(6 * 7)' -Encoding ascii
+          Set-Content -Path library.lig -Value @('export function answer()', '    return 6 * 7') -Encoding ascii
+          Set-Content -Path main.lig -Value @('import "library.lig"', 'print(answer())') -Encoding ascii
+          Set-Content -Path MEMORY.lig -Value 'not a memory configuration' -Encoding ascii
           if ((lig main.lig) -ne '42' -or $LASTEXITCODE -ne 0) { throw 'Direct execution failed' }
 
           Set-Content -Path main.lig -Value @('print("before")', 'print(missing)') -Encoding ascii
@@ -126,13 +143,13 @@ jobs:
             throw "Wrong error format from installed LIG: $($message -join [Environment]::NewLine)"
           }
 
-          Set-Content -Path main.lig -Value 'print(6 * 7)' -Encoding ascii
+          Set-Content -Path main.lig -Value @('import "library.lig"', 'print(answer())') -Encoding ascii
           $env:Path = "$env:LIG_TEST_GCC_BIN;$installedPath"
           if ((lig main.lig --run) -ne '42' -or $LASTEXITCODE -ne 0) { throw 'Compile and run failed' }
           lig main.lig --compile
           if ($LASTEXITCODE -ne 0) { throw 'Compile failed' }
           $env:Path = $installedPath
-          Remove-Item main.lig
+          Remove-Item main.lig, library.lig, MEMORY.lig
           if ((.\main.exe) -ne '42' -or $LASTEXITCODE -ne 0) { throw 'Standalone execution failed' }
           Pop-Location
 

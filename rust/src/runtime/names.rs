@@ -12,17 +12,6 @@ impl Names {
 
     pub(super) fn text(&self, slot: usize) -> &str { &self.texts[&slot] }
 
-    pub(super) fn reserve(&mut self, name: &str, slot: usize) -> Result<()> {
-        if self.slot(name).is_some_and(|previous| previous != slot) {
-            return Err(format!("{name:?} already has a different memory slot"));
-        }
-        if self.texts.get(&slot).is_some_and(|previous| previous != name) {
-            return Err(format!("memory slot {slot:#x} is already assigned to {:?}", self.text(slot)));
-        }
-        self.insert(name, slot);
-        Ok(())
-    }
-
     pub(super) fn prepare(&mut self, program: &mut Program) {
         self.block(&mut program.body);
         for (function, _) in &mut program.functions { self.function(Rc::make_mut(function)); }
@@ -37,7 +26,6 @@ impl Names {
 
     pub(super) fn intern(&mut self, name: &str) -> usize {
         if let Some(slot) = self.slot(name) { return slot; }
-        while self.texts.contains_key(&self.next) { self.next += 1; }
         let slot = self.next;
         self.insert(name, slot);
         self.next += 1;
@@ -152,16 +140,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reserves_exact_slots_and_skips_them_when_assigning_other_names() {
+    fn interns_names_in_order_and_reuses_slots() {
         let mut names = Names::default();
-        names.reserve("total", 1).unwrap();
-        names.reserve("double", 0x4000_1020).unwrap();
         assert_eq!(names.intern("first"), 0);
-        assert_eq!(names.intern("total"), 1);
-        assert_eq!(names.intern("second"), 2);
-        assert_eq!(names.intern("double"), 0x4000_1020);
-        assert_eq!(names.text(0x4000_1020), "double");
-        assert!(names.reserve("other", 1).is_err());
-        assert!(names.reserve("total", 3).is_err());
+        assert_eq!(names.intern("second"), 1);
+        assert_eq!(names.intern("first"), 0);
+        assert_eq!(names.intern("third"), 2);
+        assert_eq!(names.text(1), "second");
     }
 }

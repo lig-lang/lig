@@ -17,14 +17,17 @@ test "$(dpkg --print-architecture)" = amd64
 mkdir -p -- "$2"
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
-install -d "$stage/DEBIAN" "$stage/usr/share/lig" "$stage/usr/share/doc/lig"
+install -d "$stage/DEBIAN" "$stage/usr/share/doc/lig"
 # mktemp creates a private directory. The installed package root must be readable by users.
 chmod 755 "$stage"
 install -Dm755 "$1" "$stage/usr/bin/lig"
-install -m644 "$root/LICENSE" "$stage/usr/share/doc/lig/copyright"
-install -m644 "$root/THIRD-PARTY-NOTICES" "$stage/usr/share/doc/lig/"
-cp -R -- "$root/stdlib" "$root/examples" "$stage/usr/share/lig/"
-find "$stage/usr/share/lig" -type f \( -iname readme -o -iname 'readme.*' \) -delete
+# Debian slim retains copyright but may exclude other documentation files.
+{
+    cat "$root/LICENSE"
+    printf '\n'
+    cat "$root/THIRD-PARTY-NOTICES"
+} > "$stage/usr/share/doc/lig/copyright"
+chmod 644 "$stage/usr/share/doc/lig/copyright"
 cat > "$stage/DEBIAN/control" <<CONTROL
 Package: lig
 Version: $version

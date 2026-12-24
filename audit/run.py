@@ -24,13 +24,6 @@ if options.native and os.name == "nt":
     if bash is None:
         parser.error("the Windows native audit requires MSYS2 Bash")
     build_command = [bash, builder.as_posix()]
-if options.native:
-    cases = [
-        case for case in cases
-        if not case["source"].startswith("memory/")
-        and not any(pathlib.Path(fixture["name"]).name == "MEMORY.lig"
-                    for fixture in case.get("fixtures", []))
-    ]
 failures = probes = 0
 for case in cases:
     with tempfile.TemporaryDirectory() as tmp:

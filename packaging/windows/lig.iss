@@ -22,8 +22,6 @@ SolidCompression=yes
 
 [Files]
 Source: "..\..\rust\target\release\lig.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\..\stdlib\*"; DestDir: "{app}\stdlib"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "README,README.*"
-Source: "..\..\examples\*"; DestDir: "{app}\examples"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "README,README.*"
 
 Source: "..\..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\THIRD-PARTY-NOTICES"; DestDir: "{app}"; Flags: ignoreversion

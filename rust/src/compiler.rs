@@ -11,7 +11,6 @@ use std::{
 const RUNTIME_SOURCES: &[(&str, &str)] = &[
     ("syntax.rs", include_str!("syntax.rs")),
     ("runtime.rs", include_str!("runtime.rs")),
-    ("runtime/memory.rs", include_str!("runtime/memory.rs")),
     ("runtime/names.rs", include_str!("runtime/names.rs")),
     ("runtime/builtins.rs", include_str!("runtime/builtins.rs")),
     ("runtime/builtins/ml.rs", include_str!("runtime/builtins/ml.rs")),

@@ -680,33 +680,16 @@
     "source": "builtins/min-max-mixed-vector.lig"
   },
   {
-    "name": "memory slots for a variable, an imported function, and an imported operator",
+    "name": "ordinary bindings and imports ignore an unrelated MEMORY.lig file",
     "out": "3\n1.5\n7\n",
-    "source": "memory/placements/main.lig",
+    "source": "imports/ordinary-bindings.lig",
     "fixtures": [
       {
-        "source": "memory/placements/ops.lig",
+        "source": "imports/ordinary-ops.lig",
         "name": "ops.lig"
       },
       {
-        "source": "memory/placements/MEMORY.lig",
-        "name": "MEMORY.lig"
-      }
-    ]
-  },
-  {
-    "name": "memory slot declaration must match the source line",
-    "out": "",
-    "status": 1,
-    "diagnostic": "no definition of \"total\"",
-    "source": "memory/placements/main.lig",
-    "fixtures": [
-      {
-        "source": "memory/placements/ops.lig",
-        "name": "ops.lig"
-      },
-      {
-        "source": "memory/placements/wrong-line.lig",
+        "source": "imports/ignored-sidecar.txt",
         "name": "MEMORY.lig"
       }
     ]
@@ -717,41 +700,9 @@
     "source": "copies-and-values/string-value-equality.lig"
   },
   {
-    "name": "placed vector keeps identity and falls back when its body address is occupied",
+    "name": "new vectors keep independent identity and aliases share updates",
     "out": "[1, 2.5]\n[2, 2.5]\n[9, 2.5]\n[9, \"text\"]\n2\nfalse\n",
-    "source": "memory/vector-body/main.lig",
-    "fixtures": [
-      {
-        "source": "memory/vector-body/MEMORY.lig",
-        "name": "MEMORY.lig"
-      }
-    ]
-  },
-  {
-    "name": "placed numeric vector must fit inside its byte range",
-    "out": "",
-    "status": 1,
-    "diagnostic": "vector body does not fit in its memory range",
-    "source": "memory/vector-body/main.lig",
-    "fixtures": [
-      {
-        "source": "memory/vector-body/too-small.lig",
-        "name": "MEMORY.lig"
-      }
-    ]
-  },
-  {
-    "name": "vector body releases its reserved range when it moves to general storage",
-    "out": "",
-    "status": 1,
-    "diagnostic": "vector body does not fit in its memory range",
-    "source": "memory/vector-body/release.lig",
-    "fixtures": [
-      {
-        "source": "memory/vector-body/release-memory.lig",
-        "name": "MEMORY.lig"
-      }
-    ]
+    "source": "copies-and-values/vector-reallocation.lig"
   },
   {
     "name": "elif runs the first true branch only",

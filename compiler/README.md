@@ -55,4 +55,4 @@ Rust 製 LIG を使うのは最初のビルドだけ。各世代のコード生�
 
 第2世代と第3世代の実行ファイルが一致することを `cmp "$work/lig-stage2" "$work/lig-stage3"` で確認する。
 
-`python3 audit/run.py "$work/lig-stage3" audit/cases.json --native` は、生成したプログラムの出力、終了コード、対象のエラー診断を仕様監査で確認する。v0.3 のネイティブ監査では `MEMORY.lig` のケースを除く。
+`python3 audit/run.py "$work/lig-stage3" audit/cases.json --native` は、生成したプログラムの出力、終了コード、対象のエラー診断を仕様監査で確認する。
