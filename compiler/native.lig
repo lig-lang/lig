@@ -174,13 +174,13 @@ function find_function(*vec, str) as (functions, name)
 
 function builtin_names()
     zero = & ["args", "input", "random"]
-    one = & ["print", "put", "warn", "count", "exit", "floor", "tostr", "cantostr", "readfile", "readlines", "exists", "tonum", "cantonum", "veccopy", "objcopy", "ceil", "round", "abs", "sqrt", "sort", "min", "max", "upper", "lower", "trim", "sum", "reverse", "seed", "mlexp", "mllog", "lig_compiler_scalar", "lig_compiler_path"]
-    two = & ["pad", "append", "contains", "find", "startswith", "endswith", "writefile", "appendfile", "split", "join", "randint", "mldot", "mlmatvec"]
+    one = & ["print", "put", "warn", "count", "exit", "floor", "tostr", "cantostr", "readfile", "readlines", "exists", "tonum", "cantonum", "veccopy", "objcopy", "ceil", "round", "abs", "sqrt", "sort", "min", "max", "upper", "lower", "trim", "sum", "reverse", "seed", "exp", "log", "lig_compiler_scalar", "lig_compiler_path"]
+    two = & ["pad", "append", "contains", "find", "startswith", "endswith", "writefile", "appendfile", "split", "join", "randint", "dot", "matvec"]
     three = & ["replace", "set"]
     return & [zero, one, two, three]
 
 function c_builtins()
-    return & ["print", "put", "warn", "tostr", "cantostr", "pad", "sort", "min", "max", "input", "random", "seed", "randint", "upper", "lower", "trim", "reverse", "find", "replace", "set", "sum", "mlexp", "mllog", "mldot", "mlmatvec", "lig_compiler_scalar", "lig_compiler_path"]
+    return & ["print", "put", "warn", "tostr", "cantostr", "pad", "sort", "min", "max", "input", "random", "seed", "randint", "upper", "lower", "trim", "reverse", "find", "replace", "set", "sum", "exp", "log", "dot", "matvec", "lig_compiler_scalar", "lig_compiler_path"]
 
 function builtin_arity(str) as (name)
     lists = builtin_names()

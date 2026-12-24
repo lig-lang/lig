@@ -2453,13 +2453,13 @@ LIG_ABI Value lig_native_options_randint(const Vector *args, size_t positional, 
     return (Value){first.payload + draw % span, INTEGER};
 }
 
-LIG_ABI Value lig_native_options_mlexp(const Vector *args, size_t positional, const Class *caller) {
+LIG_ABI Value lig_native_options_exp(const Vector *args, size_t positional, const Class *caller) {
     (void)caller;
     reject_options(args, positional);
     return real_value(exp(as_real(args->items[0])));
 }
 
-LIG_ABI Value lig_native_options_mllog(const Vector *args, size_t positional, const Class *caller) {
+LIG_ABI Value lig_native_options_log(const Vector *args, size_t positional, const Class *caller) {
     (void)caller;
     reject_options(args, positional);
     double value = as_real(args->items[0]);
@@ -2477,13 +2477,13 @@ static Value dot_product(const Vector *left, const Vector *right) {
     return real_value(result);
 }
 
-LIG_ABI Value lig_native_options_mldot(const Vector *args, size_t positional, const Class *caller) {
+LIG_ABI Value lig_native_options_dot(const Vector *args, size_t positional, const Class *caller) {
     (void)caller;
     reject_options(args, positional);
     return dot_product(as_vector(args->items[0]), as_vector(args->items[1]));
 }
 
-LIG_ABI Value lig_native_options_mlmatvec(const Vector *args, size_t positional, const Class *caller) {
+LIG_ABI Value lig_native_options_matvec(const Vector *args, size_t positional, const Class *caller) {
     (void)caller;
     reject_options(args, positional);
     const Vector *matrix = as_vector(args->items[0]), *input = as_vector(args->items[1]);
