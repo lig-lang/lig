@@ -23,7 +23,6 @@ cargo run --release --manifest-path rust/Cargo.toml -- examples/active-learning.
 
 | 関数 | 動作 |
 | --- | --- |
-| `vsum(v)` | 既存の利用者向けの互換名。新しいコードでは組み込み `sum(v)` を使用する。 |
 | `sigmoid(x)` | ロジスティック関数。 |
 | `binaryentropy(p)` | `0` 以上 `1` 以下の確率の二値エントロピー。単位は nat。 |
 | `mean(v)` | 空でない数値ベクトルの平均。 |

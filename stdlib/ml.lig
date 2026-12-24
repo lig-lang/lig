@@ -10,9 +10,6 @@ export function binaryentropy(num) as (p)
     q = 1 - p
     return -(p * log(p) + q * log(q))
 
-export function vsum(*vec) as (values)
-    return sum(values)
-
 export function mean(*vec) as (values)
     return sum(values) / count(values)
 
