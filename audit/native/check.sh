@@ -135,3 +135,47 @@ grep -Fxq 'Error: name is not defined' "$work/error"
 grep -Fxq '(line 1) print(unknown)' "$work/error"
 grep -Fxq '(deps/failed.lig)' "$work/error"
 printf 'PASS native module diagnostic uses a relative path\n'
+
+cat > "$cli/rebuild.lig" <<'LIG'
+print("first")
+LIG
+"$lig" "$cli/rebuild.lig" --compile
+printf 'print("second")\n' > "$cli/rebuild.lig"
+"$lig" "$cli/rebuild.lig" --compile
+test "$("$cli/rebuild.exe")" = second
+printf 'print(\n' > "$cli/rebuild.lig"
+status=0
+"$lig" "$cli/rebuild.lig" --compile 2> "$work/error" || status=$?
+test "$status" -eq 1
+test "$("$cli/rebuild.exe")" = second
+cp -- "$cli/rebuild.exe" "$cli/previous"
+printf 'print(1)\n' > "$cli/rebuild.exe"
+status=0
+"$lig" "$cli/rebuild.exe" --compile 2> "$work/error" || status=$?
+test "$status" -eq 1
+grep -q 'output would replace the source' "$work/error"
+test "$(cat "$cli/rebuild.exe")" = 'print(1)'
+printf 'PASS --compile replaces only a previous executable\n'
+
+# Without releasing replaced values, each program needs well over the limit.
+cat > "$cli/memory.lig" <<'LIG'
+object Row {
+    public:
+        *vec cells
+}
+items = & []
+for i in [1 .. 6000]
+    items = & append(items, i)
+total = 0
+for turn in [1 .. 2000]
+    row = & Row()
+    row.cells = & [1 .. 1000]
+    text = "x" * 20000
+    total += row.cells[999] + count(text)
+print(count(items))
+print(total)
+LIG
+"$lig" "$cli/memory.lig" --compile
+test "$(ulimit -v 200000; "$lig" "$cli/memory.lig")" = $'6000\n42000000'
+test "$(ulimit -v 200000; "$cli/memory.exe")" = $'6000\n42000000'
+printf 'PASS replaced values are released\n'

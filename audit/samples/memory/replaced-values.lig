@@ -1,0 +1,29 @@
+object Node {
+    function Node(num) as (n)
+        value = n
+        data = & [n .. n + 99]
+    public:
+        num value
+        *vec data
+        function read()
+            return value + data[99]
+}
+function build(num) as (n)
+    rows = & []
+    for i in [1 .. 20]
+        rows = & append(rows, & ["id": i, "text": "row " + tostr(i * n), "node": & Node(i)])
+    return rows
+kept = build(1)
+reader = kept[4]["node"].read
+total = 0
+for turn in [1 .. 400]
+    board = build(turn)
+    total += board[19]["node"].read()
+    kept[0]["text"] = board[2]["text"]
+print(total)
+print(kept[0]["text"])
+print(kept[19]["text"])
+print(reader())
+loop_ring = & [0]
+loop_ring[0] = loop_ring
+print(loop_ring)

@@ -1,0 +1,4 @@
+function skip()
+    next
+for i in [1]
+    skip()

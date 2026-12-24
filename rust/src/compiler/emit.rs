@@ -169,6 +169,8 @@ impl Emitter<'_> {
                 self.out.push_str("Expression(");
                 self.expr(expr)?;
             }
+            Kind::Break => return self.out.write_str("Break }"),
+            Kind::Next => return self.out.write_str("Next }"),
             Kind::Return(expr) => {
                 self.out.push_str("Return(");
                 self.option(expr, Self::expr)?;
@@ -229,7 +231,7 @@ impl Emitter<'_> {
                     Token::Str(value) => write!(self.out, "Token::Str({value:?}.into())")?,
                     Token::Int(value) => write!(self.out, "Token::Int({value}i64)")?,
                     Token::Real(value) => write!(self.out, "Token::Real(f64::from_bits({}u64))", value.to_bits())?,
-                    Token::MinimumMagnitude => self.out.write_str("Token::MinimumMagnitude")?,
+                    Token::MinimumMagnitude(line) => write!(self.out, "Token::MinimumMagnitude({line})")?,
                 }
             }
             Expr::Bool(value) => write!(self.out, "Bool({value}")?,

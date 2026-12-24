@@ -1,0 +1,15 @@
+object Base {
+    function Base(num) as (n)
+        print("Base")
+}
+object Mid from Base {
+    function Mid(str) as (s)
+        print("Mid")
+}
+object Kid from Mid {
+    function Kid()
+        super.Mid(42)
+        super.Mid("a")
+}
+kid = & Kid()
+mid = & Mid(42)

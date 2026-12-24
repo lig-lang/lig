@@ -8,7 +8,7 @@ pub enum Token {
     Str(String),
     Int(i64),
     Real(f64),
-    MinimumMagnitude,
+    MinimumMagnitude(usize), // the line it is written on
 }
 
 #[derive(Clone)]
@@ -89,7 +89,7 @@ fn operator_name(token: &str) -> bool {
     !token.is_empty() && !token.contains('&') && !matches!(token,
         "(" | ")" | "[" | "]" | "{" | "}" | "," | ":" | "." | ".." | "..." |
         "=" | "+=" | "-=" | "*=" | "/=" | "@" | "@override" |
-        "if" | "elif" | "else" | "for" | "in" | "loop" | "return" | "import" |
+        "if" | "elif" | "else" | "for" | "in" | "loop" | "break" | "next" | "return" | "import" |
         "export" | "object" | "from" | "public" | "private" | "function" |
         "operator" | "comparison" | "as" | "true" | "false" | "not" | "and" | "or")
 }
@@ -99,6 +99,13 @@ fn bare_name(token: &str) -> bool {
         "+" | "-" | "*" | "/" | "%" | "^" | "==" | "!=" | "<" | ">" | "<=" | ">=")
 }
 
+// These words cannot continue an expression. Seeing one at the start of a row
+// means that an earlier bracket was left open.
+fn statement_keyword(token: &str) -> bool {
+    matches!(token, "if" | "elif" | "else" | "for" | "loop" | "break" | "next" | "return" | "import" | "export" | "object"
+        | "public" | "private" | "@override" | "function" | "operator" | "comparison" | "}")
+}
+
 fn append_number(atom: &str, tokens: &mut Vec<Token>) -> Result<bool> {
     let unsigned = atom.strip_prefix(['+', '-']).unwrap_or(atom);
     if !unsigned.starts_with(|c: char| c.is_ascii_digit()) {
@@ -106,7 +113,7 @@ fn append_number(atom: &str, tokens: &mut Vec<Token>) -> Result<bool> {
     }
     let numeric = match number_literal(unsigned) {
         Err(_) if number(&format!("-{unsigned}")) == Ok(Token::Int(i64::MIN)) =>
-            Some(Token::MinimumMagnitude),
+            Some(Token::MinimumMagnitude(0)),
         result => result?,
     };
     let Some(numeric) = numeric else { return Ok(false); };
@@ -118,7 +125,7 @@ fn append_number(atom: &str, tokens: &mut Vec<Token>) -> Result<bool> {
 }
 
 fn append_word(word: &str, tokens: &mut Vec<Token>) -> Result<()> {
-    if word.contains('&') && word != "&" { return Err("address marker & requires spaces on both sides".into()); }
+    if word.contains('&') && word != "&" { return Err("address marker & requires spaces or brackets on both sides".into()); }
     if !word.is_empty() && !append_number(word, tokens)? {
         tokens.push(Token::Word(word.into()));
     }
@@ -146,15 +153,16 @@ fn atom_tokens(atom: &str, tokens: &mut Vec<Token>) -> Result<()> {
 
 pub fn lex(source: &str) -> Result<Vec<Line>> {
     if source.starts_with('\u{feff}') { return Err("unexpected UTF-8 BOM (line 1)".into()); }
-    let mut lines = Vec::new();
+    let mut lines: Vec<Line> = Vec::new();
     let mut comment = None;
+    let mut open: Vec<(bool, usize)> = Vec::new();
     for (row, line) in source.lines().enumerate() {
         let mut chars = line.chars().peekable();
         let mut indent = 0;
         while matches!(chars.peek(), Some(' ' | '\t')) {
             indent += if chars.next() == Some('\t') { 4 } else { 1 };
         }
-        if comment.is_none() && chars.peek().is_some_and(|c| c.is_whitespace()) {
+        if comment.is_none() && open.is_empty() && chars.peek().is_some_and(|c| c.is_whitespace()) {
             return Err(format!("indentation must use ASCII spaces or tabs (line {})", row + 1));
         }
         let mut tokens = Vec::new();
@@ -220,12 +228,6 @@ pub fn lex(source: &str) -> Result<Vec<Line>> {
                     }
                     atom.push(chars.next().unwrap());
                 }
-                if atom == "&" {
-                    let start = line.chars().count() - chars.clone().count() - 1;
-                    if start == 0 || line.chars().nth(start - 1) != Some(' ') || chars.peek() != Some(&' ') {
-                        return Err(format!("address marker & requires spaces on both sides (line {})", row + 1));
-                    }
-                }
                 atom_tokens(&atom, &mut tokens).map_err(|err| format!("{err} (line {})", row + 1))?;
                 if let Some(start) = tail_start {
                     let end = line.chars().count() - chars.clone().count();
@@ -239,7 +241,33 @@ pub fn lex(source: &str) -> Result<Vec<Line>> {
                 else_tail = Some((else_tail.map_or(start, |(first, _)| first), end));
             }
         }
-        if !tokens.is_empty() { lines.push(Line { number: row + 1, indent, tokens, else_tail }); }
+        if tokens.is_empty() { continue; }
+        // A line break inside ( ) or [ ] is a space, so those rows join the line that opened them.
+        let continued = !open.is_empty();
+        if continued && word(tokens.first()).is_some_and(statement_keyword) { break; }
+        // The magnitude of the smallest integer is valid only after a minus sign.
+        let mut previous = lines.last().filter(|_| continued).and_then(|line| line.tokens.last());
+        for token in &mut tokens {
+            if let Token::MinimumMagnitude(line) = token {
+                *line = row + 1;
+                if word(previous) != Some("-") { return Err(format!("integer out of range (line {line})")); }
+            }
+            previous = Some(token);
+        }
+        for token in &tokens {
+            match word(Some(token)) {
+                Some(bracket @ ("(" | "[")) => open.push((bracket == "(", row + 1)),
+                Some(bracket @ (")" | "]")) if open.last().is_some_and(|(round, _)| *round == (bracket == ")")) => { open.pop(); }
+                _ => {}
+            }
+        }
+        match lines.last_mut().filter(|_| continued) {
+            Some(line) => line.tokens.extend(tokens),
+            None => lines.push(Line { number: row + 1, indent, tokens, else_tail }),
+        }
+    }
+    if let Some((round, line)) = open.last() {
+        return Err(format!("unclosed {:?} (line {line})", if *round { "(" } else { "[" }));
     }
     if let Some(line) = comment { return Err(format!("unfinished block comment (line {line})")); }
     Ok(lines)
@@ -309,6 +337,8 @@ pub enum Kind {
     Return(Option<Expr>),
     If(Expr, Vec<Stmt>, Vec<Stmt>),
     Loop(Expr, Vec<Stmt>),
+    Break,
+    Next,
     For(Symbol, Expr, Vec<Stmt>),
 }
 
@@ -391,7 +421,7 @@ impl<'a> Cursor<'a> {
             Token::Word(ref s) if s == "&" => Expr::Address(Box::new(self.expr(10)?)),
             Token::Word(ref s) if s == "true" || s == "false" => Expr::Bool(s == "true"),
             Token::Word(s) if s == "not" || s == "+" || s == "-" || self.ops.prefix.contains(&s) => {
-                if s == "-" && self.tokens.get(self.pos) == Some(&Token::MinimumMagnitude)
+                if s == "-" && matches!(self.tokens.get(self.pos), Some(Token::MinimumMagnitude(_)))
                     && word(self.tokens.get(self.pos + 1)) != Some("^") {
                     self.pos += 1;
                     Expr::Literal(Token::Int(i64::MIN))
@@ -400,7 +430,7 @@ impl<'a> Cursor<'a> {
                     Expr::Unary(s.into(), Box::new(self.expr(power)?))
                 }
             }
-            Token::MinimumMagnitude => return Err("integer out of range".into()),
+            Token::MinimumMagnitude(line) => return Err(format!("integer out of range (line {line})")),
             Token::Word(s) if bare_name(&s) && self.ops.precedence(&s).is_none()
                 && !self.ops.postfix.contains(&s) => Expr::Name(s.into()),
             Token::Word(s) => return Err(format!("unexpected {s:?} in expression")),
@@ -561,7 +591,7 @@ impl ParseError {
 }
 
 pub fn parse(lines: &[Line], ops: &Ops) -> ParseResult<Program> {
-    let mut p = Parser { lines, i: 0, ops };
+    let mut p = Parser { lines, i: 0, ops, loops: 0 };
     let mut program = Program { body: Vec::new(), functions: Vec::new(), classes: Vec::new(), special: Vec::new() };
     while let Some(line) = p.lines.get(p.i) {
         let line = line.clone();
@@ -609,7 +639,12 @@ pub fn parse(lines: &[Line], ops: &Ops) -> ParseResult<Program> {
     Ok(program)
 }
 
-struct Parser<'a> { lines: &'a [Line], i: usize, ops: &'a Ops }
+struct Parser<'a> {
+    lines: &'a [Line],
+    i: usize,
+    ops: &'a Ops,
+    loops: usize, // enclosing for and loop blocks
+}
 
 impl Parser<'_> {
     fn block(&mut self, parent: usize) -> ParseResult<Vec<Stmt>> {
@@ -625,6 +660,13 @@ impl Parser<'_> {
         Ok(stmts)
     }
 
+    fn loop_block(&mut self, parent: usize) -> ParseResult<Vec<Stmt>> {
+        self.loops += 1;
+        let body = self.block(parent);
+        self.loops -= 1;
+        body
+    }
+
     fn statement(&mut self, c: &mut Cursor<'_>, line: &Line, export: bool) -> ParseResult<Stmt> {
         let kind = match c.peek() {
             Some("if") if !export => self.if_branch(c, line.indent)?,
@@ -633,7 +675,12 @@ impl Parser<'_> {
                 c.pos += 1;
                 let cond = c.expr(0)?;
                 c.end()?;
-                Kind::Loop(cond, self.block(line.indent)?)
+                Kind::Loop(cond, self.loop_block(line.indent)?)
+            }
+            Some(word @ ("break" | "next")) if !export => {
+                if self.loops == 0 { return Err(format!("{word} must be inside for or loop").into()); }
+                c.pos += 1;
+                if word == "break" { Kind::Break } else { Kind::Next }
             }
             Some("for") if !export => {
                 c.pos += 1;
@@ -644,7 +691,7 @@ impl Parser<'_> {
                 c.expect("in")?;
                 let values = c.expr(0)?;
                 c.end()?;
-                Kind::For(name.into(), values, self.block(line.indent)?)
+                Kind::For(name.into(), values, self.loop_block(line.indent)?)
             }
             Some("return") if !export => {
                 c.pos += 1;

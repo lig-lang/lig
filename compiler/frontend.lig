@@ -1,5 +1,5 @@
 diagnostic = & ["", & []]
-reserved_tokens = & ["&", ".", "..", "...", "=", "+=", "-=", "*=", "/=", "@", "@override", "if", "elif", "else", "for", "in", "loop", "return", "import", "export", "object", "from", "public", "private", "function", "operator", "comparison", "as", "true", "false", "not", "and", "or"]
+reserved_tokens = & ["&", ".", "..", "...", "=", "+=", "-=", "*=", "/=", "@", "@override", "if", "elif", "else", "for", "in", "loop", "break", "next", "return", "import", "export", "object", "from", "public", "private", "function", "operator", "comparison", "as", "true", "false", "not", "and", "or"]
 
 export function diagnostic_source(str, str) as (path, source)
     diagnostic[0] = path
@@ -196,6 +196,10 @@ function unsigned_token(str) as (text)
         return text[1 .. count(text) - 1]
     return text
 
+function minimum_magnitude(str) as (token)
+    // The magnitude of the smallest integer is valid only after a minus sign.
+    return number_token(token) and not real_token(token) and not cantonum(token) and cantonum("-" + token)
+
 function append_word(*vec, str) as (tokens, text)
     if text == ""
         return tokens
@@ -264,17 +268,36 @@ function tokenize(str, num, *vec, *vec) as (text, line, comment, else_tail)
             i = atom_end(text, i, size)
             spelling = text[start .. i - 1]
             if contains(spelling, "&")
-                if spelling != "&" or start == 0 or i == size or text[start - 1] != " " or text[i] != " "
-                    fail(line, "address marker & requires spaces on both sides")
+                if spelling != "&"
+                    fail(line, "address marker & requires spaces or brackets on both sides")
             tokens = append_atom(tokens, spelling)
+            for token in tokens[previous_count .. count(tokens) - 1]
+                if number_token(token) and not cantonum(token) and not minimum_magnitude(token)
+                    fail(line, "invalid number " + token)
         if previous_count > 0 and count(tokens) > previous_count and tokens[0] == "else"
             if previous_count == 1
                 else_tail[0] = start
             else_tail[1] = i
     return tokens
 
+function closed_brackets(*vec, *vec, num) as (open, tokens, line)
+    // open lists the brackets not closed yet, each with its line.
+    for token in tokens
+        if token == "(" or token == "["
+            open = & append(open, & [token, line])
+        elif (token == ")" or token == "]") and count(open) > 0
+            last = open[count(open) - 1][0]
+            if (last == "(") == (token == ")")
+                // A slice ending at -1 would keep the last bracket.
+                if count(open) == 1
+                    open = & []
+                else
+                    open = & open[0 .. count(open) - 2]
+    return open
+
 function sourcelines(str) as (source)
     rows = & []
+    open = & []
     number = 0
     comment = & [0]
     for text in & split(source, "\n")
@@ -288,15 +311,43 @@ function sourcelines(str) as (source)
             else
                 indent += 1
             i += 1
-        if comment[0] == 0 and i < size and whitespace(text[i])
+        if comment[0] == 0 and count(open) == 0 and i < size and whitespace(text[i])
             fail(number, "indentation must use ASCII spaces or tabs")
         else_tail = & [0, 0]
         tokens = tokenize(text, number, comment, else_tail)
         if count(tokens) > 0
-            rows = & append(rows, & [number, indent, tokens, else_tail])
+            previous = ""
+            // A line break inside ( ) or [ ] is a space, so those rows join the line that opened them.
+            if count(open) == 0
+                // The last element lists the line of each minimum_magnitude token.
+                rows = & append(rows, & [number, indent, tokens, else_tail, & []])
+            else
+                if statement_keyword(tokens[0])
+                    fail(open[count(open) - 1][1], "unclosed \"" + open[count(open) - 1][0] + "\"")
+                row = rows[count(rows) - 1]
+                previous = row[2][count(row[2]) - 1]
+                row[2] = & [row[2]..., tokens...]
+            for token in tokens
+                if minimum_magnitude(token)
+                    if previous != "-"
+                        fail(number, "integer out of range")
+                    row = rows[count(rows) - 1]
+                    row[4] = & append(row[4], number)
+                previous = token
+            open = closed_brackets(open, tokens, number)
+    if count(open) > 0
+        fail(open[count(open) - 1][1], "unclosed \"" + open[count(open) - 1][0] + "\"")
     if comment[0] != 0
         fail(comment[0], "unfinished block comment")
     return rows
+
+// These words cannot continue an expression. Seeing one at the start of a row
+// means that an earlier bracket was left open.
+function statement_keyword(str) as (token)
+    for keyword in ["if", "elif", "else", "for", "loop", "break", "next", "return", "import", "export", "object", "public", "private", "@override", "function", "operator", "comparison", "}"]
+        if token == keyword
+            return true
+    return false
 
 function peek(*vec) as (cursor)
     if cursor[1] >= count(cursor[0])
@@ -355,6 +406,14 @@ function real_token(str) as (token)
         return false
     return contains(token, ".") or contains(token, "e") or contains(token, "E")
 
+function minimum_line(*vec) as (cursor)
+    // The token was just taken. Its line has the same position as the token among its kind.
+    found = -1
+    for token in cursor[0][0 .. cursor[1] - 1]
+        if minimum_magnitude(token)
+            found += 1
+    return cursor[4][found]
+
 function primary(*vec) as (cursor)
     token = take(cursor)
     if startswith(token, "\u{0}")
@@ -375,9 +434,9 @@ function primary(*vec) as (cursor)
         return & ["unary", token, expression(cursor, 3)]
     if token == "-" or token == "+"
         following = peek(cursor)
-        if token == "-" and number_token(following) and not real_token(following) and not cantonum(following)
+        if token == "-" and minimum_magnitude(following)
             number = "-" + following
-            if cantonum(number) and (cursor[1] + 1 >= count(cursor[0]) or cursor[0][cursor[1] + 1] != "^")
+            if cursor[1] + 1 >= count(cursor[0]) or cursor[0][cursor[1] + 1] != "^"
                 take(cursor)
                 return & ["int", tostr(tonum(number))]
         return & ["unary", token, expression(cursor, 7)]
@@ -385,7 +444,7 @@ function primary(*vec) as (cursor)
         return & ["custom_unary", token, expression(cursor, 7)]
     if number_token(token)
         if not cantonum(token)
-            fail(cursor[2], "invalid number " + token)
+            fail(minimum_line(cursor), "integer out of range")
         if real_token(token)
             return & ["real", token]
         return & ["int", tostr(tonum(token))]
@@ -526,6 +585,13 @@ function nested(*vec, num) as (parser, parent)
         fail(row[0], "expected an indented block")
     return block(parser, row[1])
 
+function loop_body(*vec, num) as (parser, parent)
+    // parser[3] counts the enclosing for and loop blocks.
+    parser[3] += 1
+    body = nested(parser, parent)
+    parser[3] -= 1
+    return body
+
 function operator_header(*vec, str) as (cursor, keyword)
     types = & []
     style = "prefix"
@@ -621,15 +687,15 @@ function if_branch(*vec, num, *vec) as (cursor, indent, parser)
     yes = nested(parser, indent)
     no = & []
     if parser[1] < count(parser[0])
-        next = parser[0][parser[1]]
-        if next[1] == indent
-            if next[2][0] == "elif"
+        following = parser[0][parser[1]]
+        if following[1] == indent
+            if following[2][0] == "elif"
                 parser[1] += 1
-                no = & [if_branch( & [next[2], 1, next[0], parser[2]], indent, parser)]
+                no = & [if_branch( & [following[2], 1, following[0], parser[2], following[4]], indent, parser)]
             else
-                if next[2][0] == "else"
-                    if count(next[2]) != 1
-                        fail_else(next[0], next[3])
+                if following[2][0] == "else"
+                    if count(following[2]) != 1
+                        fail_else(following[0], following[3])
                     parser[1] += 1
                     no = nested(parser, indent)
     return & ["if", row, condition, yes, no]
@@ -661,7 +727,12 @@ function statement(*vec, num, *vec) as (cursor, indent, parser)
     if first == "loop"
         condition = expression(cursor, 1)
         done(cursor)
-        return & [first, row, condition, nested(parser, indent), & []]
+        return & [first, row, condition, loop_body(parser, indent), & []]
+    if first == "break" or first == "next"
+        done(cursor)
+        if parser[3] == 0
+            fail(row, first + " must be inside for or loop")
+        return & [first, row]
     if first == "for"
         name = name_token(cursor)
         if operator_style(cursor[3], name) != ""
@@ -669,7 +740,7 @@ function statement(*vec, num, *vec) as (cursor, indent, parser)
         expect(cursor, "in")
         values = expression(cursor, 1)
         done(cursor)
-        return & ["for", row, name, values, nested(parser, indent)]
+        return & ["for", row, name, values, loop_body(parser, indent)]
     if first == "object"
         return object_definition(cursor, parser, indent, exported)
     if first == "operator" or first == "comparison"
@@ -795,19 +866,19 @@ function block(*vec, num) as (parser, indent)
         if row[1] != indent
             fail(row[0], "unexpected indentation")
         parser[1] += 1
-        statements = & append(statements, statement( & [row[2], 0, row[0], parser[2]], indent, parser))
+        statements = & append(statements, statement( & [row[2], 0, row[0], parser[2], row[4]], indent, parser))
     return statements
 
 export function scan(*vec, str) as (headers, source)
     rows = sourcelines(source)
     seen_body = false
     for row in rows
-        cursor = & [row[2], 0, row[0], & []]
+        cursor = & [row[2], 0, row[0], & [], row[4]]
         first = take(cursor)
         if first == "import"
             if seen_body or row[1] != 0
                 fail(row[0], "import must be at the start of the file")
-            headers[0] = & append(headers[0], statement( & [row[2], 0, row[0], & []], 0, & []))
+            headers[0] = & append(headers[0], statement( & [row[2], 0, row[0], & [], row[4]], 0, & []))
         else
             seen_body = true
             exported = first == "export"
@@ -824,4 +895,4 @@ export function scan(*vec, str) as (headers, source)
     return rows
 
 export function parse(*vec, *vec) as (rows, operators)
-    return block( & [rows, 0, operators], 0)
+    return block( & [rows, 0, operators, 0], 0)

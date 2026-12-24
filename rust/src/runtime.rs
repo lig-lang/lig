@@ -1,10 +1,11 @@
 mod builtins;
+mod memory;
 mod names;
 
 use crate::syntax::{self, Class, Expr, Function, Kind, Ops, Program, Result, Stmt, Symbol, Token};
+use memory::{Fields, Handle, Instance, Vector};
 use names::{Bindings, Names, Slots};
 use std::{
-    borrow::Cow,
     cmp::Ordering,
     collections::{HashMap, HashSet},
     fs,
@@ -23,8 +24,10 @@ enum Callable {
     Builtin(String),
     Function(ModuleId, usize, bool),
     Class(ClassId),
-    Method(usize, ClassId, String),
-    Parent(usize, ClassId),
+    Method(Handle<Instance>, ClassId, String),
+    Parent(Handle<Instance>, ClassId),
+    // Only a direct super.Parent(...) call makes this, so programs never hold it as a value.
+    Constructor(Handle<Instance>, ClassId),
 }
 
 #[derive(Clone)]
@@ -33,17 +36,19 @@ enum Value {
     Real(f64),
     Str(Rc<str>), // Immutable string contents are shared on assignment.
     Bool(bool),
-    Vec(usize),
-    Obj(usize),
+    Vec(Handle<Vector>),
+    Obj(Handle<Instance>),
     Call(Callable),
     Void,
-    // Temporary body tags use the same arena handles as the corresponding pointers.
-    RawVec(usize),
-    RawObj(usize),
+    // Temporary body tags hold the same references as the corresponding pointers.
+    RawVec(Handle<Vector>),
+    RawObj(Handle<Instance>),
 }
 
 impl Value {
     fn string(text: String) -> Self { Self::Str(Rc::from(text)) }
+
+    fn vector(entries: Entries) -> Self { Self::Vec(Vector::create(entries)) }
 
     fn raw(self) -> Self {
         match self { Self::Vec(id) => Self::RawVec(id), Self::Obj(id) => Self::RawObj(id), other => other }
@@ -110,22 +115,18 @@ impl Module {
     }
 }
 
-struct Instance {
-    class: ClassId,
-    fields: HashMap<String, (ClassId, syntax::Field, Option<Value>)>,
-}
-
 struct Frame {
     module: ModuleId,
     local: Option<Bindings>,
-    receiver: Option<(usize, ClassId)>,
+    receiver: Option<(Handle<Instance>, ClassId)>,
+    constructor: bool,
     iteration: Vec<(usize, Value)>,
 }
 
 enum Location<'a> {
     Name(&'a Symbol),
-    Element(usize, Index),
-    Field(usize, String),
+    Element(Handle<Vector>, Index),
+    Field(Handle<Instance>, String),
 }
 
 enum Index { Offset(i64), Key(String) }
@@ -140,7 +141,7 @@ impl Index {
     }
 }
 
-enum Flow { Next, Return(Value) }
+enum Flow { Done, Break, Next, Return(Value) }
 
 #[derive(Default)]
 struct Vm {
@@ -148,8 +149,8 @@ struct Vm {
     modules: Vec<Module>,
     seen: HashMap<PathBuf, ModuleId>,
     loading: Vec<PathBuf>,
-    vectors: Vec<Entries>,
-    objects: Vec<Instance>,
+    // Destructors run when the program ends, so their instances are kept until then.
+    finalizers: Vec<Handle<Instance>>,
     classes_ready: HashSet<ClassId>,
     args: Vec<String>,
     call_depth: usize,
@@ -213,7 +214,7 @@ fn run_on_stack(
         load(&mut vm)?;
         vm.prepare()?;
         for module in 0..vm.modules.len() {
-            let mut frame = Frame { module, local: None, receiver: None, iteration: Vec::new() };
+            let mut frame = Frame { module, local: None, receiver: None, constructor: false, iteration: Vec::new() };
             vm.block(&mut frame, &vm.modules[module].program.body.clone())?;
         }
         vm.finalize()
@@ -485,7 +486,7 @@ impl Vm {
         if let Some(name) = syntax::object_type(kind) {
             let Value::Obj(instance) = value else { return None; };
             let expected = self.resolve_class(module, name)?;
-            let mut class = self.objects[*instance].class;
+            let mut class = instance.class;
             let mut distance = 0;
             loop {
                 if class == expected { return Some(distance); }
@@ -581,15 +582,12 @@ impl Vm {
     }
 
     fn finalize(&mut self) -> Result<()> {
-        // The arena retains references until the program ends. Run finalizers in
-        // reverse allocation order, then walk each object's inheritance chain.
-        for instance in (0..self.objects.len()).rev() {
-            let mut class = Some(self.objects[instance].class);
+        // Run finalizers in reverse allocation order, then walk each object's inheritance chain.
+        for instance in std::mem::take(&mut self.finalizers).into_iter().rev() {
+            let mut class = Some(instance.class);
             while let Some(owner) = class {
-                let object = self.class(owner);
-                let name = format!("~{}", object.name);
-                if let Some(f) = object.methods.iter().find(|f| f.name == name).cloned() {
-                    self.invoke(owner.0, f, Vec::new(), Some((instance, owner)))?;
+                if let Some(f) = self.destructor(owner).cloned() {
+                    self.invoke(owner.0, f, Vec::new(), Some((instance.clone(), owner)))?;
                 }
                 class = self.parent(owner)?;
             }
@@ -597,7 +595,25 @@ impl Vm {
         Ok(())
     }
 
-    fn fields(&self, mut class: Option<ClassId>) -> Result<HashMap<String, (ClassId, syntax::Field, Option<Value>)>> {
+    fn destructor(&self, class: ClassId) -> Option<&Rc<Function>> {
+        let class = self.class(class);
+        class.methods.iter().find(|f| f.name.strip_prefix('~') == Some(&class.name))
+    }
+
+    fn instance(&mut self, class: ClassId, fields: Fields) -> Result<Handle<Instance>> {
+        let instance = Instance::create(class, fields);
+        let mut owner = Some(class);
+        while let Some(id) = owner {
+            if self.destructor(id).is_some() {
+                self.finalizers.push(instance.clone());
+                break;
+            }
+            owner = self.parent(id)?;
+        }
+        Ok(instance)
+    }
+
+    fn fields(&self, mut class: Option<ClassId>) -> Result<Fields> {
         let mut result = HashMap::new();
         while let Some(id) = class {
             for field in &self.class(id).fields {
@@ -608,29 +624,7 @@ impl Vm {
         Ok(result)
     }
 
-    fn vector(&mut self, data: Entries) -> Value {
-        let id = self.vectors.len();
-        self.vectors.push(data);
-        Value::Vec(id)
-    }
-
-    fn vector_entries(&self, id: usize) -> Cow<'_, [(Option<String>, Value)]> {
-        Cow::Borrowed(&self.vectors[id])
-    }
-
-    fn vector_element(&self, id: usize, index: &Index) -> Result<Value> {
-        element(&self.vectors[id], index).cloned()
-    }
-
-    fn general_vector_mut(&mut self, id: usize) -> &mut Entries {
-        &mut self.vectors[id]
-    }
-
-    fn vector_len(&self, id: usize) -> usize {
-        self.vectors[id].len()
-    }
-
-    fn literal(&mut self, expr: &Expr) -> Result<Value> {
+    fn literal(&self, expr: &Expr) -> Result<Value> {
         match expr {
             Expr::Literal(t) => literal_token(t),
             Expr::Bool(b) => Ok(Value::Bool(*b)),
@@ -641,7 +635,7 @@ impl Vm {
                     let name = key.as_ref().map(|k| self.literal(k).and_then(as_key)).transpose()?;
                     insert_literal(&mut data, name, self.literal(value)?.materialize())?;
                 }
-                Ok(self.vector(data).raw())
+                Ok(Value::RawVec(Vector::create(data)))
             }
             Expr::Address(value) => self.literal(value)?.address(),
             _ => Err("one-value definitions require literals".into()),
@@ -663,15 +657,14 @@ impl Vm {
             return Ok(value.clone());
         }
         let text = &name.text;
-        if let Some((instance, owner)) = frame.receiver {
+        if let Some((instance, owner)) = &frame.receiver {
             if text == "super" {
-                let parent = self.parent(owner)?.ok_or("super has no parent")?;
-                return Ok(Value::Call(Callable::Parent(instance, parent)));
+                let parent = self.parent(*owner)?.ok_or("super has no parent")?;
+                return Ok(Value::Call(Callable::Parent(instance.clone(), parent)));
             }
-            let object = &self.objects[instance];
-            if object.fields.contains_key(text) { return self.read_field(frame, instance, text); }
-            if self.has_method(frame, object.class, text)? {
-                return Ok(Value::Call(Callable::Method(instance, object.class, text.clone())));
+            if instance.fields().contains_key(text) { return self.read_field(frame, instance, text); }
+            if self.has_method(frame, instance.class, text)? {
+                return Ok(Value::Call(Callable::Method(instance.clone(), instance.class, text.clone())));
             }
         }
         if let Some(value) = self.lookup_local(frame.module, name, false) { return Ok(value); }
@@ -687,7 +680,7 @@ impl Vm {
             let definition = self.class(class);
             if definition.methods.iter().any(|m| {
                 m.name == name && m.name != definition.name && !m.name.starts_with('~')
-                    && (m.public || frame.receiver.is_some_and(|(_, owner)| owner == class))
+                    && (m.public || frame.receiver.as_ref().is_some_and(|(_, owner)| *owner == class))
             }) {
                 return Ok(true);
             }
@@ -709,23 +702,24 @@ impl Vm {
         }
     }
 
-    fn field_access(&self, frame: &Frame, instance: usize, name: &str) -> Result<()> {
-        let (owner, field, _) = self.objects[instance].fields.get(name).ok_or_else(|| format!("unknown field {name}"))?;
-        if field.public || frame.receiver.is_some_and(|(_, caller)| caller == *owner) { Ok(()) }
+    fn field_access(&self, frame: &Frame, instance: &Instance, name: &str) -> Result<()> {
+        let fields = instance.fields();
+        let (owner, field, _) = fields.get(name).ok_or_else(|| format!("unknown field {name}"))?;
+        if field.public || frame.receiver.as_ref().is_some_and(|(_, caller)| caller == owner) { Ok(()) }
         else { Err(format!("field {name} is private")) }
     }
 
-    fn read_field(&self, frame: &Frame, instance: usize, name: &str) -> Result<Value> {
+    fn read_field(&self, frame: &Frame, instance: &Instance, name: &str) -> Result<Value> {
         self.field_access(frame, instance, name)?;
-        self.objects[instance].fields[name].2.clone().ok_or_else(|| format!("field {name} is uninitialized"))
+        instance.fields()[name].2.clone().ok_or_else(|| format!("field {name} is uninitialized"))
     }
 
     fn block(&mut self, frame: &mut Frame, body: &[Stmt]) -> Result<Flow> {
         for stmt in body {
             let flow = self.statement(frame, stmt).map_err(|e| self.at(frame.module, stmt.line, e))?;
-            if matches!(flow, Flow::Return(_)) { return Ok(flow); }
+            if !matches!(flow, Flow::Done) { return Ok(flow); }
         }
-        Ok(Flow::Next)
+        Ok(Flow::Done)
     }
 
     fn statement(&mut self, frame: &mut Frame, stmt: &Stmt) -> Result<Flow> {
@@ -752,9 +746,15 @@ impl Vm {
             }
             Kind::Loop(condition, body) => {
                 while self.value(frame, condition)?.boolean()? {
-                    if let Flow::Return(value) = self.block(frame, body)? { return Ok(Flow::Return(value)); }
+                    match self.block(frame, body)? {
+                        Flow::Break => break,
+                        Flow::Return(value) => return Ok(Flow::Return(value)),
+                        Flow::Done | Flow::Next => {}
+                    }
                 }
             }
+            Kind::Break => return Ok(Flow::Break),
+            Kind::Next => return Ok(Flow::Next),
             Kind::For(name, expression, body) => {
                 if let Expr::Vec(items) = expression {
                     if let [(None, Expr::Range(first, last))] = items.as_slice() {
@@ -764,14 +764,14 @@ impl Vm {
                     }
                 }
                 let values: Vec<Value> = match self.value(frame, expression)?.materialize() {
-                    Value::Vec(id) => self.vector_entries(id).iter().map(|(_, value)| value.clone()).collect(),
+                    Value::Vec(vector) => vector.entries().iter().map(|(_, value)| value.clone()).collect(),
                     Value::Str(s) => s.chars().map(|ch| Value::string(ch.to_string())).collect(),
                     _ => return Err("for needs a vec or str".into()),
                 };
                 return self.for_values(frame, name.slot, body, values);
             }
         }
-        Ok(Flow::Next)
+        Ok(Flow::Done)
     }
 
     fn for_values(
@@ -785,28 +785,32 @@ impl Vm {
             frame.iteration.push((slot, value));
             let result = self.block(frame, body);
             frame.iteration.pop();
-            if let Flow::Return(value) = result? { return Ok(Flow::Return(value)); }
+            match result? {
+                Flow::Break => break,
+                Flow::Return(value) => return Ok(Flow::Return(value)),
+                Flow::Done | Flow::Next => {}
+            }
         }
-        Ok(Flow::Next)
+        Ok(Flow::Done)
     }
 
     fn location<'a>(&mut self, frame: &mut Frame, target: &'a Expr) -> Result<Location<'a>> {
         match target {
             Expr::Name(name) => {
-                if let Some((instance, _)) = frame.receiver {
-                    if self.objects[instance].fields.contains_key(&name.text) {
-                        return Ok(Location::Field(instance, name.text.clone()));
+                if let Some((instance, _)) = &frame.receiver {
+                    if instance.fields().contains_key(&name.text) {
+                        return Ok(Location::Field(instance.clone(), name.text.clone()));
                     }
                 }
                 Ok(Location::Name(name))
             }
             Expr::Get(base, index) => {
-                let Value::Vec(id) = self.value(frame, base)?.materialize() else { return Err("element assignment needs a vec".into()); };
-                Ok(Location::Element(id, Index::from(self.value(frame, index)?)?))
+                let Value::Vec(vector) = self.value(frame, base)?.materialize() else { return Err("element assignment needs a vec".into()); };
+                Ok(Location::Element(vector, Index::from(self.value(frame, index)?)?))
             }
             Expr::Field(base, name) => {
-                let Value::Obj(id) = self.value(frame, base)?.materialize() else { return Err("field assignment needs an obj".into()); };
-                Ok(Location::Field(id, name.clone()))
+                let Value::Obj(instance) = self.value(frame, base)?.materialize() else { return Err("field assignment needs an obj".into()); };
+                Ok(Location::Field(instance, name.clone()))
             }
             _ => Err("invalid assignment target".into()),
         }
@@ -815,8 +819,8 @@ impl Vm {
     fn read_location(&self, frame: &Frame, location: &Location<'_>) -> Result<Value> {
         match location {
             Location::Name(name) => self.lookup(frame, name),
-            Location::Field(id, name) => self.read_field(frame, *id, name),
-            Location::Element(id, index) => self.vector_element(*id, index),
+            Location::Field(instance, name) => self.read_field(frame, instance, name),
+            Location::Element(vector, index) => element(&vector.entries(), index).cloned(),
         }
     }
 
@@ -833,18 +837,22 @@ impl Vm {
                 if name.builtin { return Err(format!("{:?} is reserved by a built-in function", name.text)); }
                 frame.local.as_mut().unwrap_or(&mut self.modules[frame.module].globals).set(name.slot, value);
             }
-            Location::Field(id, name) => {
-                self.field_access(frame, id, &name)?;
-                let (owner, field, _) = &self.objects[id].fields[&name];
-                if self.parameter_rank(owner.0, &field.kind, &value).is_none() { return Err(format!("field {name} expects {}", field.kind)); }
-                self.objects[id].fields.get_mut(&name).unwrap().2 = Some(value);
+            Location::Field(instance, name) => {
+                self.field_access(frame, &instance, &name)?;
+                {
+                    let fields = instance.fields();
+                    let (owner, field, _) = &fields[&name];
+                    if self.parameter_rank(owner.0, &field.kind, &value).is_none() { return Err(format!("field {name} expects {}", field.kind)); }
+                }
+                instance.set_field(&name, value);
             }
-            Location::Element(id, Index::Offset(index)) => {
-                let index = normalize_index(index, self.vector_len(id))?;
-                self.general_vector_mut(id)[index].1 = value;
+            Location::Element(vector, Index::Offset(index)) => {
+                let mut items = vector.entries_mut();
+                let index = normalize_index(index, items.len())?;
+                items[index].1 = value;
             }
-            Location::Element(id, Index::Key(name)) => {
-                let items = self.general_vector_mut(id);
+            Location::Element(vector, Index::Key(name)) => {
+                let mut items = vector.entries_mut();
                 if let Some((_, previous)) = items.iter_mut().find(|(key, _)| key.as_deref() == Some(&name)) {
                     *previous = value;
                 } else { items.push((Some(name), value)); }
@@ -871,7 +879,7 @@ impl Vm {
                 }
                 (None, Expr::Expand(expr)) => {
                     let entries = match self.value(frame, expr)?.materialize() {
-                        Value::Vec(id) => self.vector_entries(id).into_owned(),
+                        Value::Vec(vector) => vector.entries().clone(),
                         Value::Str(s) => s.chars().map(|c| (None, Value::string(c.to_string()))).collect(),
                         _ => return Err("expansion needs a vec or str".into()),
                     };
@@ -902,7 +910,7 @@ impl Vm {
             Expr::Name(name) => self.lookup(frame, name),
             Expr::Vec(items) => {
                 let data = self.eval_entries(frame, items, true)?;
-                Ok(self.vector(data).raw())
+                Ok(Value::RawVec(Vector::create(data)))
             }
             Expr::Address(inner) => self.value(frame, inner)?.address(),
             Expr::Range(..) | Expr::Expand(..) => Err("range or expansion is not allowed here".into()),
@@ -911,10 +919,10 @@ impl Vm {
                 if let Expr::Range(first, last) = index.as_ref() {
                     let (first, last) = self.bounds(frame, first, last)?;
                     return match base {
-                        Value::Vec(id) => {
-                            let range = slice_range(first, last, self.vector_len(id))?;
-                            let entries = self.vector_entries(id)[range].to_vec();
-                            Ok(self.vector(entries).raw())
+                        Value::Vec(vector) => {
+                            let entries = vector.entries();
+                            let entries = entries[slice_range(first, last, entries.len())?].to_vec();
+                            Ok(Value::RawVec(Vector::create(entries)))
                         }
                         Value::Str(s) => {
                             let range = slice_range(first, last, s.chars().count())?;
@@ -925,7 +933,7 @@ impl Vm {
                 }
                 let index = Index::from(self.value(frame, index)?)?;
                 match (base, index) {
-                    (Value::Vec(id), index) => self.vector_element(id, &index),
+                    (Value::Vec(vector), index) => element(&vector.entries(), &index).cloned(),
                     (Value::Str(s), Index::Offset(index)) => {
                         let offset = normalize_index(index, s.chars().count())?;
                         Ok(Value::string(s.chars().nth(offset).ok_or("index out of range")?.to_string()))
@@ -935,16 +943,19 @@ impl Vm {
             }
             Expr::Field(base, name) => {
                 match self.value(frame, base)?.materialize() {
-                    Value::Obj(id) if self.objects[id].fields.contains_key(name) => self.read_field(frame, id, name),
-                    Value::Obj(id) if self.has_method(frame, self.objects[id].class, name)? =>
-                        Ok(Value::Call(Callable::Method(id, self.objects[id].class, name.clone()))),
+                    Value::Obj(id) if id.fields().contains_key(name) => self.read_field(frame, &id, name),
+                    Value::Obj(id) if self.has_method(frame, id.class, name)? =>
+                        Ok(Value::Call(Callable::Method(id.clone(), id.class, name.clone()))),
                     Value::Call(Callable::Parent(id, parent)) if self.has_method(frame, parent, name)? =>
                         Ok(Value::Call(Callable::Method(id, parent, name.clone()))),
                     _ => Err(format!("unknown member {name}")),
                 }
             }
             Expr::Call(target, args) => {
-                let target = self.value(frame, target)?;
+                let target = match self.parent_constructor(frame, target)? {
+                    Some(constructor) => constructor,
+                    None => self.value(frame, target)?,
+                };
                 let args = self.eval_entries(frame, args, false)?;
                 self.call(frame, target, args)
             }
@@ -1015,12 +1026,24 @@ impl Vm {
                 }
                 return Ok(Value::string(value));
             }
-            ("*", Value::Call(_), Value::Vec(id)) => {
-                return self.call(frame, left, self.vector_entries(*id).into_owned());
+            ("*", Value::Call(_), Value::Vec(vector)) => {
+                let entries = vector.entries().clone();
+                return self.call(frame, left, entries);
             }
             _ => {}
         }
         self.custom(frame, name, slot, vec![left, right])
+    }
+
+    // Recognizes super.Parent as a call target written inside a constructor.
+    fn parent_constructor(&mut self, frame: &mut Frame, target: &Expr) -> Result<Option<Value>> {
+        let Expr::Field(base, name) = target else { return Ok(None) };
+        if !frame.constructor || !matches!(&**base, Expr::Name(base) if base.text == "super") { return Ok(None); }
+        let Some((receiver, owner)) = frame.receiver.clone() else { return Ok(None) };
+        let Some(parent) = self.parent(owner)? else { return Ok(None) };
+        let own = Value::Call(Callable::Parent(receiver.clone(), parent));
+        if self.class(parent).name != *name || !equal(&self.value(frame, base)?, &own) { return Ok(None); }
+        Ok(Some(Value::Call(Callable::Constructor(receiver, parent))))
     }
 
     fn call(&mut self, frame: &Frame, target: Value, args: Entries) -> Result<Value> {
@@ -1056,31 +1079,22 @@ impl Vm {
                 Err(format!("no matching function {}", self.names.text(slot)))
             }
             Callable::Class(class) => {
-                let mut id = Some(class);
-                let mut constructor = None;
-                let mut has_constructor = false;
-                while let Some(owner) = id {
-                    let definition = self.class(owner);
-                    let mut methods = definition.methods.iter().filter(|f| f.name == definition.name).peekable();
-                    has_constructor |= methods.peek().is_some();
-                    if let Some((f, values)) = self.select(owner.0, methods, &args)? {
-                        constructor = Some((owner, f, values));
-                        break;
-                    }
-                    id = self.parent(owner)?;
-                }
-                if constructor.is_none() && (has_constructor || !args.is_empty()) { return Err("no matching constructor".into()); }
-                let fields = self.fields(Some(class))?;
-                let instance = self.objects.len();
-                self.objects.push(Instance { class, fields });
+                let constructor = self.constructor(class, &args)?;
+                let instance = self.instance(class, self.fields(Some(class))?)?;
                 if let Some((owner, f, values)) = constructor {
+                    self.invoke(owner.0, f, values, Some((instance.clone(), owner)))?;
+                }
+                Ok(Value::RawObj(instance))
+            }
+            Callable::Constructor(instance, class) => {
+                if let Some((owner, f, values)) = self.constructor(class, &args)? {
                     self.invoke(owner.0, f, values, Some((instance, owner)))?;
                 }
-                Ok(Value::Obj(instance).raw())
+                Ok(Value::Void)
             }
             Callable::Method(instance, start, name) => {
                 let (owner, f, values) = self.find_method(start, &name, &args)?.ok_or_else(|| format!("no matching method {name}"))?;
-                if !f.public && !frame.receiver.is_some_and(|(_, caller)| caller == owner) {
+                if !f.public && !frame.receiver.as_ref().is_some_and(|(_, caller)| *caller == owner) {
                     return Err(format!("method {name} is private"));
                 }
                 self.invoke(owner.0, f, values, Some((instance, owner)))
@@ -1089,17 +1103,36 @@ impl Vm {
         }
     }
 
-    fn invoke(&mut self, module: ModuleId, function: Rc<Function>, args: Vec<Value>, receiver: Option<(usize, ClassId)>) -> Result<Value> {
+    // A class without its own matching constructor inherits one from its ancestors.
+    fn constructor(&self, class: ClassId, args: &Entries) -> Result<Option<(ClassId, Rc<Function>, Vec<Value>)>> {
+        let mut id = Some(class);
+        let mut has_constructor = false;
+        while let Some(owner) = id {
+            let definition = self.class(owner);
+            let mut methods = definition.methods.iter().filter(|f| f.name == definition.name).peekable();
+            has_constructor |= methods.peek().is_some();
+            if let Some((f, values)) = self.select(owner.0, methods, args)? {
+                return Ok(Some((owner, f, values)));
+            }
+            id = self.parent(owner)?;
+        }
+        if has_constructor || !args.is_empty() { return Err("no matching constructor".into()); }
+        Ok(None)
+    }
+
+    fn invoke(&mut self, module: ModuleId, function: Rc<Function>, args: Vec<Value>, receiver: Option<(Handle<Instance>, ClassId)>) -> Result<Value> {
         if self.call_depth == 2048 { return Err("call depth limit exceeded".into()); }
         let mut locals = Bindings::default();
         for (&slot, value) in function.param_slots.iter().zip(args) { locals.set(slot, value); }
-        let mut frame = Frame { module, local: Some(locals), receiver, iteration: Vec::new() };
+        let constructor = receiver.as_ref().is_some_and(|(_, owner)| self.class(*owner).name == function.name);
+        let mut frame = Frame { module, local: Some(locals), receiver, constructor, iteration: Vec::new() };
         self.call_depth += 1;
         let result = self.block(&mut frame, &function.body);
         self.call_depth -= 1;
         match result? {
-            Flow::Next => Ok(Value::Void),
             Flow::Return(value) => Ok(value),
+            // The parser rejects break and next outside a loop.
+            Flow::Done | Flow::Break | Flow::Next => Ok(Value::Void),
         }
     }
 
@@ -1114,32 +1147,32 @@ impl Vm {
             Value::Bool(value) => value.to_string(),
             Value::Str(value) if quoted => format!("{value:?}"),
             Value::Str(value) => value.to_string(),
-            Value::Vec(id) => {
-                if !active.insert(*id) { return "[…]".into(); }
-                let elements = self.vector_entries(*id).iter().map(|(key, element)| {
+            Value::Vec(vector) => {
+                if !active.insert(vector.address()) { return "[…]".into(); }
+                let elements = vector.entries().iter().map(|(key, element)| {
                     let text = self.render(element, active, true);
                     key.as_ref().map_or(text.clone(), |key| format!("{key:?}: {text}"))
                 }).collect::<Vec<_>>().join(", ");
-                active.remove(id);
+                active.remove(&vector.address());
                 format!("[{elements}]")
             }
-            Value::RawVec(id) => self.display(&Value::Vec(*id)),
-            Value::RawObj(id) => self.display(&Value::Obj(*id)),
-            Value::Obj(id) => format!("<{}>", self.class(self.objects[*id].class).name),
+            Value::RawVec(vector) => self.display(&Value::Vec(vector.clone())),
+            Value::RawObj(instance) | Value::Obj(instance) => format!("<{}>", self.class(instance.class).name),
             Value::Call(Callable::Builtin(name) | Callable::Method(_, _, name)) => format!("<function {name}>"),
             Value::Call(Callable::Function(_, slot, _)) => format!("<function {}>", self.names.text(*slot)),
+            Value::Call(Callable::Constructor(_, id)) => format!("<function {}>", self.class(*id).name),
             Value::Call(Callable::Class(id)) => format!("<object {}>", self.class(*id).name),
             Value::Call(Callable::Parent(..)) => "<super>".into(),
             Value::Void => String::new(),
         }
     }
 
-    fn io_result(&mut self, result: io::Result<Value>) -> Value {
+    fn io_result(&self, result: io::Result<Value>) -> Value {
         let items = match result {
             Ok(value) => vec![(Some("ok".into()), Value::Bool(true)), (Some("value".into()), value)],
             Err(err) => vec![(Some("ok".into()), Value::Bool(false)), (Some("reason".into()), Value::string(builtins::io_reason(&err)))],
         };
-        self.vector(items)
+        Value::vector(items)
     }
 
     fn basic_builtin(&mut self, name: &str, args: Vec<Value>) -> Result<Value> {
@@ -1155,19 +1188,23 @@ impl Vm {
                 }
                 Ok(Value::Void)
             }
-            ("count", [Value::Vec(id)]) => Ok(Value::Int(self.vector_len(*id) as i64)),
+            ("count", [Value::Vec(vector)]) => Ok(Value::Int(vector.entries().len() as i64)),
             ("count", [Value::Str(s)]) => Ok(Value::Int(s.chars().count() as i64)),
-            ("veccopy", [Value::Vec(id)]) => Ok(self.vector(self.vector_entries(*id).into_owned())),
-            ("objcopy", [Value::Obj(id)]) => {
-                let original = &self.objects[*id];
-                let object = Instance { class: original.class, fields: original.fields.clone() };
-                let next = self.objects.len();
-                self.objects.push(object);
-                Ok(Value::Obj(next))
+            ("veccopy", [Value::Vec(vector)]) => Ok(Value::vector(vector.entries().clone())),
+            ("veckeys", [Value::Vec(vector)]) => {
+                let keys = vector.entries().iter().filter_map(|(key, _)| key.as_deref())
+                    .map(|key| (None, Value::Str(key.into()))).collect();
+                Ok(Value::vector(keys))
+            }
+            ("haskey", [Value::Vec(vector), Value::Str(name)]) =>
+                Ok(Value::Bool(vector.entries().iter().any(|(key, _)| key.as_deref() == Some(name)))),
+            ("objcopy", [Value::Obj(original)]) => {
+                let fields = original.fields().clone();
+                self.instance(original.class, fields).map(Value::Obj)
             }
             ("args", []) => {
                 let items = self.args.iter().map(|s| (None, Value::string(s.clone()))).collect();
-                Ok(self.vector(items))
+                Ok(Value::vector(items))
             }
             ("floor" | "ceil" | "round" | "abs" | "sqrt", [v]) if v.numeric().is_some() => {
                 let n = v.numeric().unwrap();
@@ -1191,7 +1228,7 @@ impl Vm {
 
 const BUILTINS: &[&str] = &[
     "print", "put", "warn", "tostr", "cantostr", "tonum", "cantonum", "count", "args",
-    "input", "readfile", "writefile", "appendfile", "veccopy", "objcopy", "floor", "ceil",
+    "input", "readfile", "writefile", "appendfile", "veccopy", "veckeys", "haskey", "objcopy", "floor", "ceil",
     "round", "abs", "sqrt", "exit", "readlines", "exists", "contains", "find", "replace",
     "split", "join", "upper", "lower", "trim", "startswith", "endswith", "pad", "min",
     "max", "sum", "sort", "reverse", "random", "randint", "seed", "set", "append",
@@ -1204,7 +1241,7 @@ fn literal_token(token: &Token) -> Result<Value> {
         Token::Int(n) => Ok(Value::Int(*n)),
         Token::Real(n) => Ok(Value::Real(*n)),
         Token::Str(s) => Ok(Value::string(s.clone())),
-        Token::Word(_) | Token::MinimumMagnitude => Err("expected a literal".into()),
+        Token::Word(_) | Token::MinimumMagnitude(_) => Err("expected a literal".into()),
     }
 }
 
@@ -1263,7 +1300,8 @@ fn equal(a: &Value, b: &Value) -> bool {
         (Value::Int(_) | Value::Real(_), Value::Int(_) | Value::Real(_)) => number_cmp(a, b) == Ordering::Equal,
         (Value::Str(a), Value::Str(b)) => a == b,
         (Value::Bool(a), Value::Bool(b)) => a == b,
-        (Value::Vec(a) | Value::RawVec(a), Value::Vec(b) | Value::RawVec(b)) | (Value::Obj(a) | Value::RawObj(a), Value::Obj(b) | Value::RawObj(b)) => a == b,
+        (Value::Vec(a) | Value::RawVec(a), Value::Vec(b) | Value::RawVec(b)) => a == b,
+        (Value::Obj(a) | Value::RawObj(a), Value::Obj(b) | Value::RawObj(b)) => a == b,
         // An exported view restricts which overloads can be called, but refers
         // to the same function as a value obtained inside the defining module.
         (Value::Call(Callable::Function(a_module, a_name, _)), Value::Call(Callable::Function(b_module, b_name, _))) => {

@@ -59,7 +59,7 @@ impl Names {
                 Kind::If(cond, yes, no) => { self.expression(cond); self.block(yes); self.block(no); }
                 Kind::Loop(cond, body) => { self.expression(cond); self.block(body); }
                 Kind::For(name, values, body) => { self.symbol(name); self.expression(values); self.block(body); }
-                Kind::Return(None) => {}
+                Kind::Return(None) | Kind::Break | Kind::Next => {}
             }
         }
     }

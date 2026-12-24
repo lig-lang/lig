@@ -1,0 +1,8 @@
+function second(*vec, *vec) as (a, b)
+    return b
+print(second(& [1],&[2]))
+nested = &[& [1],&[2]]
+print(nested)
+named = & ["a":& [3]]
+print(named["a"])
+print((& [4]))
