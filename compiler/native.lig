@@ -1,6 +1,12 @@
 import "frontend.lig"
 import "modules.lig"
 
+// These tables are initialized once per compiler invocation.
+builtin_groups = & [ & ["args", "input", "random"], & ["print", "put", "warn", "count", "exit", "floor", "tostr", "cantostr", "readfile", "readlines", "exists", "tonum", "cantonum", "veccopy", "objcopy", "ceil", "round", "abs", "sqrt", "sort", "min", "max", "upper", "lower", "trim", "sum", "reverse", "seed", "exp", "log", "lig_compiler_scalar", "lig_compiler_path"], & ["pad", "append", "contains", "find", "startswith", "endswith", "writefile", "appendfile", "split", "join", "randint", "dot", "matvec"], & ["replace", "set"]]
+builtin_handlers = & ["print", "put", "warn", "tostr", "cantostr", "pad", "sort", "min", "max", "input", "random", "seed", "randint", "upper", "lower", "trim", "reverse", "find", "replace", "set", "sum", "exp", "log", "dot", "matvec", "lig_compiler_scalar", "lig_compiler_path"]
+builtin_lookup = & [ " " + join(builtin_groups[0], " ") + " ", " " + join(builtin_groups[1], " ") + " ", " " + join(builtin_groups[2], " ") + " ", " " + join(builtin_groups[3], " ") + " " ]
+reserved_types = & ["num", "bool", "str", "vec", "obj", "func"]
+
 function indexof(*vec, str) as (items, name)
     for i in [0 .. count(items) - 1]
         if items[i] == name
@@ -115,7 +121,7 @@ function write_name(*vec, str) as (context, name)
     return code + write_binding(context, name) + done + ":\n"
 
 function reserved_name(*vec, num, str) as (state, moduleid, name)
-    return find_function(state[1][moduleid], name) >= 0 or find_class(state[4][moduleid][1], name, false) >= 0 or indexof( & ["num", "bool", "str", "vec", "obj", "func"], name) >= 0 or (startswith(name, "*") and count(name) > 1 and not startswith(name, "**") and name != "*obj" and name != "*inst")
+    return find_function(state[1][moduleid], name) >= 0 or find_class(state[4][moduleid][1], name, false) >= 0 or indexof(reserved_types, name) >= 0 or (startswith(name, "*") and count(name) > 1 and not startswith(name, "**") and name != "*obj" and name != "*inst")
 
 function write_binding(*vec, str) as (context, name)
     if iteration_slot(context, name) >= 0
@@ -156,13 +162,13 @@ function compare(str) as (op)
         ordered = "0"
     if op == "!="
         suffix = "ne"
-    if op == "<"
+    elif op == "<"
         suffix = "l"
-    if op == "<="
+    elif op == "<="
         suffix = "le"
-    if op == ">"
+    elif op == ">"
         suffix = "g"
-    if op == ">="
+    elif op == ">="
         suffix = "ge"
     return "    movl $" + ordered + ", %r10d\n    call .Lcompare_values\n    testl %eax, %eax\n    set" + suffix + " %al\n    movzbq %al, %rax\n    movq $2, %rdx\n"
 
@@ -172,20 +178,12 @@ function find_function(*vec, str) as (functions, name)
             return i
     return -1
 
-function builtin_names()
-    zero = & ["args", "input", "random"]
-    one = & ["print", "put", "warn", "count", "exit", "floor", "tostr", "cantostr", "readfile", "readlines", "exists", "tonum", "cantonum", "veccopy", "objcopy", "ceil", "round", "abs", "sqrt", "sort", "min", "max", "upper", "lower", "trim", "sum", "reverse", "seed", "exp", "log", "lig_compiler_scalar", "lig_compiler_path"]
-    two = & ["pad", "append", "contains", "find", "startswith", "endswith", "writefile", "appendfile", "split", "join", "randint", "dot", "matvec"]
-    three = & ["replace", "set"]
-    return & [zero, one, two, three]
-
-function c_builtins()
-    return & ["print", "put", "warn", "tostr", "cantostr", "pad", "sort", "min", "max", "input", "random", "seed", "randint", "upper", "lower", "trim", "reverse", "find", "replace", "set", "sum", "exp", "log", "dot", "matvec", "lig_compiler_scalar", "lig_compiler_path"]
-
 function builtin_arity(str) as (name)
-    lists = builtin_names()
-    for arity in [0 .. count(lists) - 1]
-        if indexof(lists[arity], name) >= 0
+    if name == "" or contains(name, " ")
+        return -1
+    needle = " " + name + " "
+    for arity in [0 .. count(builtin_lookup) - 1]
+        if contains(builtin_lookup[arity], needle)
             return arity
     return -1
 
@@ -306,43 +304,41 @@ function emit_expression(*vec, *vec, bool) as (context, expr, need_value)
     kind = expr[0]
     if kind == "name"
         return read_name(context, expr[1])
-    if kind == "int"
+    elif kind == "int"
         return "    movabsq $" + expr[1] + ", %rax\n    movq $1, %rdx\n"
-    if kind == "real"
+    elif kind == "real"
         return emit_expr(context, & ["str", expr[1]]) + "    call .Ltonum\n"
-    if kind == "str"
+    elif kind == "str"
         state = context[0]
-        number = count(state[3])
-        state[3][tostr(number)] = expr[1]
-        return "    leaq .Lstring" + tostr(number) + "(%rip), %rax\n    movq $3, %rdx\n"
-    if kind == "address"
+        return "    leaq " + constant_text(state, expr[1]) + "(%rip), %rax\n    movq $3, %rdx\n"
+    elif kind == "address"
         return emit_expr(context, expr[1]) + value_transform("address")
-    if kind == "general_vec"
+    elif kind == "general_vec"
         return emit_entries(context, expr[1], true) + value_transform("raw")
-    if kind == "vec"
+    elif kind == "vec"
         code = ""
         for item in expr[1]
             code += emit_expr(context, item) + value_transform("materialize") + "    pushq %rdx\n    pushq %rax\n"
         length = count(expr[1])
         return code + "    movq %rsp, %rdi\n    movq $" + tostr(length) + ", %rsi\n    call .Lmake_vec\n    addq $" + tostr(16 * length) + ", %rsp\n" + value_transform("raw")
-    if kind == "field"
+    elif kind == "field"
         return emit_expr(context, expr[1]) + value_transform("materialize") + member_read(context, expr[2])
-    if kind == "get"
+    elif kind == "get"
         code = emit_expr(context, expr[1]) + value_transform("materialize") + "    pushq %rdx\n    pushq %rax\n"
         code += emit_expr(context, expr[2]) + "    popq %r8\n    popq %r9\n"
         return code + "    call .Lget_item\n"
-    if kind == "slice"
+    elif kind == "slice"
         code = emit_expr(context, expr[1]) + value_transform("materialize") + "    pushq %rdx\n    pushq %rax\n"
         code += emit_expr(context, expr[2]) + "    pushq %rdx\n    pushq %rax\n"
         code += emit_expr(context, expr[3]) + "    popq %r10\n    popq %r11\n    popq %r8\n    popq %r9\n"
         return code + "    call .Lslice_value\n" + value_transform("raw")
-    if kind == "bool"
+    elif kind == "bool"
         if expr[1] == "true"
             return "    movq $1, %rax\n    movq $2, %rdx\n"
         return "    xorq %rax, %rax\n    movq $2, %rdx\n"
-    if kind == "call"
+    elif kind == "call"
         return emit_call(context, expr[1], expr[2], need_value)
-    if kind == "unary" or kind == "custom_unary"
+    elif kind == "unary" or kind == "custom_unary"
         code = emit_expr(context, expr[2])
         if expr[1] == "not"
             return code + require_bool() + "    xorq $1, %rax\n"
@@ -350,7 +346,7 @@ function emit_expression(*vec, *vec, bool) as (context, expr, need_value)
         if need_value
             code += require_value()
         return code
-    if kind == "chain"
+    elif kind == "chain"
         done = label(context[0])
         code = emit_expr(context, expr[1])
         for relation in expr[2]
@@ -398,25 +394,25 @@ function emit_statement(*vec, *vec) as (context, stmt)
     kind = stmt[0]
     if kind == "function" or kind == "one_value" or kind == "object"
         return ""
-    if kind == "set"
+    elif kind == "set"
         if stmt[3] == "="
             return emit_expr(context, stmt[4]) + value_transform("storable") + write_name(context, stmt[2])
         return read_assignment_name(context, stmt[2]) + "    pushq %rdx\n    pushq %rax\n" + emit_expr(context, stmt[4]) + "    popq %r8\n    popq %r9\n" + binary_fallback(context, stmt[3][0], arithmetic(stmt[3][0], context[0])) + require_value() + value_transform("storable") + write_name(context, stmt[2])
-    if kind == "expr_stmt"
+    elif kind == "expr_stmt"
         return emit_expression(context, stmt[2], false)
-    if kind == "set_index"
+    elif kind == "set_index"
         return emit_index_assignment(context, stmt)
-    if kind == "set_field"
+    elif kind == "set_field"
         return emit_field_assignment(context, stmt)
-    if kind == "return_void"
+    elif kind == "return_void"
         if not context[2]
             return "    jmp .Lreturn\n"
         return "    xorq %rdx, %rdx\n" + return_code(context[6])
-    if kind == "return"
+    elif kind == "return"
         if not context[2]
             return emit_expr(context, stmt[2]) + value_transform("storable") + "    jmp .Lreturn\n"
         return emit_expr(context, stmt[2]) + value_transform("storable") + return_code(context[6])
-    if kind == "for"
+    elif kind == "for"
         if reserved_name(context[0], context[4], stmt[2])
             fail(stmt[1], "iteration variable is reserved by another definition: " + stmt[2])
         return emit_for(context, stmt)
@@ -557,8 +553,8 @@ function emit_descriptors(*vec, bool) as (state, windows)
     if windows
         section = ".section .rdata,\"dr\"\n"
     code = section + ".p2align 3\n"
-    lists = builtin_names()
-    handlers = c_builtins()
+    lists = builtin_groups
+    handlers = builtin_handlers
     for arity in [0 .. count(lists) - 1]
         for name in lists[arity]
             descriptor = ".Lbuiltin_descriptor_" + name
@@ -808,7 +804,8 @@ function escape_source(str) as (text)
 function assembly_string(str) as (value)
     encoded = "\""
     i = 0
-    loop i < count(value)
+    size = count(value)
+    loop i < size
         character = value[i]
         i += 1
         if character == "\\"
