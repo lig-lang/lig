@@ -31,7 +31,7 @@ function fit(*vec) as (train)
         for sample in train
             features = sample[0]
             label = sample[1]
-            probabilities = softmax(matvec(weights, features))
+            probabilities = softmax( & matvec(weights, features))
             for k in [0 .. 2]
                 residual = probabilities[k]
                 if k == label
@@ -85,7 +85,7 @@ loss = 0.0
 confusion = & [[0, 0, 0], [0, 0, 0], [0, 0, 0]]
 for sample in test
     label = sample[1]
-    scores = matvec(weights, sample[0])
+    scores = & matvec(weights, sample[0])
     prediction = argmax(scores)
     loss += crossentropy(scores, label)
     confusion[label][prediction] += 1
