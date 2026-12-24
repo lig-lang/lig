@@ -132,6 +132,10 @@ python3 audit/run.py rust/target/debug/lig audit/cases.json
 | [break takes no value](samples/control-flow/break-value.lig) | Error |
 | [parent constructor is not a value](samples/objects/super-constructor-stored.lig) | Error |
 | [stored super cannot construct later](samples/objects/super-stored.lig) | Error |
+| [invalid word in brackets reports its own line](samples/syntax/continued-invalid-word.lig) | Error |
+| [unclosed string in brackets reports its own line](samples/syntax/continued-unclosed-string.lig) | Error |
+| [invalid expression in brackets reports the first line](samples/syntax/continued-invalid-expression.lig) | Error |
+| [constructor search continues to ancestors by arguments](samples/objects/super-constructor-ancestor.lig) | 正常終了 |
 
 ## CPython との速度比較
 

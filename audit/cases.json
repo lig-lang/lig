@@ -1188,5 +1188,35 @@
     "fixtures": [],
     "status": 1,
     "errorPattern": "(?m)^Error: unknown (object )?member"
+  },
+  {
+    "name": "invalid word in brackets reports its own line",
+    "out": "",
+    "source": "syntax/continued-invalid-word.lig",
+    "fixtures": [],
+    "status": 1,
+    "diagnostic": "(line 2)"
+  },
+  {
+    "name": "unclosed string in brackets reports its own line",
+    "out": "",
+    "source": "syntax/continued-unclosed-string.lig",
+    "fixtures": [],
+    "status": 1,
+    "diagnostic": "(line 3)"
+  },
+  {
+    "name": "invalid expression in brackets reports the first line",
+    "out": "",
+    "source": "syntax/continued-invalid-expression.lig",
+    "fixtures": [],
+    "status": 1,
+    "diagnostic": "(line 1)"
+  },
+  {
+    "name": "constructor search continues to ancestors by arguments",
+    "out": "Base\nMid\nBase\n",
+    "source": "objects/super-constructor-ancestor.lig",
+    "fixtures": []
   }
 ]
