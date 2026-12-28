@@ -80,7 +80,11 @@ function read_name(*vec, str) as (context, name)
         code += loadpair(localpos(local, 0), localpos(local, 1))
         code += "    testq %rdx, %rdx\n    jne " + loaded + "\n"
     if count(context[5]) > 0
-        code += set_location(context) + "    movq " + context[5][1] + ", %rdi\n"
+        location = set_location(context)
+        if local >= 0 and location != ""
+            // A local value skips this code, so the location is not known after it.
+            state[7] = 0
+        code += location + "    movq " + context[5][1] + ", %rdi\n"
         code += owner_register(context, "%rsi")
         code += "    leaq " + constant_text(state, escape_source(name)) + "(%rip), %rdx\n    call lig_native_implicit\n"
         code += "    testq %rdx, %rdx\n    jne " + loaded + "\n"

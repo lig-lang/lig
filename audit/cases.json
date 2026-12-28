@@ -1007,6 +1007,27 @@
     "errorPattern": "(?m)^Error: .*uninitialized\\n\\(line 10\\) "
   },
   {
+    "name": "operator after a method parameter reports its own line",
+    "source": "syntax/continued-parameter.lig",
+    "status": 1,
+    "out": "",
+    "errorPattern": "(?m)^Error: .*zero.*\\n\\(line 5\\) "
+  },
+  {
+    "name": "comparison in brackets reports the operator",
+    "source": "syntax/continued-comparison.lig",
+    "status": 1,
+    "out": "",
+    "errorPattern": "(?m)^Error: .*\\n\\(line 3\\) "
+  },
+  {
+    "name": "duplicate key in brackets reports the key",
+    "source": "syntax/continued-duplicate-key.lig",
+    "status": 1,
+    "out": "",
+    "errorPattern": "(?m)^Error: duplicate key.*\\n\\(line 3\\) "
+  },
+  {
     "name": "constructor search continues to ancestors by arguments",
     "source": "objects/super-constructor-ancestor.lig",
     "out": "Base\nMid\nBase\n"

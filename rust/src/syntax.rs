@@ -602,7 +602,7 @@ impl<'a> Cursor<'a> {
         let mut types = Vec::new();
         if self.eat(")") { return Ok(types); }
         loop {
-            let kind = self.peek().ok_or_else(|| self.expected("a parameter type"))?.to_string();
+            let kind = self.peek().ok_or_else(|| self.error("expected a parameter type".into()))?.to_string();
             if !is_type(&kind) { return Err(self.error(format!("unsupported parameter type {kind}"))); }
             self.pos += 1;
             types.push(kind);

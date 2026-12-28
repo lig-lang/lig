@@ -68,12 +68,13 @@ impl Names {
     }
 
     fn expression(&mut self, expr: &mut Expr) {
-        // A mark is needed only where the line differs from the one around it.
+        // A mark is needed only where the line differs from the one around it. An entry or a
+        // comparison keeps its mark when the value has another, which would be taken for it.
         if let Expr::At(line, inner) = expr {
             let outer = std::mem::replace(&mut self.line, *line);
             self.expression(inner);
             self.line = outer;
-            if *line == outer { *expr = std::mem::replace(inner, Expr::Bool(false)); }
+            if *line == outer && !matches!(**inner, Expr::At(..)) { *expr = std::mem::replace(inner, Expr::Bool(false)); }
             return;
         }
         match expr {

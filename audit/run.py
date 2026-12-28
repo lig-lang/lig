@@ -39,7 +39,8 @@ def sample_files(case):
 unused = {path for path in samples.rglob("*") if path.is_file()} - {path for case in cases for path, _ in sample_files(case)}
 if unused:
     parser.error("samples without a case: " + ", ".join(sorted(str(path.relative_to(samples)) for path in unused)))
-vague = [case["name"] for case in cases if case.get("status") and not any(case.get(key) for key in ("diagnostic", "errorPattern", "stderr"))]
+vague = [case["name"] for case in cases if case.get("status")
+         and not (case.get("diagnostic") or case.get("errorPattern") or "stderr" in case)]
 if vague:
     parser.error("cases that fail without an expected error: " + ", ".join(vague))
 
