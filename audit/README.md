@@ -39,7 +39,9 @@ python3 audit/run.py rust/target/debug/lig audit/cases.json
 | `errorPattern` | 標準エラー出力に一致する正規表現。行番号まで確かめるときに使う |
 | `stderr` | 標準エラー出力の全体 |
 
-ケースのないサンプルがあると、ランナーは実行前に Error にする。
+`status` が 0 以外のケースには、`diagnostic`、`errorPattern`、`stderr` のどれかを書く。関係のない失敗を合格にしないためである。
+
+ケースのないサンプルや、期待する Error を書いていないケースがあると、ランナーは実行前に Error にする。
 
 ## CPython との速度比較
 

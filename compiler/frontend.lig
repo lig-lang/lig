@@ -319,20 +319,20 @@ function sourcelines(str) as (source)
             previous = ""
             // A line break inside ( ) or [ ] is a space, so those rows join the line that opened them.
             if count(open) == 0
-                // The last element lists the line of each minimum_magnitude token.
+                // The last element lists the line of each token once the statement has several lines.
                 rows = & append(rows, & [number, indent, tokens, else_tail, & []])
             else
                 if statement_keyword(tokens[0])
                     fail(open[count(open) - 1][1], "unclosed \"" + open[count(open) - 1][0] + "\"")
                 row = rows[count(rows) - 1]
                 previous = row[2][count(row[2]) - 1]
+                if count(row[4]) == 0
+                    row[4] = repeated(row[0], count(row[2]))
                 row[2] = & [row[2]..., tokens...]
+                row[4] = & [row[4]..., repeated(number, count(tokens))...]
             for token in tokens
-                if minimum_magnitude(token)
-                    if previous != "-"
-                        fail(number, "integer out of range")
-                    row = rows[count(rows) - 1]
-                    row[4] = & append(row[4], number)
+                if minimum_magnitude(token) and previous != "-"
+                    fail(number, "integer out of range")
                 previous = token
             open = closed_brackets(open, tokens, number)
     if count(open) > 0
@@ -340,6 +340,12 @@ function sourcelines(str) as (source)
     if comment[0] != 0
         fail(comment[0], "unfinished block comment")
     return rows
+
+function repeated(num, num) as (value, size)
+    values = & []
+    for i in [1 .. size]
+        values = & append(values, value)
+    return values
 
 // These words cannot continue an expression. Seeing one at the start of a row
 // means that an earlier bracket was left open.
@@ -349,6 +355,26 @@ function statement_keyword(str) as (token)
             return true
     return false
 
+// A cursor holds the tokens, the position, the statement line, the operators and the token lines.
+function token_line(*vec, num) as (cursor, position)
+    lines = cursor[4]
+    if count(lines) == 0
+        return cursor[2]
+    if position >= count(lines)
+        return lines[count(lines) - 1]
+    return lines[position]
+
+// Marks the line of an expression, an entry or a comparison. A statement of one line needs no marks.
+function at_token(*vec, num, *vec) as (cursor, position, expr)
+    if count(cursor[4]) == 0
+        return expr
+    return & ["at", token_line(cursor, position), expr]
+
+export function without_line(*vec) as (expr)
+    if expr[0] == "at"
+        return expr[2]
+    return expr
+
 function peek(*vec) as (cursor)
     if cursor[1] >= count(cursor[0])
         return ""
@@ -357,7 +383,7 @@ function peek(*vec) as (cursor)
 function take(*vec) as (cursor)
     token = peek(cursor)
     if token == ""
-        fail(cursor[2], "unexpected end of line")
+        fail(token_line(cursor, cursor[1]), "unexpected end of line")
     cursor[1] += 1
     return token
 
@@ -380,8 +406,8 @@ function spacing_hint(str) as (text)
 
 function expected(*vec, str) as (cursor, what)
     if peek(cursor) == ""
-        fail(cursor[2], "expected " + what)
-    fail(cursor[2], "expected " + what + ", found " + token_name(peek(cursor)))
+        fail(token_line(cursor, cursor[1]), "expected " + what)
+    fail(token_line(cursor, cursor[1]), "expected " + what + ", found " + token_name(peek(cursor)))
 
 function token_name(str) as (token)
     if startswith(token, "\u{0}")
@@ -393,7 +419,7 @@ function token_name(str) as (token)
 // An assignment cannot appear inside a condition or parentheses.
 function no_assignment(*vec) as (cursor)
     if peek(cursor) == "="
-        fail(cursor[2], "unexpected \"=\"; use \"==\" to compare")
+        fail(token_line(cursor, cursor[1]), "unexpected \"=\"; use \"==\" to compare")
 
 function condition_expression(*vec) as (cursor)
     condition = expression(cursor, 1)
@@ -414,7 +440,7 @@ function name_token(*vec) as (cursor)
 
 function done(*vec) as (cursor)
     if peek(cursor) != ""
-        fail(cursor[2], "unexpected " + token_name(peek(cursor)))
+        fail(token_line(cursor, cursor[1]), "unexpected " + token_name(peek(cursor)))
 
 export function operator_style(*vec, str) as (operators, name)
     for entry in operators
@@ -447,17 +473,10 @@ function real_token(str) as (token)
         return false
     return contains(token, ".") or contains(token, "e") or contains(token, "E")
 
-function minimum_line(*vec) as (cursor)
-    // The token was just taken. Its line has the same position as the token among its kind.
-    found = -1
-    for token in cursor[0][0 .. cursor[1] - 1]
-        if minimum_magnitude(token)
-            found += 1
-    return cursor[4][found]
-
 function primary(*vec) as (cursor)
     if peek(cursor) == ""
         expected(cursor, "an expression")
+    start = cursor[1]
     token = take(cursor)
     if startswith(token, "\u{0}")
         if token == "\u{0}"
@@ -473,9 +492,9 @@ function primary(*vec) as (cursor)
     if token == "["
         return vector_expression(read_entries(cursor, "]"))
     if token == "&"
-        return & ["address", atom(cursor)]
+        return at_token(cursor, start, & ["address", atom(cursor)])
     if token == "not"
-        return & ["unary", token, expression(cursor, 3)]
+        return at_token(cursor, start, & ["unary", token, expression(cursor, 3)])
     if token == "-" or token == "+"
         following = peek(cursor)
         if token == "-" and minimum_magnitude(following)
@@ -483,19 +502,19 @@ function primary(*vec) as (cursor)
             if cursor[1] + 1 >= count(cursor[0]) or cursor[0][cursor[1] + 1] != "^"
                 take(cursor)
                 return & ["int", tostr(tonum(number))]
-        return & ["unary", token, expression(cursor, 7)]
+        return at_token(cursor, start, & ["unary", token, expression(cursor, 7)])
     if operator_style(cursor[3], token) == "prefix"
-        return & ["custom_unary", token, expression(cursor, 7)]
+        return at_token(cursor, start, & ["custom_unary", token, expression(cursor, 7)])
     if number_token(token)
         if not cantonum(token)
-            fail(minimum_line(cursor), "integer out of range")
+            fail(token_line(cursor, start), "integer out of range")
         if real_token(token)
             return & ["real", token]
         return & ["int", tostr(tonum(token))]
     if not identifier(token) or operator_style(cursor[3], token) != "" or precedence(token, cursor[3]) > 0
         cursor[1] -= 1
         expected(cursor, "an expression")
-    return & ["name", token]
+    return at_token(cursor, start, & ["name", token])
 
 function read_entries(*vec, str) as (cursor, closing)
     entries = & []
@@ -503,18 +522,19 @@ function read_entries(*vec, str) as (cursor, closing)
         take(cursor)
         return entries
     loop true
+        start = cursor[1]
         value = expression(cursor, 1)
         if peek(cursor) == ".."
             take(cursor)
-            entries = & append(entries, & ["range", value, expression(cursor, 1)])
+            entries = & append(entries, at_token(cursor, start, & ["range", value, expression(cursor, 1)]))
         else
             if peek(cursor) == "..."
                 take(cursor)
-                entries = & append(entries, & ["spread", value])
+                entries = & append(entries, at_token(cursor, start, & ["spread", value]))
             else
                 if peek(cursor) == ":"
                     take(cursor)
-                    entries = & append(entries, & ["key", value, expression(cursor, 1)])
+                    entries = & append(entries, at_token(cursor, start, & ["key", value, expression(cursor, 1)]))
                 else
                     entries = & append(entries, & ["item", value])
         if peek(cursor) == closing
@@ -533,11 +553,13 @@ function vector_expression(*vec) as (entries)
 function atom(*vec) as (cursor)
     value = primary(cursor)
     loop peek(cursor) == "[" or peek(cursor) == "(" or peek(cursor) == "." or operator_style(cursor[3], peek(cursor)) == "postfix"
+        start = cursor[1]
         opening = take(cursor)
         if opening == "("
             value = & ["call", value, read_entries(cursor, ")")]
         else
             if opening == "."
+                start = cursor[1]
                 value = & ["field", value, name_token(cursor)]
             else
                 if opening == "["
@@ -552,6 +574,7 @@ function atom(*vec) as (cursor)
                         value = & ["get", value, index]
                 else
                     value = & ["custom_unary", opening, value]
+        value = at_token(cursor, start, value)
     return value
 
 function expression(*vec, num) as (cursor, minimum)
@@ -559,19 +582,21 @@ function expression(*vec, num) as (cursor, minimum)
     symbol = peek(cursor)
     power = precedence(symbol, cursor[3])
     loop power >= minimum
+        start = cursor[1]
         take(cursor)
         next_power = power + 1
         if symbol == "^"
             next_power = power
         right = expression(cursor, next_power)
         if power == 3
-            chain = & [[symbol, right]]
+            chain = & [[symbol, right, token_line(cursor, start)]]
             loop precedence(peek(cursor), cursor[3]) == 3
+                start = cursor[1]
                 relation = take(cursor)
-                chain = & append(chain, & [relation, expression(cursor, 4)])
+                chain = & append(chain, & [relation, expression(cursor, 4), token_line(cursor, start)])
             left = & ["chain", left, chain]
         else
-            left = & ["binary", symbol, left, right]
+            left = at_token(cursor, start, & ["binary", symbol, left, right])
         symbol = peek(cursor)
         power = precedence(symbol, cursor[3])
     return left
@@ -620,7 +645,7 @@ function parameter_type(*vec) as (cursor)
         class_name = name[1 .. count(name) - 1]
         if class_name != "obj" and class_name != "inst" and not startswith(class_name, "*") and identifier(class_name)
             return name
-    fail(cursor[2], "unsupported parameter type " + name)
+    fail(token_line(cursor, cursor[1] - 1), "unsupported parameter type " + name)
 
 function nested(*vec, num) as (parser, parent)
     if parser[1] >= count(parser[0])
@@ -647,7 +672,7 @@ function operator_header(*vec, str) as (cursor, keyword)
         style = "postfix"
     name = take(cursor)
     if not operator_name(name)
-        fail(cursor[2], "expected an operator name")
+        fail(token_line(cursor, cursor[1] - 1), "expected an operator name")
     if peek(cursor) == "("
         types_after = type_list(cursor)
         if count(types_after) != 1
@@ -682,7 +707,7 @@ function object_definition(*vec, *vec, num, bool) as (cursor, parser, indent, ex
     loop parser[1] < count(parser[0])
         member = parser[0][parser[1]]
         parser[1] += 1
-        reader = & [member[2], 0, member[0], cursor[3]]
+        reader = & [member[2], 0, member[0], cursor[3], member[4]]
         first = peek(reader)
         if first == "}"
             take(reader)
@@ -812,9 +837,11 @@ function statement(*vec, num, *vec) as (cursor, indent, parser)
         done(cursor)
         return & ["set", row, first, op, value, exported]
     cursor[1] = 0
-    target = expression(cursor, 1)
+    expr = expression(cursor, 1)
+    target = without_line(expr)
     if target[0] == "call" and peek(cursor) == "="
-        if indent != 0 or exported or target[1][0] != "name"
+        name = without_line(target[1])
+        if indent != 0 or exported or name[0] != "name"
             fail(row, "one-value definition requires a function name at file scope")
         take(cursor)
         result = expression(cursor, 1)
@@ -824,7 +851,7 @@ function statement(*vec, num, *vec) as (cursor, indent, parser)
                 fail(row, "one-value definitions take positional literals")
             check_literal(entry[1], row)
         check_literal(result, row)
-        return & ["one_value", row, target[1][1], target[2], result]
+        return & ["one_value", row, name[1], target[2], result]
     if target[0] == "field" and (peek(cursor) == "=" or peek(cursor) == "+=" or peek(cursor) == "-=" or peek(cursor) == "*=" or peek(cursor) == "/=")
         op = take(cursor)
         value = expression(cursor, 1)
@@ -836,10 +863,13 @@ function statement(*vec, num, *vec) as (cursor, indent, parser)
         done(cursor)
         return & ["set_index", row, target[1], target[2], op, value]
     done(cursor)
-    return & ["expr_stmt", row, target]
+    return & ["expr_stmt", row, expr]
 
 function check_literal(*vec, num) as (expr, row)
     kind = expr[0]
+    if kind == "at"
+        check_literal(expr[2], expr[1])
+        return
     if kind == "int" or kind == "real" or kind == "str" or kind == "bool"
         return
     if kind == "address"
@@ -853,7 +883,8 @@ function check_literal(*vec, num) as (expr, row)
             check_literal(item, row)
         return
     if kind == "general_vec"
-        for entry in expr[1]
+        for marked in expr[1]
+            entry = without_line(marked)
             if entry[0] == "key"
                 check_literal(entry[1], row)
                 check_literal(entry[2], row)
@@ -865,6 +896,9 @@ function check_literal(*vec, num) as (expr, row)
     fail(row, "one-value definitions require literals")
 
 function check_numeric_literal(*vec, num) as (expr, row)
+    if expr[0] == "at"
+        check_numeric_literal(expr[2], expr[1])
+        return
     if expr[0] == "int" or expr[0] == "real"
         return
     if expr[0] == "unary" and (expr[1] == "+" or expr[1] == "-")

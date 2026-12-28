@@ -5,6 +5,7 @@ import os
 import pathlib
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -38,6 +39,25 @@ def sample_files(case):
 unused = {path for path in samples.rglob("*") if path.is_file()} - {path for case in cases for path, _ in sample_files(case)}
 if unused:
     parser.error("samples without a case: " + ", ".join(sorted(str(path.relative_to(samples)) for path in unused)))
+vague = [case["name"] for case in cases if case.get("status") and not any(case.get(key) for key in ("diagnostic", "errorPattern", "stderr"))]
+if vague:
+    parser.error("cases that fail without an expected error: " + ", ".join(vague))
+
+
+def execute(command, root, timeout, stdin=b""):
+    """Run a command. A timeout also stops the processes that the command started."""
+    process = subprocess.Popen(command, cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                               start_new_session=os.name != "nt")
+    try:
+        out, stderr = process.communicate(stdin, timeout)
+    except subprocess.TimeoutExpired:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)], capture_output=True)
+        else:
+            os.killpg(process.pid, signal.SIGKILL)
+        process.communicate()
+        raise
+    return subprocess.CompletedProcess(command, process.returncode, out, stderr)
 
 
 def run(case):
@@ -51,19 +71,13 @@ def run(case):
             build_failure = False
             if options.native:
                 executable = root / ("program.exe" if os.name == "nt" else "program")
-                result = subprocess.run(
-                    [*build_command, "--native", str(binary), str(root / "main.lig"), str(executable)],
-                    cwd=root, capture_output=True, timeout=30
-                )
+                result = execute([*build_command, "--native", str(binary), str(root / "main.lig"), str(executable)], root, 30)
                 build_failure = result.returncode != 0
                 command = None if build_failure else [str(executable)]
             else:
                 command = [str(binary), str(root / "main.lig")]
             if command is not None:
-                result = subprocess.run(
-                    [*command, *case.get("args", [])],
-                    input=case.get("stdin", "").encode(), cwd=root, capture_output=True, timeout=5
-                )
+                result = execute([*command, *case.get("args", [])], root, 5, case.get("stdin", "").encode())
         except subprocess.TimeoutExpired:
             return False, [f"FAIL {case['name']}: timeout"]
     out, stderr = result.stdout.decode(), result.stderr.decode()
