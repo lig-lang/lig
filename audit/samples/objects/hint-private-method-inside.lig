@@ -1,0 +1,31 @@
+object Animal {
+    num age
+}
+object Dog from Animal {
+    num size
+}
+object A {
+    public:
+    function m(num) as (n)
+        print("A num")
+    function m(*Dog) as (dog)
+        print("A dog")
+    function m(str) as (s)
+        print("A str")
+}
+object B from A {
+    @override
+    function m(num) as (n)
+        print("B num")
+    function m(*Animal) as (animal)
+        print("B animal")
+    public:
+    function inside()
+        m(1)
+        super.m(1)
+        m(true)
+}
+b = & B()
+b.inside()
+b.m("a")
+b.m(true)

@@ -106,7 +106,13 @@ function read_name(*vec, str) as (context, name)
             return code + class_value(class_symbol(dependency, imported_class)) + loaded + ":\n"
     if builtin_arity(name) >= 0
         return code + callable_value(".Lbuiltin_descriptor_" + name) + loaded + ":\n"
-    return code + "    jmp .Lundefined\n" + loaded + ":\n"
+    return code + undefined_name(state, name) + loaded + ":\n"
+
+function undefined_name(*vec, str) as (state, name)
+    // One string serves every use of a name.
+    if not haskey(state[6], name)
+        state[6][name] = constant_text(state, escape_source(name))
+    return "    leaq " + state[6][name] + "(%rip), %rdi\n    jmp .Lundefined\n"
 
 function write_name(*vec, str) as (context, name)
     if count(context[5]) == 0
@@ -157,7 +163,8 @@ function arithmetic(str, *vec) as (op, state)
 
 function compare(str) as (op)
     suffix = "e"
-    ordered = "1"
+    // The runtime orders values for any number but 0. An error message names the operator.
+    ordered = tostr(indexof( & ["", "<", "<=", ">", ">="], op))
     if op == "==" or op == "!="
         ordered = "0"
     if op == "!="
@@ -243,9 +250,10 @@ function operator_descriptor(*vec, str) as (context, name)
             return group_symbol(dependency, slot, true)
     return ""
 
-function custom_operator(str, num) as (descriptor, arity)
+function custom_operator(*vec, str, num) as (context, op, arity)
+    descriptor = operator_descriptor(context, op)
     if descriptor == ""
-        return "    jmp .Lundefined\n"
+        return undefined_name(context[0], op)
     code = ""
     if arity == 1
         code = "    movq %rax, %r8\n    movq %rdx, %r9\n"
@@ -269,23 +277,23 @@ function binary_fallback(*vec, str, str) as (context, op, standard)
         code += "    cmpq $" + right_tag + ", %rdx\n    je " + builtin + "\n"
     code += "    jmp " + fallback + "\n" + check_right + ":\n"
     code += "    cmpq $1, %rdx\n    je " + builtin + "\n    cmpq $5, %rdx\n    je " + builtin + "\n"
-    return code + fallback + ":\n" + custom_operator(descriptor, 2) + "    jmp " + done + "\n" + builtin + ":\n" + standard + done + ":\n"
+    return code + fallback + ":\n" + custom_operator(context, op, 2) + "    jmp " + done + "\n" + builtin + ":\n" + standard + done + ":\n"
 
 function relation_code(*vec, str) as (context, op)
     if op == "==" or op == "!=" or op == "<" or op == "<=" or op == ">" or op == ">="
         return binary_fallback(context, op, compare(op))
-    return custom_operator(operator_descriptor(context, op), 2)
+    return custom_operator(context, op, 2)
 
 function unary_code(*vec, str) as (context, op)
     descriptor = operator_descriptor(context, op)
     if op != "+" and op != "-"
-        return custom_operator(descriptor, 1)
+        return custom_operator(context, op, 1)
     code = "    movl $'" + op + "', %ecx\n    call .Lnumeric_unary\n"
     if descriptor == ""
         return code
     numeric = label(context[0])
     done = label(context[0])
-    return "    cmpq $1, %rdx\n    je " + numeric + "\n    cmpq $5, %rdx\n    je " + numeric + "\n" + custom_operator(descriptor, 1) + "    jmp " + done + "\n" + numeric + ":\n" + code + done + ":\n"
+    return "    cmpq $1, %rdx\n    je " + numeric + "\n    cmpq $5, %rdx\n    je " + numeric + "\n" + custom_operator(context, op, 1) + "    jmp " + done + "\n" + numeric + ":\n" + code + done + ":\n"
 
 function emit_vector_entry(*vec, *vec, bool) as (context, entry, literal)
     kind = entry[0]
@@ -378,7 +386,7 @@ function emit_expression(*vec, *vec, bool) as (context, expr, need_value)
     if op == "+" or op == "-" or op == "*" or op == "/" or op == "%" or op == "^"
         code += binary_fallback(context, op, arithmetic(op, context[0]))
     else
-        code += custom_operator(operator_descriptor(context, op), 2)
+        code += custom_operator(context, op, 2)
     if need_value
         code += require_value()
     return code
@@ -747,7 +755,7 @@ function compile_program(*vec, str, bool) as (modules, destination, windows)
         diagnostic_paths = & append(diagnostic_paths, escape_source(diagnostic_path(module[0], entry_directory)))
         globals = & append(globals, bindings(module[1], & [], false))
         functions = & append(functions, functions_in(module[1]))
-    state = & [globals, functions, 0, & [], modules, & []]
+    state = & [globals, functions, 0, & [], modules, & [], & []]
     code = ".set LIG_WINDOWS, " + flag(windows) + "\n.text\n.globl lig_native_main\nlig_native_main:\n" + prologue(0)
     code += "    movl %edi, %edi\n    subq $1, %rdi\n    movq %rdi, .Largument_count(%rip)\n"
     code += "    addq $8, %rsi\n    movq %rsi, .Largument_list(%rip)\n"

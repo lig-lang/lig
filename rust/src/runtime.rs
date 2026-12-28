@@ -485,16 +485,18 @@ impl Vm {
     fn parameter_rank(&self, module: ModuleId, kind: &str, value: &Value) -> Option<usize> {
         if let Some(name) = syntax::object_type(kind) {
             let Value::Obj(instance) = value else { return None; };
-            let expected = self.resolve_class(module, name)?;
-            let mut class = instance.class;
-            let mut distance = 0;
-            loop {
-                if class == expected { return Some(distance); }
-                class = self.parent(class).ok().flatten()?;
-                distance += 1;
-            }
+            return self.inheritance_distance(instance.class, self.resolve_class(module, name)?);
         }
         (kind == value.kind()).then_some(0)
+    }
+
+    fn inheritance_distance(&self, mut class: ClassId, ancestor: ClassId) -> Option<usize> {
+        let mut distance = 0;
+        while class != ancestor {
+            class = self.parent(class).ok().flatten()?;
+            distance += 1;
+        }
+        Some(distance)
     }
 
     fn same_signature(&self, left_module: ModuleId, left: &Function, right_module: ModuleId, right: &Function) -> bool {
@@ -672,18 +674,13 @@ impl Vm {
             if let Some(value) = self.lookup_local(dep, name, true) { return Ok(value); }
         }
         if name.builtin { return Ok(Value::Call(Callable::Builtin(text.clone()))); }
-        Err(format!("{text:?} is not defined"))
+        Err(format!("{text:?} is not defined{}", syntax::spacing_hint(text, true)))
     }
 
     fn has_method(&self, frame: &Frame, mut class: ClassId, name: &str) -> Result<bool> {
         loop {
-            let definition = self.class(class);
-            if definition.methods.iter().any(|m| {
-                m.name == name && m.name != definition.name && !m.name.starts_with('~')
-                    && (m.public || frame.receiver.as_ref().is_some_and(|(_, owner)| *owner == class))
-            }) {
-                return Ok(true);
-            }
+            let private = frame.receiver.as_ref().is_some_and(|(_, owner)| *owner == class);
+            if self.class(class).methods_named(name).any(|m| m.public || private) { return Ok(true); }
             let Some(parent) = self.parent(class)? else { return Ok(false); };
             class = parent;
         }
@@ -691,10 +688,7 @@ impl Vm {
 
     fn find_method(&self, mut class: ClassId, name: &str, args: &Entries) -> Result<Option<(ClassId, Rc<Function>, Vec<Value>)>> {
         loop {
-            let definition = self.class(class);
-            let methods = definition.methods.iter()
-                .filter(|f| f.name == name && f.name != definition.name && !f.name.starts_with('~'));
-            if let Some((f, values)) = self.select(class.0, methods, args)? {
+            if let Some((f, values)) = self.select(class.0, self.class(class).methods_named(name), args)? {
                 return Ok(Some((class, f, values)));
             }
             let Some(parent) = self.parent(class)? else { return Ok(None); };
@@ -991,19 +985,47 @@ impl Vm {
 
     fn custom(&mut self, frame: &Frame, name: &str, slot: Option<usize>, args: Vec<Value>) -> Result<Value> {
         let module = frame.module;
+        let entries: Entries = args.into_iter().map(|value| (None, value)).collect();
+        let mut defined = Vec::new();
         if let Some(slot) = slot {
             let sources = std::iter::once((module, false))
                 .chain(self.modules[module].imported_from(slot).map(|dep| (dep, true)));
-            let entries = args.into_iter().map(|value| (None, value)).collect();
             for (source, exported_only) in sources {
                 let functions = self.modules[source].overloads(slot).iter()
                     .filter(|(_, export)| !exported_only || *export).map(|(f, _)| f);
-                if let Some((f, values)) = self.select(source, functions, &entries)? {
+                if let Some((f, values)) = self.select(source, functions.clone(), &entries)? {
                     return self.invoke(source, f, values, None);
                 }
+                defined.extend(functions.map(|f| signature("", f)));
             }
         }
-        Err(format!("no matching definition for {name}"))
+        Err(self.operand_error(name, &entries, &defined))
+    }
+
+    fn describe(&self, value: &Value) -> String {
+        match value {
+            Value::Obj(instance) => format!("*{}", self.class(instance.class).name),
+            Value::RawObj(instance) => self.class(instance.class).name.clone(),
+            Value::RawVec(_) => "vec".into(),
+            _ => value.kind().into(),
+        }
+    }
+
+    fn operand_error(&self, name: &str, operands: &Entries, defined: &[String]) -> String {
+        let kinds = operands.iter().map(|(_, value)| self.describe(value)).collect::<Vec<_>>();
+        let mut reason = format!("{name:?} does not accept {}", kinds.join(" and "));
+        if name == "+" && (kinds == ["str", "num"] || kinds == ["num", "str"]) {
+            reason.push_str("; use tostr to convert the num to str");
+        }
+        reason + &definitions(defined)
+    }
+
+    fn call_error(&self, kind: &str, name: &str, args: &Entries, defined: &[String]) -> String {
+        let args = args.iter().map(|(key, value)| {
+            let value = self.describe(value);
+            key.as_ref().map_or(value.clone(), |key| format!("{key:?}: {value}"))
+        }).collect::<Vec<_>>().join(", ");
+        format!("no matching {kind} {name}({args}){}", definitions(defined))
     }
 
     fn binary(&mut self, frame: &Frame, name: &str, slot: Option<usize>, left: Value, right: Value) -> Result<Value> {
@@ -1063,10 +1085,11 @@ impl Vm {
             Callable::Function(module, slot, exported_only) => {
                 let imported = if exported_only { None } else { self.modules[module].imported_from(slot) };
                 let sources = std::iter::once((module, exported_only)).chain(imported.map(|dep| (dep, true)));
+                let mut defined = Vec::new();
                 for (source, exported_only) in sources {
                     let functions = self.modules[source].overloads(slot).iter()
                         .filter(|(_, export)| !exported_only || *export).map(|(f, _)| f);
-                    if let Some((f, values)) = self.select(source, functions, &args)? {
+                    if let Some((f, values)) = self.select(source, functions.clone(), &args)? {
                         if !named {
                             if let Some(value) = self.modules[source].special.get(&slot)
                                 .and_then(|defs| defs.iter().find(|(key, _)| same_args(key, &values)).map(|(_, v)| v.clone())) {
@@ -1075,8 +1098,9 @@ impl Vm {
                         }
                         return self.invoke(source, f, values, None);
                     }
+                    defined.extend(functions.map(|f| signature(&f.name, f)));
                 }
-                Err(format!("no matching function {}", self.names.text(slot)))
+                Err(self.call_error("function", self.names.text(slot), &args, &defined))
             }
             Callable::Class(class) => {
                 let constructor = self.constructor(class, &args)?;
@@ -1093,7 +1117,11 @@ impl Vm {
                 Ok(Value::Void)
             }
             Callable::Method(instance, start, name) => {
-                let (owner, f, values) = self.find_method(start, &name, &args)?.ok_or_else(|| format!("no matching method {name}"))?;
+                let (owner, f, values) = self.find_method(start, &name, &args)?.ok_or_else(|| {
+                    let caller = frame.receiver.as_ref().map(|(_, caller)| *caller);
+                    let defined = self.callable_methods(start, &name, caller);
+                    self.call_error("method", &name, &args, &defined)
+                })?;
                 if !f.public && !frame.receiver.as_ref().is_some_and(|(_, caller)| *caller == owner) {
                     return Err(format!("method {name} is private"));
                 }
@@ -1109,15 +1137,53 @@ impl Vm {
         let mut has_constructor = false;
         while let Some(owner) = id {
             let definition = self.class(owner);
-            let mut methods = definition.methods.iter().filter(|f| f.name == definition.name).peekable();
+            let mut methods = definition.constructors().peekable();
             has_constructor |= methods.peek().is_some();
             if let Some((f, values)) = self.select(owner.0, methods, args)? {
                 return Ok(Some((owner, f, values)));
             }
             id = self.parent(owner)?;
         }
-        if has_constructor || !args.is_empty() { return Err("no matching constructor".into()); }
+        if has_constructor || !args.is_empty() {
+            let defined = self.ancestry(class).flat_map(|(_, class)| class.constructors())
+                .map(|f| signature(&f.name, f)).collect::<Vec<_>>();
+            return Err(self.call_error("constructor", &self.class(class).name, args, &defined));
+        }
         Ok(None)
+    }
+
+    fn ancestry(&self, class: ClassId) -> impl Iterator<Item = (ClassId, &Class)> {
+        std::iter::successors(Some(class), |id| self.parent(*id).ok().flatten()).map(|id| (id, self.class(id)))
+    }
+
+    // Lists the methods that this caller can use, for an error message.
+    // A call selects the nearest class that accepts the arguments before it checks access,
+    // so an inaccessible method also hides the ancestors' methods whose arguments it accepts.
+    fn callable_methods(&self, class: ClassId, name: &str, caller: Option<ClassId>) -> Vec<String> {
+        let mut defined = Vec::new();
+        let mut inaccessible: Vec<(ModuleId, &Function)> = Vec::new();
+        for (owner, class) in self.ancestry(class) {
+            let (usable, private): (Vec<_>, Vec<_>) = class.methods_named(name).partition(|f| f.public || caller == Some(owner));
+            defined.extend(usable.into_iter()
+                .filter(|f| !inaccessible.iter().any(|(module, other)| self.accepts_all(*module, other, owner.0, f)))
+                .map(|f| signature(&f.name, f)));
+            inaccessible.extend(private.into_iter().map(|f| (owner.0, &**f)));
+        }
+        defined
+    }
+
+    // Tells whether a function accepts all the positional arguments that another one accepts.
+    fn accepts_all(&self, module: ModuleId, function: &Function, other_module: ModuleId, other: &Function) -> bool {
+        function.types.len() == other.types.len() && function.types.iter().zip(&other.types).all(|(kind, narrower)| {
+            match (syntax::object_type(kind), syntax::object_type(narrower)) {
+                (Some(kind), Some(narrower)) => match (self.resolve_class(module, kind), self.resolve_class(other_module, narrower)) {
+                    (Some(expected), Some(class)) => self.inheritance_distance(class, expected).is_some(),
+                    _ => false,
+                },
+                (None, None) => kind == narrower,
+                _ => false,
+            }
+        })
     }
 
     fn invoke(&mut self, module: ModuleId, function: Rc<Function>, args: Vec<Value>, receiver: Option<(Handle<Instance>, ClassId)>) -> Result<Value> {
@@ -1343,6 +1409,19 @@ fn number_cmp(a: &Value, b: &Value) -> Ordering {
         (Value::Real(a), Value::Real(b)) => a.partial_cmp(b).unwrap(),
         _ => unreachable!(),
     }
+}
+
+fn signature(name: &str, function: &Function) -> String {
+    format!("{name}({})", function.types.join(", "))
+}
+
+fn definitions(defined: &[String]) -> String {
+    // An override or a local definition can repeat an earlier signature.
+    let mut unique: Vec<&str> = Vec::new();
+    for signature in defined {
+        if !unique.contains(&signature.as_str()) { unique.push(signature); }
+    }
+    if unique.is_empty() { String::new() } else { format!("; defined: {}", unique.join(", ")) }
 }
 
 fn compare(name: &str, ordering: Ordering) -> bool {

@@ -1279,5 +1279,118 @@
     ],
     "status": 1,
     "errorPattern": "(?m)^Error: unexpected UTF-8 BOM\\n\\(line 1\\) "
+  },
+  {
+    "out": "",
+    "fixtures": [
+      {
+        "source": "imports/byte-order-mark/part.lig",
+        "name": "part.lig"
+      }
+    ],
+    "status": 1,
+    "name": "hint text plus number",
+    "source": "syntax/hint-text-plus-number.lig",
+    "errorPattern": "(?m)^Error: \"\\+\" does not accept str and num; use tostr to convert the num to str\\n\\(line 1\\) "
+  },
+  {
+    "out": "",
+    "fixtures": [
+      {
+        "source": "imports/byte-order-mark/part.lig",
+        "name": "part.lig"
+      }
+    ],
+    "status": 1,
+    "name": "hint missing spaces",
+    "source": "syntax/hint-missing-spaces.lig",
+    "errorPattern": "(?m)^Error: \"a\\+1\" is not defined; if \"\\+\" is an operator, put spaces around it\\n\\(line 2\\) "
+  },
+  {
+    "out": "",
+    "fixtures": [
+      {
+        "source": "imports/byte-order-mark/part.lig",
+        "name": "part.lig"
+      }
+    ],
+    "status": 1,
+    "name": "hint assignment in condition",
+    "source": "syntax/hint-assignment-in-condition.lig",
+    "errorPattern": "(?m)^Error: unexpected \"=\"; use \"==\" to compare\\n\\(line 2\\) "
+  },
+  {
+    "out": "",
+    "fixtures": [
+      {
+        "source": "imports/byte-order-mark/part.lig",
+        "name": "part.lig"
+      }
+    ],
+    "status": 1,
+    "name": "hint function signature",
+    "source": "functions/hint-function-signature.lig",
+    "errorPattern": "(?m)^Error: no matching function f\\(str\\); defined: f\\(num\\), f\\(\\*vec, str\\)\\n\\(line 5\\) "
+  },
+  {
+    "out": "",
+    "fixtures": [
+      {
+        "source": "imports/byte-order-mark/part.lig",
+        "name": "part.lig"
+      }
+    ],
+    "status": 1,
+    "name": "hint method signature",
+    "source": "objects/hint-method-signature.lig",
+    "errorPattern": "(?m)^Error: no matching method bark\\(str\\); defined: bark\\(num\\)\\n\\(line 7\\) "
+  },
+  {
+    "out": "",
+    "fixtures": [
+      {
+        "source": "imports/byte-order-mark/part.lig",
+        "name": "part.lig"
+      }
+    ],
+    "status": 1,
+    "name": "object member syntax error line",
+    "source": "objects/member-syntax-error-line.lig",
+    "errorPattern": "(?m)^Error: unexpected \"extra\"\\n\\(line 2\\) "
+  },
+  {
+    "name": "hint omitted for a leading assignment",
+    "out": "",
+    "source": "syntax/hint-leading-assignment.lig",
+    "status": 1,
+    "errorPattern": "(?m)^Error: \"=x\" is not defined\\n\\(line 2\\) "
+  },
+  {
+    "name": "hint lists callable methods once",
+    "out": "a\n1\n1\n",
+    "source": "objects/hint-callable-methods.lig",
+    "status": 1,
+    "errorPattern": "(?m)^Error: no matching method m\\(bool\\); defined: m\\(num\\)\\n\\(line 23\\) "
+  },
+  {
+    "name": "hint omits an inherited constructor",
+    "out": "a\n",
+    "source": "objects/hint-inherited-constructor.lig",
+    "status": 1,
+    "errorPattern": "(?m)^Error: no matching method A\\(bool\\); defined: A\\(num\\)\\n\\(line 13\\) "
+  },
+  {
+    "name": "hint omits methods hidden by a private override",
+    "out": "B num\nA num\nA str\n",
+    "source": "objects/hint-hidden-method.lig",
+    "status": 1,
+    "errorPattern": "(?m)^Error: no matching method m\\(bool\\); defined: m\\(str\\)\\n\\(line 30\\) "
+  },
+  {
+    "name": "hint lists private methods inside an object",
+    "out": "B num\nA num\n",
+    "source": "objects/hint-private-method-inside.lig",
+    "status": 1,
+    "errorPattern": "(?m)^Error: no matching method m\\(bool\\); defined: m\\(num\\), m\\(\\*Animal\\), m\\(\\*Dog\\), m\\(str\\)\\n\\(line 26\\) "
   }
 ]

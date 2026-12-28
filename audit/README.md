@@ -143,6 +143,17 @@ python3 audit/run.py rust/target/debug/lig audit/cases.json
 | [integer out of range before a power reports its own line](samples/syntax/continued-integer-power.lig) | Error |
 | [byte order mark in a source file](samples/syntax/byte-order-mark.lig) | Error |
 | [byte order mark in an imported file](samples/imports/byte-order-mark/main.lig) | Error |
+| [hint text plus number](samples/syntax/hint-text-plus-number.lig) | Error |
+| [hint missing spaces](samples/syntax/hint-missing-spaces.lig) | Error |
+| [hint assignment in condition](samples/syntax/hint-assignment-in-condition.lig) | Error |
+| [hint function signature](samples/functions/hint-function-signature.lig) | Error |
+| [hint method signature](samples/objects/hint-method-signature.lig) | Error |
+| [object member syntax error line](samples/objects/member-syntax-error-line.lig) | Error |
+| [hint omitted for a leading assignment](samples/syntax/hint-leading-assignment.lig) | Error |
+| [hint lists callable methods once](samples/objects/hint-callable-methods.lig) | Error |
+| [hint omits an inherited constructor](samples/objects/hint-inherited-constructor.lig) | Error |
+| [hint omits methods hidden by a private override](samples/objects/hint-hidden-method.lig) | Error |
+| [hint lists private methods inside an object](samples/objects/hint-private-method-inside.lig) | Error |
 
 ## CPython との速度比較
 

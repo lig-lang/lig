@@ -1,0 +1,79 @@
+{
+  "name": "lig",
+  "displayName": "LIG",
+  "description": "Language support for LIG: highlighting, editing, completion, and run/compile commands.",
+  "version": "0.1.5",
+  "publisher": "lig-lang",
+  "license": "MIT",
+  "engines": { "vscode": "^1.85.0" },
+  "categories": ["Programming Languages"],
+  "keywords": ["lig", "programming language"],
+  "repository": { "type": "git", "url": "https://github.com/lig-lang/lig.git", "directory": "vscode" },
+  "main": "./src/extension.js",
+  "activationEvents": ["onLanguage:lig"],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Editing features are available. Running or compiling LIG files requires a trusted workspace.",
+      "restrictedConfigurations": ["lig.executablePath"]
+    }
+  },
+  "contributes": {
+    "languages": [{
+      "id": "lig",
+      "aliases": ["LIG", "lig"],
+      "extensions": [".lig"],
+      "configuration": "./language-configuration.json"
+    }],
+    "grammars": [{
+      "language": "lig",
+      "scopeName": "source.lig",
+      "path": "./syntaxes/lig.tmLanguage.json"
+    }],
+    "commands": [
+      { "command": "lig.runFile", "title": "Run Current File", "category": "LIG", "icon": "$(play)", "enablement": "editorLangId == lig && isWorkspaceTrusted" },
+      { "command": "lig.compileFile", "title": "Compile Current File", "category": "LIG", "icon": "$(tools)", "enablement": "editorLangId == lig && isWorkspaceTrusted" }
+    ],
+    "menus": {
+      "editor/title": [
+        { "command": "lig.runFile", "when": "resourceLangId == lig && isWorkspaceTrusted", "group": "navigation@1" },
+        { "command": "lig.compileFile", "when": "resourceLangId == lig && isWorkspaceTrusted", "group": "navigation@2" }
+      ]
+    },
+    "taskDefinitions": [{
+      "type": "lig",
+      "required": ["action", "file"],
+      "properties": {
+        "action": { "type": "string", "enum": ["run", "compile"] },
+        "file": { "type": "string", "description": "Absolute path of the LIG source file." }
+      }
+    }],
+    "configuration": {
+      "title": "LIG",
+      "properties": {
+        "lig.executablePath": {
+          "type": "string",
+          "default": "lig",
+          "scope": "machine-overridable",
+          "description": "Full path to the LIG executable, or its command name on PATH. Do not include command-line arguments or surrounding quotes."
+        }
+      }
+    },
+    "configurationDefaults": {
+      "[lig]": {
+        "editor.tabSize": 4,
+        "editor.insertSpaces": true
+      }
+    }
+  },
+  "scripts": {
+    "test": "node --test",
+    "vscode:prepublish": "npm test",
+    "package": "vsce package --no-dependencies"
+  },
+  "devDependencies": {
+    "@vscode/vsce": "4.1.1",
+    "vscode-oniguruma": "2.0.1",
+    "vscode-textmate": "9.2.0"
+  }
+}

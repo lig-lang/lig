@@ -156,8 +156,8 @@ static size_t diagnostic_indent(const Text *text, size_t *first, size_t *last) {
     return indent;
 }
 
-LIG_ABI _Noreturn void lig_native_fail(const char *reason) {
-    fprintf(stderr, "Error: %s\n", reason);
+static _Noreturn void finish_failure(void) {
+    fputc('\n', stderr);
     if (lig_native_location) {
         const SourceLocation *location = lig_native_location;
         const Text *source = location->source;
@@ -185,10 +185,20 @@ LIG_ABI _Noreturn void lig_native_fail(const char *reason) {
     exit(1);
 }
 
+LIG_ABI _Noreturn void lig_native_fail(const char *reason) {
+    fprintf(stderr, "Error: %s", reason);
+    finish_failure();
+}
+
 static _Noreturn void fail(const char *reason) {
     lig_native_fail(reason);
 }
 
+static int text_matches(const Text *a, const Text *b) {
+    return a->length == b->length && memcmp(a->bytes, b->bytes, a->length) == 0;
+}
+
+#include "runtime_errors.h"
 #include "runtime_heap.h"
 
 static const unsigned char *find_bytes(const void *haystack, size_t length,
@@ -954,8 +964,20 @@ LIG_ABI Value lig_native_arithmetic(Value left, Value right, int operation) {
         }
     }
 
-    double a = as_real(left);
-    double b = as_real(right);
+    /* Reading the operands here avoids two calls on every operation. */
+    double a, b;
+    if (left.tag == REAL)
+        memcpy(&a, &left.payload, sizeof(a));
+    else if (left.tag == INTEGER)
+        a = (double)(int64_t)left.payload;
+    else
+        fail_arithmetic(left, right, operation);
+    if (right.tag == REAL)
+        memcpy(&b, &right.payload, sizeof(b));
+    else if (right.tag == INTEGER)
+        b = (double)(int64_t)right.payload;
+    else
+        fail_arithmetic(left, right, operation);
     if ((operation == '/' || operation == '%') && b == 0)
         fail("division by zero");
     switch (operation) {
@@ -974,7 +996,7 @@ LIG_ABI Value lig_native_arithmetic(Value left, Value right, int operation) {
 
 LIG_ABI Value lig_native_numeric_unary(Value value, int operation) {
     if (!is_number(value))
-        fail("operand type mismatch");
+        fail_unary(value, operation);
     if (operation == '+')
         return value;
     if (value.tag == INTEGER && operation != 's') {
@@ -1167,10 +1189,6 @@ LIG_ABI void lig_native_register_special(const Callable *group, Vector *args, Va
     *entry = (SpecialValue){args, result, *group->special, special_values};
     special_values = entry;
     *group->special = entry;
-}
-
-static int text_matches(const Text *a, const Text *b) {
-    return a->length == b->length && memcmp(a->bytes, b->bytes, a->length) == 0;
 }
 
 static const Field *lookup_field(const Class *type, const Text *name, const Class **owner, size_t *slot) {
@@ -1393,10 +1411,8 @@ static Value call_object(Value target, const Vector *args, const Class *caller) 
     }
     free(ranks);
     release_cell(bound);
-    if (!constructing)
-        fail("no matching object method");
-    if (has_constructor || args->length)
-        fail("no matching constructor");
+    if (!constructing || has_constructor || args->length)
+        fail_method(type, constructing ? NULL : member->name, args, caller);
     return member ? (Value){0, 0} : (Value){(uintptr_t)new_object(type, NULL), OBJECT};
 }
 
@@ -1451,7 +1467,7 @@ static Value call_value(Value target, const Vector *args, int use_special, const
 
     if (callable->options && (named || !callable->builtin)) {
         if (callable->count != SIZE_MAX && positional != callable->count)
-            fail("no matching function signature");
+            fail_call(callable, args, !use_special);
         Value result = callable->options(args, positional, caller);
         release_cell(normalized_items);
         return returns_existing ? result : lig_native_raw(result);
@@ -1461,7 +1477,7 @@ static Value call_value(Value target, const Vector *args, int use_special, const
     Value *bound = NULL;
     if (callable->builtin) {
         if (named || callable->count != args->length)
-            fail("no matching function signature");
+            fail_call(callable, args, !use_special);
         body = callable->builtin;
     } else {
         bound = new_cell(args->length ? args->length : 1, sizeof(Value), 0, SCANNED);
@@ -1480,7 +1496,7 @@ static Value call_value(Value target, const Vector *args, int use_special, const
         }
     }
     if (!body)
-        fail("no matching function signature");
+        fail_call(callable, args, !use_special);
 
     Value result = body(bound ? bound : args->items);
     release_cell(bound);
@@ -1558,8 +1574,10 @@ LIG_ABI int lig_native_compare(Value left, Value right, int ordered) {
         int result = memcmp(a->bytes, b->bytes, length);
         return result ? result : (a->length > b->length) - (a->length < b->length);
     }
-    if (ordered)
-        fail("operand type mismatch");
+    if (ordered) {
+        static const char *const operators[] = {"", "<", "<=", ">", ">="};
+        fail_operands(operators[ordered], left, right);
+    }
     if (left.tag == CALLABLE && right.tag == CALLABLE) {
         const Callable *a = (const Callable *)left.payload, *b = (const Callable *)right.payload;
         return a->identity != b->identity;

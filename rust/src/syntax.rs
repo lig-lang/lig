@@ -26,6 +26,25 @@ pub fn word(token: Option<&Token>) -> Option<&str> {
     }
 }
 
+// A name may contain operator characters, so a missing space joins an operator to its operands.
+// Where an operand is expected, only a sign can start one.
+pub fn spacing_hint(text: &str, operand: bool) -> String {
+    const OPERATORS: [&str; 17] = ["==", "!=", "<=", ">=", "+=", "-=", "*=", "/=", "=", "+", "-", "*", "/", "%", "^", "<", ">"];
+    let found = text.char_indices().find_map(|(at, _)| OPERATORS.iter().find(|op| text[at..].starts_with(**op)).map(|op| (at, *op)));
+    let Some((at, op)) = found.filter(|(_, op)| *op != text) else { return String::new(); };
+    if operand && at == 0 && !matches!(op, "+" | "-") { return String::new(); }
+    let place = if at == 0 { "a space after" } else if at + op.len() == text.len() { "a space before" } else { "spaces around" };
+    format!("; if {op:?} is an operator, put {place} it")
+}
+
+fn found(token: &Token) -> String {
+    match token {
+        Token::Word(text) => format!("{text:?}{}", spacing_hint(text, false)),
+        Token::Str(_) => "string".into(),
+        _ => "number".into(),
+    }
+}
+
 pub fn number(s: &str) -> Result<Token> {
     number_literal(s)?.ok_or_else(|| format!("invalid number {s:?}"))
 }
@@ -330,6 +349,17 @@ pub struct Class {
     pub methods: Vec<Rc<Function>>,
 }
 
+impl Class {
+    // Constructors and destructors share a name with the object and cannot be called as methods.
+    pub fn methods_named<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a Rc<Function>> {
+        self.methods.iter().filter(move |f| f.name == name && f.name != self.name && !f.name.starts_with('~'))
+    }
+
+    pub fn constructors(&self) -> impl Iterator<Item = &Rc<Function>> {
+        self.methods.iter().filter(|f| f.name == self.name)
+    }
+}
+
 #[derive(Clone)]
 pub enum Kind {
     Set(Expr, String, Expr, bool),
@@ -392,18 +422,34 @@ impl<'a> Cursor<'a> {
         if self.at(s) { self.pos += 1; true } else { false }
     }
     fn expect(&mut self, s: &str) -> Result<()> {
-        if self.eat(s) { Ok(()) } else { Err(format!("expected {s:?}")) }
+        if self.eat(s) { Ok(()) } else { Err(self.expected(&format!("{s:?}"))) }
+    }
+    fn expected(&self, what: &str) -> String {
+        match self.tokens.get(self.pos) {
+            Some(token) => format!("expected {what}, found {}", found(token)),
+            None => format!("expected {what}"),
+        }
     }
     fn name(&mut self) -> Result<String> {
         let name = self.peek().filter(|s| bare_name(s))
-            .ok_or("expected a name")?.to_string();
+            .ok_or_else(|| self.expected("a name"))?.to_string();
         self.pos += 1;
         Ok(name)
     }
     fn end(&self) -> Result<()> {
         if self.pos == self.tokens.len() { Ok(()) } else {
-            Err(format!("unexpected token {:?}", self.tokens[self.pos]))
+            Err(format!("unexpected {}", found(&self.tokens[self.pos])))
         }
+    }
+    // An assignment cannot appear inside a condition or parentheses.
+    fn no_assignment(&self) -> Result<()> {
+        if self.at("=") { Err("unexpected \"=\"; use \"==\" to compare".into()) } else { Ok(()) }
+    }
+    fn condition(&mut self) -> Result<Expr> {
+        let condition = self.expr(0)?;
+        self.no_assignment()?;
+        self.end()?;
+        Ok(condition)
     }
 
     fn expr(&mut self, min: u8) -> Result<Expr> {
@@ -412,6 +458,7 @@ impl<'a> Cursor<'a> {
         let mut left = match token {
             Token::Word(ref s) if s == "(" => {
                 let result = self.expr(0)?;
+                self.no_assignment()?;
                 self.expect(")")?;
                 result
             }
@@ -433,7 +480,7 @@ impl<'a> Cursor<'a> {
             Token::MinimumMagnitude(line) => return Err(format!("integer out of range (line {line})")),
             Token::Word(s) if bare_name(&s) && self.ops.precedence(&s).is_none()
                 && !self.ops.postfix.contains(&s) => Expr::Name(s.into()),
-            Token::Word(s) => return Err(format!("unexpected {s:?} in expression")),
+            Token::Word(_) => { self.pos -= 1; return Err(self.expected("an expression")); }
             other => Expr::Literal(other),
         };
 
@@ -673,8 +720,7 @@ impl Parser<'_> {
             Some("elif") => return Err("elif must follow an if or elif block".into()),
             Some("loop") if !export => {
                 c.pos += 1;
-                let cond = c.expr(0)?;
-                c.end()?;
+                let cond = c.condition()?;
                 Kind::Loop(cond, self.loop_block(line.indent)?)
             }
             Some(word @ ("break" | "next")) if !export => {
@@ -719,8 +765,7 @@ impl Parser<'_> {
 
     fn if_branch(&mut self, c: &mut Cursor<'_>, indent: usize) -> ParseResult<Kind> {
         c.pos += 1;
-        let condition = c.expr(0)?;
-        c.end()?;
+        let condition = c.condition()?;
         let yes = self.block(indent)?;
         let mut no = Vec::new();
         if let Some(next) = self.lines.get(self.i).filter(|line| line.indent == indent).cloned() {
@@ -775,33 +820,40 @@ impl Parser<'_> {
         let mut override_ = false;
         while let Some(member) = self.lines.get(self.i).cloned() {
             self.i += 1;
-            let mut m = Cursor::new(&member.tokens, self.ops);
-            if m.eat("}") {
-                m.end()?;
-                if member.indent != line.indent { return Err("unexpected indentation of object closing brace".into()); }
-                if override_ { return Err("expected a method after @override".into()); }
-                return Ok(class);
-            }
-            if m.eat("public") || m.eat("private") {
-                public = word(member.tokens.first()) == Some("public");
-                m.expect(":")?;
-            } else if m.eat("@override") {
-                override_ = true;
-            } else if m.at("function") {
-                let method = self.function(&mut m, &member, public, override_)?;
-                if method.name.starts_with('~') && method.name[1..] != class.name {
-                    return Err("destructor name must match the object".into());
-                }
-                class.methods.push(Rc::new(method));
-                override_ = false;
-            } else {
-                let kind = m.name()?;
-                if !is_type(&kind) { return Err(format!("unknown field type {kind}").into()); }
-                class.fields.push(Field { line: member.number, name: m.name()?, kind, public });
-            }
-            m.end()?;
+            let closed = self.member(&member, line.indent, &mut class, &mut public, &mut override_)
+                .map_err(|error| error.on_line(member.number))?;
+            if closed { return Ok(class); }
         }
         Err("object needs a closing brace".into())
+    }
+
+    // Adds one row of an object to the class. Returns true at the closing brace.
+    fn member(&mut self, member: &Line, indent: usize, class: &mut Class, public: &mut bool, override_: &mut bool) -> ParseResult<bool> {
+        let mut m = Cursor::new(&member.tokens, self.ops);
+        if m.eat("}") {
+            m.end()?;
+            if member.indent != indent || *override_ { return Err("invalid object closing brace".into()); }
+            return Ok(true);
+        }
+        if m.eat("public") || m.eat("private") {
+            *public = word(member.tokens.first()) == Some("public");
+            m.expect(":")?;
+        } else if m.eat("@override") {
+            *override_ = true;
+        } else if m.at("function") {
+            let method = self.function(&mut m, member, *public, *override_)?;
+            if method.name.starts_with('~') && method.name[1..] != class.name {
+                return Err("destructor name must match the object".into());
+            }
+            class.methods.push(Rc::new(method));
+            *override_ = false;
+        } else {
+            let kind = m.name()?;
+            if !is_type(&kind) { return Err(format!("unknown field type {kind}").into()); }
+            class.fields.push(Field { line: member.number, name: m.name()?, kind, public: *public });
+        }
+        m.end()?;
+        Ok(false)
     }
 }
 
