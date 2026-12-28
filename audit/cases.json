@@ -1279,5 +1279,89 @@
     ],
     "status": 1,
     "errorPattern": "(?m)^Error: unexpected UTF-8 BOM\\n\\(line 1\\) "
+  },
+  {
+    "out": "",
+    "fixtures": [
+      {
+        "source": "imports/byte-order-mark/part.lig",
+        "name": "part.lig"
+      }
+    ],
+    "status": 1,
+    "name": "hint text plus number",
+    "source": "syntax/hint-text-plus-number.lig",
+    "out": "",
+    "errorPattern": "(?m)^Error: \"\\+\" does not accept str and num; use tostr to convert the num to str\\n\\(line 1\\) "
+  },
+  {
+    "out": "",
+    "fixtures": [
+      {
+        "source": "imports/byte-order-mark/part.lig",
+        "name": "part.lig"
+      }
+    ],
+    "status": 1,
+    "name": "hint missing spaces",
+    "source": "syntax/hint-missing-spaces.lig",
+    "out": "",
+    "errorPattern": "(?m)^Error: \"a\\+1\" is not defined; put spaces around \"\\+\"\\n\\(line 2\\) "
+  },
+  {
+    "out": "",
+    "fixtures": [
+      {
+        "source": "imports/byte-order-mark/part.lig",
+        "name": "part.lig"
+      }
+    ],
+    "status": 1,
+    "name": "hint assignment in condition",
+    "source": "syntax/hint-assignment-in-condition.lig",
+    "out": "",
+    "errorPattern": "(?m)^Error: unexpected \"=\"; use \"==\" to compare\\n\\(line 2\\) "
+  },
+  {
+    "out": "",
+    "fixtures": [
+      {
+        "source": "imports/byte-order-mark/part.lig",
+        "name": "part.lig"
+      }
+    ],
+    "status": 1,
+    "name": "hint function signature",
+    "source": "functions/hint-function-signature.lig",
+    "out": "",
+    "errorPattern": "(?m)^Error: no matching function f\\(str\\); defined: f\\(num\\), f\\(\\*vec, str\\)\\n\\(line 5\\) "
+  },
+  {
+    "out": "",
+    "fixtures": [
+      {
+        "source": "imports/byte-order-mark/part.lig",
+        "name": "part.lig"
+      }
+    ],
+    "status": 1,
+    "name": "hint method signature",
+    "source": "objects/hint-method-signature.lig",
+    "out": "",
+    "errorPattern": "(?m)^Error: no matching method bark\\(str\\); defined: bark\\(num\\)\\n\\(line 7\\) "
+  },
+  {
+    "out": "",
+    "fixtures": [
+      {
+        "source": "imports/byte-order-mark/part.lig",
+        "name": "part.lig"
+      }
+    ],
+    "status": 1,
+    "name": "object member syntax error line",
+    "source": "objects/member-syntax-error-line.lig",
+    "out": "",
+    "errorPattern": "(?m)^Error: unexpected \"extra\"\\n\\(line 2\\) "
   }
 ]

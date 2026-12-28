@@ -361,19 +361,60 @@ function take(*vec) as (cursor)
     cursor[1] += 1
     return token
 
+// A name may contain operator characters, so a missing space joins an operator to its operands.
+function spacing_hint(str) as (text)
+    size = count(text)
+    for at in [0 .. size - 1]
+        for op in ["==", "!=", "<=", ">=", "+=", "-=", "*=", "/=", "=", "+", "-", "*", "/", "%", "^", "<", ">"]
+            last = at + count(op)
+            if last <= size and text[at .. last - 1] == op
+                if op == text or (at == 0 and count(op) == 1 and contains("*/%^<>", op))
+                    return ""
+                place = "spaces around"
+                if at == 0
+                    place = "a space after"
+                elif last == size
+                    place = "a space before"
+                return "; put " + place + " \"" + op + "\""
+    return ""
+
+function expected(*vec, str) as (cursor, what)
+    if peek(cursor) == ""
+        fail(cursor[2], "expected " + what)
+    fail(cursor[2], "expected " + what + ", found " + token_name(peek(cursor)))
+
+function token_name(str) as (token)
+    if startswith(token, "\u{0}")
+        return "string"
+    if number_token(token)
+        return "number"
+    return "\"" + token + "\"" + spacing_hint(token)
+
+// An assignment cannot appear inside a condition or parentheses.
+function no_assignment(*vec) as (cursor)
+    if peek(cursor) == "="
+        fail(cursor[2], "unexpected \"=\"; use \"==\" to compare")
+
+function condition_expression(*vec) as (cursor)
+    condition = expression(cursor, 1)
+    no_assignment(cursor)
+    done(cursor)
+    return condition
+
 function expect(*vec, str) as (cursor, token)
-    if take(cursor) != token
-        fail(cursor[2], "expected " + token)
+    if peek(cursor) != token
+        expected(cursor, "\"" + token + "\"")
+    take(cursor)
 
 function name_token(*vec) as (cursor)
+    if not identifier(peek(cursor))
+        expected(cursor, "a name")
     token = take(cursor)
-    if not identifier(token)
-        fail(cursor[2], "expected a name")
     return token
 
 function done(*vec) as (cursor)
     if peek(cursor) != ""
-        fail(cursor[2], "unexpected token " + peek(cursor))
+        fail(cursor[2], "unexpected " + token_name(peek(cursor)))
 
 export function operator_style(*vec, str) as (operators, name)
     for entry in operators
@@ -415,6 +456,8 @@ function minimum_line(*vec) as (cursor)
     return cursor[4][found]
 
 function primary(*vec) as (cursor)
+    if peek(cursor) == ""
+        expected(cursor, "an expression")
     token = take(cursor)
     if startswith(token, "\u{0}")
         if token == "\u{0}"
@@ -422,6 +465,7 @@ function primary(*vec) as (cursor)
         return & ["str", token[1 .. count(token) - 1]]
     if token == "("
         value = expression(cursor, 1)
+        no_assignment(cursor)
         expect(cursor, ")")
         return value
     if token == "true" or token == "false"
@@ -449,7 +493,8 @@ function primary(*vec) as (cursor)
             return & ["real", token]
         return & ["int", tostr(tonum(token))]
     if not identifier(token) or operator_style(cursor[3], token) != "" or precedence(token, cursor[3]) > 0
-        fail(cursor[2], "expected an expression")
+        cursor[1] -= 1
+        expected(cursor, "an expression")
     return & ["name", token]
 
 function read_entries(*vec, str) as (cursor, closing)
@@ -678,12 +723,11 @@ function object_definition(*vec, *vec, num, bool) as (cursor, parser, indent, ex
                     field_name = name_token(reader)
                     done(reader)
                     fields = & append(fields, & [field_name, field_type, member_public])
-    fail(row, "expected a closing brace for object")
+    fail(row, "object needs a closing brace")
 
 function if_branch(*vec, num, *vec) as (cursor, indent, parser)
     row = cursor[2]
-    condition = expression(cursor, 1)
-    done(cursor)
+    condition = condition_expression(cursor)
     yes = nested(parser, indent)
     no = & []
     if parser[1] < count(parser[0])
@@ -725,8 +769,7 @@ function statement(*vec, num, *vec) as (cursor, indent, parser)
     if first == "elif"
         fail(row, "elif must follow an if or elif block")
     if first == "loop"
-        condition = expression(cursor, 1)
-        done(cursor)
+        condition = condition_expression(cursor)
         return & [first, row, condition, loop_body(parser, indent), & []]
     if first == "break" or first == "next"
         done(cursor)
@@ -832,7 +875,7 @@ function check_numeric_literal(*vec, num) as (expr, row)
 function import_path(*vec) as (cursor)
     file = take(cursor)
     if not startswith(file, "\u{0}") or file == "\u{0}"
-        fail(cursor[2], "expected a nonempty quoted import path")
+        fail(cursor[2], "expected a quoted import path")
     value = ""
     i = 1
     loop i < count(file)

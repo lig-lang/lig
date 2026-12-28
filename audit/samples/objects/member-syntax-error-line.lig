@@ -1,0 +1,3 @@
+object Dog {
+    num age extra
+}

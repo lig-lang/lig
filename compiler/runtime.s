@@ -402,8 +402,9 @@ lig_builtin join, 2
     leaq .Ltype_text(%rip), %rdi
     jmp .Lerror
 .Lundefined:
-    leaq .Lundefined_text(%rip), %rdi
-    jmp .Lerror
+    andq $-16, %rsp
+    call lig_native_undefined
+    ud2
 .Lreserved_name:
     leaq .Lreserved_name_text(%rip), %rdi
     jmp .Lerror
@@ -428,7 +429,6 @@ lig_builtin join, 2
     .byte 0
 .Lexpected_bool_text: .asciz "expected bool"
 .Ltype_text: .asciz "operand type mismatch"
-.Lundefined_text: .asciz "name is not defined"
 .Lreserved_name_text: .asciz "name is reserved by another definition"
 .Lreadonly_text: .asciz "iteration variable is read-only"
 .Lvoid_text: .asciz "expression produced no value"

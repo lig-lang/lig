@@ -1,0 +1,7 @@
+object Dog {
+    public:
+    function bark(num) as (times)
+        print("woof" * times)
+}
+dog = & Dog()
+dog.bark("a")

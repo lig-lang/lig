@@ -1,0 +1,5 @@
+function f(num) as (a)
+    return a
+function f(*vec, str) as (a, b)
+    return b
+f("a")

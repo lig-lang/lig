@@ -156,8 +156,8 @@ static size_t diagnostic_indent(const Text *text, size_t *first, size_t *last) {
     return indent;
 }
 
-LIG_ABI _Noreturn void lig_native_fail(const char *reason) {
-    fprintf(stderr, "Error: %s\n", reason);
+static _Noreturn void finish_failure(void) {
+    fputc('\n', stderr);
     if (lig_native_location) {
         const SourceLocation *location = lig_native_location;
         const Text *source = location->source;
@@ -185,8 +185,129 @@ LIG_ABI _Noreturn void lig_native_fail(const char *reason) {
     exit(1);
 }
 
+LIG_ABI _Noreturn void lig_native_fail(const char *reason) {
+    fprintf(stderr, "Error: %s", reason);
+    finish_failure();
+}
+
 static _Noreturn void fail(const char *reason) {
     lig_native_fail(reason);
+}
+
+/* The functions below run only after a program has failed, so they may be slow. */
+static void write_text(const Text *text) {
+    fwrite(text->bytes, 1, text->length, stderr);
+}
+
+/* A name may contain operator characters, so a missing space joins an operator to its operands. */
+static void write_spacing_hint(const Text *name) {
+    static const char *const operators[] = {"==", "!=", "<=", ">=", "+=", "-=", "*=", "/=", "=", "+", "-", "*", "/", "%", "^", "<", ">"};
+    for (size_t at = 0; at < name->length; ++at)
+        for (size_t i = 0; i < sizeof(operators) / sizeof(*operators); ++i) {
+            const char *op = operators[i];
+            size_t length = strlen(op);
+            if (length > name->length - at || memcmp(name->bytes + at, op, length) != 0)
+                continue;
+            if (length == name->length || (at == 0 && length == 1 && strchr("*/%^<>", *op)))
+                return;
+            const char *place = at == 0 ? "a space after" : at + length == name->length ? "a space before" : "spaces around";
+            fprintf(stderr, "; put %s \"%s\"", place, op);
+            return;
+        }
+}
+
+LIG_ABI _Noreturn void lig_native_undefined(const Text *name) {
+    fputs("Error: \"", stderr);
+    write_text(name);
+    fputs("\" is not defined", stderr);
+    write_spacing_hint(name);
+    finish_failure();
+}
+
+static void write_kind(uint64_t tag, const Class *type) {
+    static const char *const kinds[] = {
+        "no value", "num", "bool", "str", "*vec", "num", "", "func", "func", "func", "func", "vec", ""
+    };
+    if (tag == OBJECT)
+        fputc('*', stderr);
+    if (tag == OBJECT || tag == RAW_OBJECT)
+        write_text(type->name);
+    else
+        fputs(kinds[tag], stderr);
+}
+
+static void write_value_kind(Value value) {
+    int instance = value.tag == OBJECT || value.tag == RAW_OBJECT;
+    write_kind(value.tag, instance ? ((const Object *)value.payload)->type : NULL);
+}
+
+static void write_definition(int *first, const Text *name, size_t arity, const Parameter *parameters) {
+    fputs(*first ? "; defined: " : ", ", stderr);
+    *first = 0;
+    if (name)
+        write_text(name);
+    fputc('(', stderr);
+    for (size_t i = 0; i < arity; ++i) {
+        if (i)
+            fputs(", ", stderr);
+        write_kind(parameters[i].tag, parameters[i].object_type);
+    }
+    fputc(')', stderr);
+}
+
+static void write_operands(const char *operator_name, size_t length, const Value *operands, size_t count) {
+    fputs("Error: \"", stderr);
+    fwrite(operator_name, 1, length, stderr);
+    fputs("\" does not accept ", stderr);
+    write_value_kind(operands[0]);
+    if (count == 1)
+        return;
+    fputs(" and ", stderr);
+    write_value_kind(operands[1]);
+    uint64_t left = operands[0].tag, right = operands[1].tag;
+    if (length == 1 && *operator_name == '+' &&
+        ((left == TEXT && (right == INTEGER || right == REAL)) || (right == TEXT && (left == INTEGER || left == REAL))))
+        fputs("; use tostr to convert the num to str", stderr);
+}
+
+static _Noreturn __attribute__((noinline, cold)) void fail_operands(const char *operator_name, Value left, Value right) {
+    Value operands[] = {left, right};
+    write_operands(operator_name, strlen(operator_name), operands, 2);
+    finish_failure();
+}
+
+static void write_call(const char *kind, const Text *name, const Vector *args) {
+    fprintf(stderr, "Error: no matching %s ", kind);
+    write_text(name);
+    fputc('(', stderr);
+    for (size_t i = 0; i < args->length; ++i) {
+        if (i)
+            fputs(", ", stderr);
+        if (args->keys && args->keys[i]) {
+            fputc('"', stderr);
+            write_text(args->keys[i]);
+            fputs("\": ", stderr);
+        }
+        write_value_kind(args->items[i]);
+    }
+    fputc(')', stderr);
+}
+
+static _Noreturn __attribute__((noinline, cold)) void fail_call(const Callable *callable, const Vector *args, int is_operator) {
+    if (callable->builtin || callable->options) {
+        fputs("Error: invalid arguments to ", stderr);
+        write_text(callable->name);
+        finish_failure();
+    }
+    int first = 1;
+    if (is_operator)
+        write_operands((const char *)callable->name->bytes, callable->name->length, args->items, args->length);
+    else
+        write_call("function", callable->name, args);
+    for (const Callable *group = callable; group; group = group->fallback)
+        for (size_t i = 0; i < group->count; ++i)
+            write_definition(&first, is_operator ? NULL : callable->name, group->signatures[i].arity, group->signatures[i].parameters);
+    finish_failure();
 }
 
 #include "runtime_heap.h"
@@ -922,6 +1043,24 @@ static Value repeat_text(const Text *text, int64_t count) {
     return (Value){(uintptr_t)result, TEXT};
 }
 
+static _Noreturn __attribute__((noinline, cold)) void fail_arithmetic(Value left, Value right, int operation) {
+    const char name[] = {(char)operation, 0};
+    fail_operands(name, left, right);
+}
+
+static _Noreturn __attribute__((noinline, cold)) void fail_unary(Value value, int operation) {
+    switch (operation) {
+    case 'a': fail("invalid arguments to abs");
+    case 'c': fail("invalid arguments to ceil");
+    case 'f': fail("invalid arguments to floor");
+    case 'r': fail("invalid arguments to round");
+    case 's': fail("invalid arguments to sqrt");
+    }
+    const char name[] = {(char)operation, 0};
+    write_operands(name, 1, &value, 1);
+    finish_failure();
+}
+
 LIG_ABI Value lig_native_arithmetic(Value left, Value right, int operation) {
     if (operation == '*' && left.tag == TEXT && right.tag == INTEGER)
         return repeat_text((const Text *)left.payload, (int64_t)right.payload);
@@ -954,8 +1093,20 @@ LIG_ABI Value lig_native_arithmetic(Value left, Value right, int operation) {
         }
     }
 
-    double a = as_real(left);
-    double b = as_real(right);
+    /* Reading the operands here avoids two calls on every operation. */
+    double a, b;
+    if (left.tag == REAL)
+        memcpy(&a, &left.payload, sizeof(a));
+    else if (left.tag == INTEGER)
+        a = (double)(int64_t)left.payload;
+    else
+        fail_arithmetic(left, right, operation);
+    if (right.tag == REAL)
+        memcpy(&b, &right.payload, sizeof(b));
+    else if (right.tag == INTEGER)
+        b = (double)(int64_t)right.payload;
+    else
+        fail_arithmetic(left, right, operation);
     if ((operation == '/' || operation == '%') && b == 0)
         fail("division by zero");
     switch (operation) {
@@ -974,7 +1125,7 @@ LIG_ABI Value lig_native_arithmetic(Value left, Value right, int operation) {
 
 LIG_ABI Value lig_native_numeric_unary(Value value, int operation) {
     if (!is_number(value))
-        fail("operand type mismatch");
+        fail_unary(value, operation);
     if (operation == '+')
         return value;
     if (value.tag == INTEGER && operation != 's') {
@@ -1356,6 +1507,18 @@ LIG_ABI int lig_native_field_set(Object *object, const Class *caller, const Text
     return 1;
 }
 
+static _Noreturn __attribute__((noinline, cold)) void fail_method(const Class *type, const Text *name, const Vector *args) {
+    int first = 1;
+    write_call(name ? "method" : "constructor", name ? name : type->name, args);
+    for (const Class *owner = type; owner; owner = owner->parent)
+        for (size_t i = 0; i < owner->method_count; ++i) {
+            const Method *method = &owner->methods[i];
+            if (name ? method->role == REGULAR_METHOD && text_matches(name, method->name) : method->role == CONSTRUCTOR)
+                write_definition(&first, method->name, method->arity, method->parameters);
+        }
+    finish_failure();
+}
+
 /* Construction runs on a new instance, or on the existing one when a child
  * constructor names its parent's constructor through super. */
 static Value call_object(Value target, const Vector *args, const Class *caller) {
@@ -1393,10 +1556,8 @@ static Value call_object(Value target, const Vector *args, const Class *caller) 
     }
     free(ranks);
     release_cell(bound);
-    if (!constructing)
-        fail("no matching object method");
-    if (has_constructor || args->length)
-        fail("no matching constructor");
+    if (!constructing || has_constructor || args->length)
+        fail_method(type, constructing ? NULL : member->name, args);
     return member ? (Value){0, 0} : (Value){(uintptr_t)new_object(type, NULL), OBJECT};
 }
 
@@ -1451,7 +1612,7 @@ static Value call_value(Value target, const Vector *args, int use_special, const
 
     if (callable->options && (named || !callable->builtin)) {
         if (callable->count != SIZE_MAX && positional != callable->count)
-            fail("no matching function signature");
+            fail_call(callable, args, !use_special);
         Value result = callable->options(args, positional, caller);
         release_cell(normalized_items);
         return returns_existing ? result : lig_native_raw(result);
@@ -1461,7 +1622,7 @@ static Value call_value(Value target, const Vector *args, int use_special, const
     Value *bound = NULL;
     if (callable->builtin) {
         if (named || callable->count != args->length)
-            fail("no matching function signature");
+            fail_call(callable, args, !use_special);
         body = callable->builtin;
     } else {
         bound = new_cell(args->length ? args->length : 1, sizeof(Value), 0, SCANNED);
@@ -1480,7 +1641,7 @@ static Value call_value(Value target, const Vector *args, int use_special, const
         }
     }
     if (!body)
-        fail("no matching function signature");
+        fail_call(callable, args, !use_special);
 
     Value result = body(bound ? bound : args->items);
     release_cell(bound);
@@ -1558,8 +1719,10 @@ LIG_ABI int lig_native_compare(Value left, Value right, int ordered) {
         int result = memcmp(a->bytes, b->bytes, length);
         return result ? result : (a->length > b->length) - (a->length < b->length);
     }
-    if (ordered)
-        fail("operand type mismatch");
+    if (ordered) {
+        static const char *const operators[] = {"", "<", "<=", ">", ">="};
+        fail_operands(operators[ordered], left, right);
+    }
     if (left.tag == CALLABLE && right.tag == CALLABLE) {
         const Callable *a = (const Callable *)left.payload, *b = (const Callable *)right.payload;
         return a->identity != b->identity;
