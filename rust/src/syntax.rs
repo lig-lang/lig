@@ -349,6 +349,17 @@ pub struct Class {
     pub methods: Vec<Rc<Function>>,
 }
 
+impl Class {
+    // Constructors and destructors share a name with the object and cannot be called as methods.
+    pub fn methods_named<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a Rc<Function>> {
+        self.methods.iter().filter(move |f| f.name == name && f.name != self.name && !f.name.starts_with('~'))
+    }
+
+    pub fn constructors(&self) -> impl Iterator<Item = &Rc<Function>> {
+        self.methods.iter().filter(|f| f.name == self.name)
+    }
+}
+
 #[derive(Clone)]
 pub enum Kind {
     Set(Expr, String, Expr, bool),

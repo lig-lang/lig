@@ -485,16 +485,18 @@ impl Vm {
     fn parameter_rank(&self, module: ModuleId, kind: &str, value: &Value) -> Option<usize> {
         if let Some(name) = syntax::object_type(kind) {
             let Value::Obj(instance) = value else { return None; };
-            let expected = self.resolve_class(module, name)?;
-            let mut class = instance.class;
-            let mut distance = 0;
-            loop {
-                if class == expected { return Some(distance); }
-                class = self.parent(class).ok().flatten()?;
-                distance += 1;
-            }
+            return self.inheritance_distance(instance.class, self.resolve_class(module, name)?);
         }
         (kind == value.kind()).then_some(0)
+    }
+
+    fn inheritance_distance(&self, mut class: ClassId, ancestor: ClassId) -> Option<usize> {
+        let mut distance = 0;
+        while class != ancestor {
+            class = self.parent(class).ok().flatten()?;
+            distance += 1;
+        }
+        Some(distance)
     }
 
     fn same_signature(&self, left_module: ModuleId, left: &Function, right_module: ModuleId, right: &Function) -> bool {
@@ -677,13 +679,8 @@ impl Vm {
 
     fn has_method(&self, frame: &Frame, mut class: ClassId, name: &str) -> Result<bool> {
         loop {
-            let definition = self.class(class);
-            if definition.methods.iter().any(|m| {
-                m.name == name && m.name != definition.name && !m.name.starts_with('~')
-                    && (m.public || frame.receiver.as_ref().is_some_and(|(_, owner)| *owner == class))
-            }) {
-                return Ok(true);
-            }
+            let private = frame.receiver.as_ref().is_some_and(|(_, owner)| *owner == class);
+            if self.class(class).methods_named(name).any(|m| m.public || private) { return Ok(true); }
             let Some(parent) = self.parent(class)? else { return Ok(false); };
             class = parent;
         }
@@ -691,10 +688,7 @@ impl Vm {
 
     fn find_method(&self, mut class: ClassId, name: &str, args: &Entries) -> Result<Option<(ClassId, Rc<Function>, Vec<Value>)>> {
         loop {
-            let definition = self.class(class);
-            let methods = definition.methods.iter()
-                .filter(|f| f.name == name && f.name != definition.name && !f.name.starts_with('~'));
-            if let Some((f, values)) = self.select(class.0, methods, args)? {
+            if let Some((f, values)) = self.select(class.0, self.class(class).methods_named(name), args)? {
                 return Ok(Some((class, f, values)));
             }
             let Some(parent) = self.parent(class)? else { return Ok(None); };
@@ -1143,7 +1137,7 @@ impl Vm {
         let mut has_constructor = false;
         while let Some(owner) = id {
             let definition = self.class(owner);
-            let mut methods = definition.methods.iter().filter(|f| f.name == definition.name).peekable();
+            let mut methods = definition.constructors().peekable();
             has_constructor |= methods.peek().is_some();
             if let Some((f, values)) = self.select(owner.0, methods, args)? {
                 return Ok(Some((owner, f, values)));
@@ -1151,7 +1145,7 @@ impl Vm {
             id = self.parent(owner)?;
         }
         if has_constructor || !args.is_empty() {
-            let defined = self.ancestry(class).flat_map(|(_, class)| class.methods.iter().filter(|f| f.name == class.name))
+            let defined = self.ancestry(class).flat_map(|(_, class)| class.constructors())
                 .map(|f| signature(&f.name, f)).collect::<Vec<_>>();
             return Err(self.call_error("constructor", &self.class(class).name, args, &defined));
         }
@@ -1169,8 +1163,7 @@ impl Vm {
         let mut defined = Vec::new();
         let mut inaccessible: Vec<(ModuleId, &Function)> = Vec::new();
         for (owner, class) in self.ancestry(class) {
-            let methods = class.methods.iter().filter(|f| f.name == name && f.name != class.name);
-            let (usable, private): (Vec<_>, Vec<_>) = methods.partition(|f| f.public || caller == Some(owner));
+            let (usable, private): (Vec<_>, Vec<_>) = class.methods_named(name).partition(|f| f.public || caller == Some(owner));
             defined.extend(usable.into_iter()
                 .filter(|f| !inaccessible.iter().any(|(module, other)| self.accepts_all(*module, other, owner.0, f)))
                 .map(|f| signature(&f.name, f)));
@@ -1184,7 +1177,7 @@ impl Vm {
         function.types.len() == other.types.len() && function.types.iter().zip(&other.types).all(|(kind, narrower)| {
             match (syntax::object_type(kind), syntax::object_type(narrower)) {
                 (Some(kind), Some(narrower)) => match (self.resolve_class(module, kind), self.resolve_class(other_module, narrower)) {
-                    (Some(expected), Some(class)) => self.ancestry(class).any(|(id, _)| id == expected),
+                    (Some(expected), Some(class)) => self.inheritance_distance(class, expected).is_some(),
                     _ => false,
                 },
                 (None, None) => kind == narrower,

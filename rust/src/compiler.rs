@@ -64,6 +64,7 @@ pub fn compile_native(source: &Path, output: &Path) -> Result<()> {
         ("modules.lig", include_bytes!("../../compiler/modules.lig")),
         ("runtime.s", include_bytes!("../../compiler/runtime.s")),
         ("runtime_support.c", include_bytes!("../../compiler/runtime_support.c")),
+        ("runtime_errors.h", include_bytes!("../../compiler/runtime_errors.h")),
         ("runtime_heap.h", include_bytes!("../../compiler/runtime_heap.h")),
         ("runtime_width.h", include_bytes!("../../compiler/runtime_width.h")),
         ("runtime_unicode.h", include_bytes!("../../compiler/runtime_unicode.h")),
