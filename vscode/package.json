@@ -2,7 +2,7 @@
   "name": "lig",
   "displayName": "LIG",
   "description": "Language support for LIG: highlighting, editing, completion, and run/compile commands.",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "publisher": "lig-lang",
   "license": "MIT",
   "engines": { "vscode": "^1.85.0" },
@@ -67,10 +67,8 @@
     }
   },
   "scripts": {
-    "generate": "node scripts/generate.js",
-    "check:generated": "node scripts/generate.js --check",
     "test": "node --test",
-    "vscode:prepublish": "npm run check:generated && npm test",
+    "vscode:prepublish": "npm test",
     "package": "vsce package --no-dependencies"
   },
   "devDependencies": {

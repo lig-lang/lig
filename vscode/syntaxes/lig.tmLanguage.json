@@ -20,52 +20,10 @@
       "include": "#declarations"
     },
     {
-      "name": "meta.annotation.lig",
-      "match": "(?:(?<![^\\x09-\\x0d\\x20\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\x00()\\[\\]{},:.\"])|(?<=\\*/))(?:@override)(?=$|[\\x09-\\x0d\\x20\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\x00()\\[\\]{},:.\"]|//|/\\*)"
+      "include": "#brackets"
     },
     {
-      "name": "keyword.control.lig",
-      "match": "(?:(?<![^\\x09-\\x0d\\x20\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\x00()\\[\\]{},:.\"])|(?<=\\*/))(?:function|operator|comparison|object|from|as|import|export|public|private|if|elif|else|for|in|loop|break|next|return)(?=$|[\\x09-\\x0d\\x20\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\x00()\\[\\]{},:.\"]|//|/\\*)"
-    },
-    {
-      "name": "keyword.operator.logical.lig",
-      "match": "(?:(?<![^\\x09-\\x0d\\x20\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\x00()\\[\\]{},:.\"])|(?<=\\*/))(?:and|or|not)(?=$|[\\x09-\\x0d\\x20\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\x00()\\[\\]{},:.\"]|//|/\\*)"
-    },
-    {
-      "name": "constant.language.boolean.lig",
-      "match": "(?:(?<![^\\x09-\\x0d\\x20\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\x00()\\[\\]{},:.\"])|(?<=\\*/))(?:true|false)(?=$|[\\x09-\\x0d\\x20\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\x00()\\[\\]{},:.\"]|//|/\\*)"
-    },
-    {
-      "name": "storage.type.lig",
-      "match": "(?:(?<![^\\x09-\\x0d\\x20\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\x00()\\[\\]{},:.\"])|(?<=\\*/))(?:num|str|bool|\\*vec|func)(?=$|[\\x09-\\x0d\\x20\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\x00()\\[\\]{},:.\"]|//|/\\*)"
-    },
-    {
-      "name": "variable.language.lig",
-      "match": "(?:(?<![^\\x09-\\x0d\\x20\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\x00()\\[\\]{},:.\"])|(?<=\\*/))(?:super)(?=$|[\\x09-\\x0d\\x20\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\x00()\\[\\]{},:.\"]|//|/\\*)"
-    },
-    {
-      "name": "support.function.builtin.lig",
-      "match": "(?<!\\.)(?:(?<![^\\x09-\\x0d\\x20\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\x00()\\[\\]{},:.\"])|(?<=\\*/))(?:print|put|warn|tostr|cantostr|tonum|cantonum|count|args|input|readfile|writefile|appendfile|veccopy|veckeys|haskey|objcopy|floor|ceil|round|abs|sqrt|exit|readlines|exists|contains|find|replace|split|join|upper|lower|trim|startswith|endswith|pad|min|max|sum|sort|reverse|random|randint|seed|set|append|exp|log|dot|matvec)(?=$|[\\x09-\\x0d\\x20\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\x00()\\[\\]{},:.\"]|//|/\\*)"
-    },
-    {
-      "name": "constant.numeric.lig",
-      "match": "(?:(?<![^\\x09-\\x0d\\x20\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\x00()\\[\\]{},:.\"])|(?<=\\*/))[+-]?(?:0[xX][0-9a-fA-F](?:_?[0-9a-fA-F])*|0b[01](?:_?[01])*|0o[0-7](?:_?[0-7])*|[0-9](?:_?[0-9])*(?:\\.[0-9](?:_?[0-9])*)?(?:[eE][+-]?[0-9](?:_?[0-9])*)?)(?=$|[\\x09-\\x0d\\x20\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\x00()\\[\\]{},:.\"]|//|/\\*)"
-    },
-    {
-      "name": "keyword.operator.address.lig",
-      "match": "(?:(?<![^\\x09-\\x0d\\x20\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000()\\[\\]{},:\"])|(?<=\\*/)|(?<=\\.\\.))&(?=$|[\\x09-\\x0d\\x20\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000()\\[\\]{},:\"]|//|/\\*|\\.\\.)"
-    },
-    {
-      "name": "invalid.illegal.address.lig",
-      "match": "&"
-    },
-    {
-      "name": "keyword.operator.lig",
-      "match": "\\.\\.\\.?|(?:(?<![^\\x09-\\x0d\\x20\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\x00()\\[\\]{},:.\"])|(?<=\\*/))(?:==|!=|<=|>=|\\+=|-=|\\*=|/=|=|\\+|-|\\*|/|%|\\^|<|>)(?=$|[\\x09-\\x0d\\x20\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\x00()\\[\\]{},:.\"]|//|/\\*)"
-    },
-    {
-      "name": "entity.name.function.lig",
-      "match": "(?:(?<![^\\x09-\\x0d\\x20\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\x00()\\[\\]{},:.\"])|(?<=\\*/))(?:(?!//|/\\*|&)[^\\x09-\\x0d\\x20\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\x00()\\[\\]{},:.\"])+(?=[\\x09-\\x0d\\x20\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]*\\()"
+      "include": "#expressions"
     }
   ],
   "repository": {
@@ -218,6 +176,81 @@
               "name": "variable.other.member.lig"
             }
           }
+        }
+      ]
+    },
+    "expressions": {
+      "patterns": [
+        {
+          "name": "meta.annotation.lig",
+          "match": "(?:(?<![^\\x09-\\x0d\\x20\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\x00()\\[\\]{},:.\"])|(?<=\\*/))(?:@override)(?=$|[\\x09-\\x0d\\x20\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\x00()\\[\\]{},:.\"]|//|/\\*)"
+        },
+        {
+          "name": "keyword.control.lig",
+          "match": "(?:(?<![^\\x09-\\x0d\\x20\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\x00()\\[\\]{},:.\"])|(?<=\\*/))(?:function|operator|comparison|object|from|as|import|export|public|private|if|elif|else|for|in|loop|break|next|return)(?=$|[\\x09-\\x0d\\x20\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\x00()\\[\\]{},:.\"]|//|/\\*)"
+        },
+        {
+          "name": "keyword.operator.logical.lig",
+          "match": "(?:(?<![^\\x09-\\x0d\\x20\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\x00()\\[\\]{},:.\"])|(?<=\\*/))(?:and|or|not)(?=$|[\\x09-\\x0d\\x20\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\x00()\\[\\]{},:.\"]|//|/\\*)"
+        },
+        {
+          "name": "constant.language.boolean.lig",
+          "match": "(?:(?<![^\\x09-\\x0d\\x20\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\x00()\\[\\]{},:.\"])|(?<=\\*/))(?:true|false)(?=$|[\\x09-\\x0d\\x20\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\x00()\\[\\]{},:.\"]|//|/\\*)"
+        },
+        {
+          "name": "storage.type.lig",
+          "match": "(?:(?<![^\\x09-\\x0d\\x20\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\x00()\\[\\]{},:.\"])|(?<=\\*/))(?:num|str|bool|\\*vec|func)(?=$|[\\x09-\\x0d\\x20\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\x00()\\[\\]{},:.\"]|//|/\\*)"
+        },
+        {
+          "name": "variable.language.lig",
+          "match": "(?:(?<![^\\x09-\\x0d\\x20\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\x00()\\[\\]{},:.\"])|(?<=\\*/))(?:super)(?=$|[\\x09-\\x0d\\x20\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\x00()\\[\\]{},:.\"]|//|/\\*)"
+        },
+        {
+          "name": "support.function.builtin.lig",
+          "match": "(?<!\\.)(?:(?<![^\\x09-\\x0d\\x20\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\x00()\\[\\]{},:.\"])|(?<=\\*/))(?:print|put|warn|tostr|cantostr|tonum|cantonum|count|args|input|readfile|writefile|appendfile|veccopy|veckeys|haskey|objcopy|floor|ceil|round|abs|sqrt|exit|readlines|exists|contains|find|replace|split|join|upper|lower|trim|startswith|endswith|pad|min|max|sum|sort|reverse|random|randint|seed|set|append|exp|log|dot|matvec)(?=$|[\\x09-\\x0d\\x20\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\x00()\\[\\]{},:.\"]|//|/\\*)"
+        },
+        {
+          "name": "constant.numeric.lig",
+          "match": "(?:(?<![^\\x09-\\x0d\\x20\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\x00()\\[\\]{},:.\"])|(?<=\\*/))[+-]?(?:0[xX][0-9a-fA-F](?:_?[0-9a-fA-F])*|0b[01](?:_?[01])*|0o[0-7](?:_?[0-7])*|[0-9](?:_?[0-9])*(?:\\.[0-9](?:_?[0-9])*)?(?:[eE][+-]?[0-9](?:_?[0-9])*)?)(?=$|[\\x09-\\x0d\\x20\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\x00()\\[\\]{},:.\"]|//|/\\*)"
+        },
+        {
+          "name": "keyword.operator.address.lig",
+          "match": "(?:(?<![^\\x09-\\x0d\\x20\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000()\\[\\]{},:\"])|(?<=\\*/)|(?<=\\.\\.))&(?=$|[\\x09-\\x0d\\x20\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000()\\[\\]{},:\"]|//|/\\*|\\.\\.)"
+        },
+        {
+          "name": "invalid.illegal.address.lig",
+          "match": "&"
+        },
+        {
+          "name": "keyword.operator.lig",
+          "match": "\\.\\.\\.?|(?:(?<![^\\x09-\\x0d\\x20\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\x00()\\[\\]{},:.\"])|(?<=\\*/))(?:==|!=|<=|>=|\\+=|-=|\\*=|/=|=|\\+|-|\\*|/|%|\\^|<|>)(?=$|[\\x09-\\x0d\\x20\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\x00()\\[\\]{},:.\"]|//|/\\*)"
+        },
+        {
+          "name": "entity.name.function.lig",
+          "match": "(?:(?<![^\\x09-\\x0d\\x20\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\x00()\\[\\]{},:.\"])|(?<=\\*/))(?:(?!//|/\\*|&)[^\\x09-\\x0d\\x20\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\x00()\\[\\]{},:.\"])+(?=[\\x09-\\x0d\\x20\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]*\\()"
+        }
+      ]
+    },
+    "brackets": {
+      "patterns": [
+        {
+          "comment": "Rows inside brackets continue the statement, so any whitespace may start them. A row that starts with a statement keyword means that the bracket was left open.",
+          "begin": "[(\\[]",
+          "end": "[)\\]]|^(?=[ \\t]*(?:\\}|(?:if|elif|else|for|loop|break|next|return|import|export|object|public|private|@override|function|operator|comparison)(?=$|[\\x09-\\x0d\\x20\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\x00()\\[\\]{},:.\"]|//|/\\*)))",
+          "patterns": [
+            {
+              "include": "#comments"
+            },
+            {
+              "include": "#strings"
+            },
+            {
+              "include": "#brackets"
+            },
+            {
+              "include": "#expressions"
+            }
+          ]
         }
       ]
     }

@@ -1,6 +1,6 @@
 # LIG for Visual Studio Code
 
-LIG のソースコードを編集するための拡張機能です。v0.1.4 は LIG v0.8 に対応します。
+LIG のソースコードを編集するための拡張機能です。v0.1.5 は LIG v0.8 に対応します。
 
 ## 機能
 
@@ -13,7 +13,7 @@ LIG のソースコードを編集するための拡張機能です。v0.1.4 は
 
 ## インストール
 
-1. VS Code の拡張機能ビューで「…」→「VSIX からのインストール」を選択し、`.vsix` ファイルを開くか、`code --install-extension lig-0.1.4.vsix` を実行します。
+1. VS Code の拡張機能ビューで「…」→「VSIX からのインストール」を選択し、`.vsix` ファイルを開くか、`code --install-extension lig-0.1.5.vsix` を実行します。
 2. VS Code でソースファイルを含むフォルダを開いてから、`.lig` ファイルを開きます。LIG が PATH にない場合は設定の `lig.executablePath` に実行ファイルのパスを設定します。パスを引用符で囲む必要はありません。Windows では PATH に加えて、既定のインストール先（`%LOCALAPPDATA%\Programs\LIG\lig.exe`）も確認します。インストール直後に PATH が認識されない場合は、VS Code をすべて閉じて再起動してください。
 3. エディタ右上の実行／コンパイルボタンを使用するか、コマンドパレットから `LIG: Run Current File` / `LIG: Compile Current File` を選択します。
 
@@ -21,7 +21,7 @@ LIG のソースコードを編集するための拡張機能です。v0.1.4 は
 
 実行は `lig <file>`、コンパイルは `lig <file> --compile` を呼び出します。作業ディレクトリは開いているファイルの親ディレクトリです。未保存の変更はコマンド実行前に保存します。他のファイルは必要に応じて事前に保存してください。ネイティブコンパイラが対応する OS／環境が必要です。LIG v0.8 では、前回の実行ファイルがあれば新しいものに置き換えます。未信頼のワークスペースでは実行・コンパイルを無効にします。
 
-LIG では空白や構文の区切り文字で名前を分けます。たとえば a+b、-x、z^2 はそれぞれ一つの名前であり、a + b、- x、z ^ 2 は演算です。Unicode の名前、独自演算子の宣言、不正な全角スペースの字下げの色分けに対応します。
+LIG では空白や構文の区切り文字で名前を分けます。たとえば a+b、-x、z^2 はそれぞれ一つの名前であり、a + b、- x、z ^ 2 は演算です。Unicode の名前、独自演算子の宣言、不正な全角スペースの字下げの色分けに対応します。括弧の中で改行した行は、行頭に全角スペースがあっても誤りとして表示しません。
 
 v0.8 で加わった `break`、`next`、`haskey`、`veckeys` の色分けと補完に対応します。`*vec`、`*Hero` などのポインタ型（引数・フィールド）、`&` の生成表記に対応します。`&` は、`&[1]` や `(& [1])` のように括弧やカンマの隣にも書けます。`&a` のように名前とつなげた場合は不正な字句として強調表示します。旧型名 `vec`・`obj` は補完候補から削除しました。`exp`、`log`、`dot`、`matvec`、`sum` を組み込み関数として補完し、廃止された `mlexp`、`mllog`、`mldot`、`mlmatvec`、`vsum` は候補から除外します。任意のクラスの型名は型の位置で字句的に色分けしますが、クラス名の解決・補完は行いません。
 
@@ -33,18 +33,15 @@ v0.8 で加わった `break`、`next`、`haskey`、`veckeys` の色分けと補�
 
 ```sh
 npm ci
-npm run generate
 npm test
 npm run package
 ```
 
-生成済みのデータもリポジトリに含めるため、拡張機能を使うだけなら Node.js は不要です。VS Code で `vscode/` を開き、拡張機能開発ホストを起動して動作確認することもできます。
+拡張機能を使うだけなら Node.js は不要です。VS Code で `vscode/` を開き、拡張機能開発ホストを起動して動作確認することもできます。
 
 ### LIG の仕様変更への追従
 
-- 組み込み関数と型名の一覧は Rust 処理系の `BUILTINS` と `is_type` から生成します（内部コンパイラ用の関数は除外）。
-- キーワード、字句規則、インデントは `scripts/generate.js` にまとめています。文法を変更した場合はここを更新してください。LIG の構文解析器を拡張機能内に再実装しません。
-- `npm run generate` で補完データ、TextMate 文法、言語設定を一括生成します。
-- `npm run check:generated` で生成ファイルの更新漏れを検出します。
+- 補完の一覧は `src/language-data.json`、色分けは `syntaxes/lig.tmLanguage.json`、括弧やインデントは `language-configuration.json` を直接編集します。LIG の構文解析器を拡張機能内に再実装しません。
+- 組み込み関数を増減したときは、`src/language-data.json` と `syntaxes/lig.tmLanguage.json` の両方を直します。`npm test` は、Rust 処理系の `BUILTINS`（内部コンパイラ用の関数は除く）との違いを検出します。
 
 LIG Wiki: https://lig-wiki.vercel.app/
