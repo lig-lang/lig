@@ -458,10 +458,9 @@
     "out": "6\n[2, 3, 4, 9, 10]\nabc\n"
   },
   {
-    "name": "exit and destructor",
+    "name": "exit skips destructors",
     "source": "objects/exit-and-destructor.lig",
-    "out": "A\n",
-    "probe": true
+    "out": ""
   },
   {
     "name": "function identity across export boundary",
