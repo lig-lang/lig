@@ -1,0 +1,14 @@
+object Point {
+    num x
+    num y
+    public:
+    function Point(num) as (n)
+        x = n
+    function sum()
+        return (
+            x
+            + y
+        )
+}
+p = & Point(1)
+print(p.sum())

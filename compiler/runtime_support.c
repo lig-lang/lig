@@ -140,7 +140,9 @@ typedef struct {
     const Text *source;
 } SourceLocation;
 
-const SourceLocation *lig_native_location;
+// The generated code numbers its source locations from 1. 0 stands for no location.
+extern const SourceLocation lig_native_locations[];
+uint32_t lig_native_location;
 
 static size_t display_width(const Text *text, int diagnostic);
 
@@ -159,7 +161,7 @@ static size_t diagnostic_indent(const Text *text, size_t *first, size_t *last) {
 static _Noreturn void finish_failure(void) {
     fputc('\n', stderr);
     if (lig_native_location) {
-        const SourceLocation *location = lig_native_location;
+        const SourceLocation *location = &lig_native_locations[lig_native_location - 1];
         const Text *source = location->source;
         int prefix = fprintf(stderr, "(line %" PRIu64 ") ", location->line);
         for (size_t i = 0; i < source->length; ++i) {

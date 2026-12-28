@@ -143,7 +143,8 @@
     "name": "nested function declaration",
     "source": "functions/nested-function-declaration.lig",
     "status": 1,
-    "out": ""
+    "out": "",
+    "errorPattern": "expected an expression, found \"function\"|functions must be defined at file scope"
   },
   {
     "name": "returnless function is not a value",
@@ -559,7 +560,8 @@
     "name": "a built-in operator cannot be a variable name",
     "source": "operators/builtin-operator-as-name.lig",
     "status": 1,
-    "out": ""
+    "out": "",
+    "diagnostic": "expected an expression, found \"=\""
   },
   {
     "name": "fullwidth-indent cannot silently end an indented block",
@@ -800,7 +802,8 @@
     "name": "pointer: address operator reserved",
     "source": "pointers/address-operator-reserved.lig",
     "status": 1,
-    "out": ""
+    "out": "",
+    "diagnostic": "expected an operator name"
   },
   {
     "name": "pointer: address next to delimiters",
@@ -846,11 +849,11 @@
     "diagnostic": "(line 1)"
   },
   {
-    "name": "runtime error inside continued brackets",
+    "name": "undefined name in brackets reports its own line",
     "source": "syntax/continued-runtime-error.lig",
     "status": 1,
     "out": "",
-    "errorPattern": "(?m)^Error: .*not defined\\n\\(line 2\\) "
+    "errorPattern": "(?m)^Error: .*not defined\\n\\(line 3\\) "
   },
   {
     "name": "parent constructor through super",
@@ -892,7 +895,8 @@
     "name": "vector key test needs a string",
     "source": "builtins/haskey-number.lig",
     "status": 1,
-    "out": ""
+    "out": "",
+    "errorPattern": "invalid arguments to haskey|expected str"
   },
   {
     "name": "replaced values are released",
@@ -922,7 +926,8 @@
     "name": "next is a reserved word",
     "source": "control-flow/next-reserved.lig",
     "status": 1,
-    "out": ""
+    "out": "",
+    "errorPattern": "next must be inside for or loop|unexpected \"=\""
   },
   {
     "name": "break takes no value",
@@ -960,11 +965,67 @@
     "diagnostic": "(line 3)"
   },
   {
-    "name": "invalid expression in brackets reports the first line",
+    "name": "invalid expression in brackets reports the unexpected word",
     "source": "syntax/continued-invalid-expression.lig",
     "status": 1,
     "out": "",
-    "diagnostic": "(line 1)"
+    "diagnostic": "(line 3)"
+  },
+  {
+    "name": "missing comma in brackets reports the unexpected value",
+    "source": "syntax/continued-missing-comma.lig",
+    "status": 1,
+    "out": "",
+    "errorPattern": "(?m)^Error: expected \",\", found number\\n\\(line 4\\) "
+  },
+  {
+    "name": "division by zero in brackets reports the operator",
+    "source": "syntax/continued-zero-division.lig",
+    "status": 1,
+    "out": "",
+    "errorPattern": "(?m)^Error: .*zero.*\\n\\(line 5\\) "
+  },
+  {
+    "name": "call in brackets reports its own line",
+    "source": "syntax/continued-call.lig",
+    "status": 1,
+    "out": "",
+    "errorPattern": "(?m)^Error: .*\\n\\(line 5\\) "
+  },
+  {
+    "name": "condition in brackets reports the operator",
+    "source": "syntax/continued-condition.lig",
+    "status": 1,
+    "out": "",
+    "errorPattern": "(?m)^Error: expected bool\\n\\(line 3\\) "
+  },
+  {
+    "name": "field in brackets reports its own line",
+    "source": "syntax/continued-field.lig",
+    "status": 1,
+    "out": "",
+    "errorPattern": "(?m)^Error: .*uninitialized\\n\\(line 10\\) "
+  },
+  {
+    "name": "operator after a method parameter reports its own line",
+    "source": "syntax/continued-parameter.lig",
+    "status": 1,
+    "out": "",
+    "errorPattern": "(?m)^Error: .*zero.*\\n\\(line 5\\) "
+  },
+  {
+    "name": "comparison in brackets reports the operator",
+    "source": "syntax/continued-comparison.lig",
+    "status": 1,
+    "out": "",
+    "errorPattern": "(?m)^Error: .*\\n\\(line 3\\) "
+  },
+  {
+    "name": "duplicate key in brackets reports the key",
+    "source": "syntax/continued-duplicate-key.lig",
+    "status": 1,
+    "out": "",
+    "errorPattern": "(?m)^Error: duplicate key.*\\n\\(line 3\\) "
   },
   {
     "name": "constructor search continues to ancestors by arguments",

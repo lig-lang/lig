@@ -1,0 +1,7 @@
+function half(num) as (n)
+    return n / 2
+print([
+    half(4),
+    half("4"),
+    half(6)
+])

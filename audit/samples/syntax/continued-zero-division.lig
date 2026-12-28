@@ -1,0 +1,7 @@
+total = 10
+members = 0
+print(
+    total
+    / members
+    + 1
+)

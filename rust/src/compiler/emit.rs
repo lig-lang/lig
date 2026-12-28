@@ -231,7 +231,7 @@ impl Emitter<'_> {
                     Token::Str(value) => write!(self.out, "Token::Str({value:?}.into())")?,
                     Token::Int(value) => write!(self.out, "Token::Int({value}i64)")?,
                     Token::Real(value) => write!(self.out, "Token::Real(f64::from_bits({}u64))", value.to_bits())?,
-                    Token::MinimumMagnitude(line) => write!(self.out, "Token::MinimumMagnitude({line})")?,
+                    Token::MinimumMagnitude => self.out.push_str("Token::MinimumMagnitude"),
                 }
             }
             Expr::Bool(value) => write!(self.out, "Bool({value}")?,
@@ -263,6 +263,10 @@ impl Emitter<'_> {
             }
             Expr::Address(base) => {
                 self.out.push_str("Address(");
+                self.boxed(base)?;
+            }
+            Expr::At(line, base) => {
+                write!(self.out, "At({line}, ")?;
                 self.boxed(base)?;
             }
             Expr::Expand(base) => {

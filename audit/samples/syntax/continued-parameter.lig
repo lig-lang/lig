@@ -1,0 +1,9 @@
+object Rate {
+    public:
+    function inverse(num) as (x)
+        return (
+            1 / x
+        )
+}
+r = & Rate()
+print(r.inverse(0))

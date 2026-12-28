@@ -5,6 +5,7 @@ pub(super) struct Names {
     slots: HashMap<String, usize>,
     texts: HashMap<usize, String>,
     next: usize,
+    line: usize, // the line that an error in the visited expression would name
 }
 
 impl Names {
@@ -18,7 +19,8 @@ impl Names {
         for (class, _) in &mut program.classes {
             for method in &mut class.methods { self.function(Rc::make_mut(method)); }
         }
-        for (_, args, value, _) in &mut program.special {
+        for (_, args, value, line) in &mut program.special {
+            self.line = *line;
             for arg in args { self.expression(arg); }
             self.expression(value);
         }
@@ -49,6 +51,7 @@ impl Names {
 
     fn block(&mut self, statements: &mut [Stmt]) {
         for statement in statements {
+            self.line = statement.line;
             match &mut statement.kind {
                 Kind::Set(target, op, value, _) => {
                     self.expression(target);
@@ -65,6 +68,15 @@ impl Names {
     }
 
     fn expression(&mut self, expr: &mut Expr) {
+        // A mark is needed only where the line differs from the one around it. An entry or a
+        // comparison keeps its mark when the value has another, which would be taken for it.
+        if let Expr::At(line, inner) = expr {
+            let outer = std::mem::replace(&mut self.line, *line);
+            self.expression(inner);
+            self.line = outer;
+            if *line == outer && !matches!(**inner, Expr::At(..)) { *expr = std::mem::replace(inner, Expr::Bool(false)); }
+            return;
+        }
         match expr {
             Expr::Name(name) => self.symbol(name),
             Expr::Vec(items) => self.entries(items),
@@ -81,7 +93,7 @@ impl Names {
                 self.expression(first);
                 for (op, operand) in tests { self.symbol(op); self.expression(operand); }
             }
-            Expr::Bool(_) | Expr::Literal(_) => {}
+            Expr::Bool(_) | Expr::Literal(_) | Expr::At(..) => {}
         }
     }
 

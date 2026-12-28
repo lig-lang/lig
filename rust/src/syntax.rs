@@ -8,7 +8,7 @@ pub enum Token {
     Str(String),
     Int(i64),
     Real(f64),
-    MinimumMagnitude(usize), // the line it is written on
+    MinimumMagnitude, // valid only after a minus sign
 }
 
 #[derive(Clone)]
@@ -16,7 +16,16 @@ pub struct Line {
     pub number: usize,
     pub indent: usize,
     pub tokens: Vec<Token>,
+    rows: Vec<(usize, usize)>, // the first token and the number of each continued row
     else_tail: Option<(usize, usize)>,
+}
+
+impl Line {
+    // Returns the row that a token is written on, or the last row past the end.
+    fn row(&self, token: usize) -> usize {
+        let after = self.rows.partition_point(|&(first, _)| first <= token);
+        after.checked_sub(1).map_or(self.number, |index| self.rows[index].1)
+    }
 }
 
 pub fn word(token: Option<&Token>) -> Option<&str> {
@@ -132,7 +141,7 @@ fn append_number(atom: &str, tokens: &mut Vec<Token>) -> Result<bool> {
     }
     let numeric = match number_literal(unsigned) {
         Err(_) if number(&format!("-{unsigned}")) == Ok(Token::Int(i64::MIN)) =>
-            Some(Token::MinimumMagnitude(0)),
+            Some(Token::MinimumMagnitude),
         result => result?,
     };
     let Some(numeric) = numeric else { return Ok(false); };
@@ -264,12 +273,10 @@ pub fn lex(source: &str) -> Result<Vec<Line>> {
         // A line break inside ( ) or [ ] is a space, so those rows join the line that opened them.
         let continued = !open.is_empty();
         if continued && word(tokens.first()).is_some_and(statement_keyword) { break; }
-        // The magnitude of the smallest integer is valid only after a minus sign.
         let mut previous = lines.last().filter(|_| continued).and_then(|line| line.tokens.last());
-        for token in &mut tokens {
-            if let Token::MinimumMagnitude(line) = token {
-                *line = row + 1;
-                if word(previous) != Some("-") { return Err(format!("integer out of range (line {line})")); }
+        for token in &tokens {
+            if matches!(token, Token::MinimumMagnitude) && word(previous) != Some("-") {
+                return Err(format!("integer out of range (line {})", row + 1));
             }
             previous = Some(token);
         }
@@ -281,8 +288,11 @@ pub fn lex(source: &str) -> Result<Vec<Line>> {
             }
         }
         match lines.last_mut().filter(|_| continued) {
-            Some(line) => line.tokens.extend(tokens),
-            None => lines.push(Line { number: row + 1, indent, tokens, else_tail }),
+            Some(line) => {
+                line.rows.push((line.tokens.len(), row + 1));
+                line.tokens.extend(tokens);
+            }
+            None => lines.push(Line { number: row + 1, indent, tokens, rows: Vec::new(), else_tail }),
         }
     }
     if let Some((round, line)) = open.last() {
@@ -318,6 +328,22 @@ pub enum Expr {
     Unary(Symbol, Box<Expr>),
     Binary(Symbol, Box<Expr>, Box<Expr>),
     Compare(Box<Expr>, Vec<(Symbol, Expr)>),
+    // Marks the line of an expression, an entry or a comparison in a statement of several lines.
+    At(usize, Box<Expr>),
+}
+
+impl Expr {
+    // Splits off the line of an expression.
+    pub fn located(&self) -> (Option<usize>, &Expr) {
+        match self {
+            Expr::At(line, expr) => (Some(*line), expr),
+            expr => (None, expr),
+        }
+    }
+
+    fn without_line(self) -> Expr {
+        match self { Expr::At(_, expr) => *expr, expr => expr }
+    }
 }
 
 #[derive(Clone)]
@@ -412,10 +438,10 @@ impl Ops {
     }
 }
 
-struct Cursor<'a> { tokens: &'a [Token], pos: usize, ops: &'a Ops }
+struct Cursor<'a> { line: &'a Line, tokens: &'a [Token], pos: usize, ops: &'a Ops }
 
 impl<'a> Cursor<'a> {
-    fn new(tokens: &'a [Token], ops: &'a Ops) -> Self { Self { tokens, pos: 0, ops } }
+    fn new(line: &'a Line, ops: &'a Ops) -> Self { Self { line, tokens: &line.tokens, pos: 0, ops } }
     fn peek(&self) -> Option<&'a str> { word(self.tokens.get(self.pos)) }
     fn at(&self, s: &str) -> bool { self.peek() == Some(s) }
     fn eat(&mut self, s: &str) -> bool {
@@ -425,10 +451,16 @@ impl<'a> Cursor<'a> {
         if self.eat(s) { Ok(()) } else { Err(self.expected(&format!("{s:?}"))) }
     }
     fn expected(&self, what: &str) -> String {
-        match self.tokens.get(self.pos) {
+        self.error(match self.tokens.get(self.pos) {
             Some(token) => format!("expected {what}, found {}", found(token)),
             None => format!("expected {what}"),
-        }
+        })
+    }
+    // Reports an error on the row of the next token.
+    fn error(&self, message: String) -> String { on_line(message, self.line.row(self.pos)) }
+    // Marks the row of a token. A statement of one line needs no marks.
+    fn at_token(&self, token: usize, expr: Expr) -> Expr {
+        if self.line.rows.is_empty() { expr } else { Expr::At(self.line.row(token), Box::new(expr)) }
     }
     fn name(&mut self) -> Result<String> {
         let name = self.peek().filter(|s| bare_name(s))
@@ -438,12 +470,12 @@ impl<'a> Cursor<'a> {
     }
     fn end(&self) -> Result<()> {
         if self.pos == self.tokens.len() { Ok(()) } else {
-            Err(format!("unexpected {}", found(&self.tokens[self.pos])))
+            Err(self.error(format!("unexpected {}", found(&self.tokens[self.pos]))))
         }
     }
     // An assignment cannot appear inside a condition or parentheses.
     fn no_assignment(&self) -> Result<()> {
-        if self.at("=") { Err("unexpected \"=\"; use \"==\" to compare".into()) } else { Ok(()) }
+        if self.at("=") { Err(self.error("unexpected \"=\"; use \"==\" to compare".into())) } else { Ok(()) }
     }
     fn condition(&mut self) -> Result<Expr> {
         let condition = self.expr(0)?;
@@ -453,7 +485,8 @@ impl<'a> Cursor<'a> {
     }
 
     fn expr(&mut self, min: u8) -> Result<Expr> {
-        let token = self.tokens.get(self.pos).ok_or("expected an expression")?.clone();
+        let token = self.tokens.get(self.pos).ok_or_else(|| self.expected("an expression"))?.clone();
+        let start = self.pos;
         self.pos += 1;
         let mut left = match token {
             Token::Word(ref s) if s == "(" => {
@@ -465,47 +498,54 @@ impl<'a> Cursor<'a> {
             Token::Word(ref s) if s == "[" => {
                 Expr::Vec(self.entries("]")?)
             }
-            Token::Word(ref s) if s == "&" => Expr::Address(Box::new(self.expr(10)?)),
+            Token::Word(ref s) if s == "&" => {
+                let body = self.expr(10)?;
+                self.at_token(start, Expr::Address(Box::new(body)))
+            }
             Token::Word(ref s) if s == "true" || s == "false" => Expr::Bool(s == "true"),
             Token::Word(s) if s == "not" || s == "+" || s == "-" || self.ops.prefix.contains(&s) => {
-                if s == "-" && matches!(self.tokens.get(self.pos), Some(Token::MinimumMagnitude(_)))
+                if s == "-" && matches!(self.tokens.get(self.pos), Some(Token::MinimumMagnitude))
                     && word(self.tokens.get(self.pos + 1)) != Some("^") {
                     self.pos += 1;
                     Expr::Literal(Token::Int(i64::MIN))
                 } else {
                     let power = if s == "not" { 3 } else { 8 };
-                    Expr::Unary(s.into(), Box::new(self.expr(power)?))
+                    let operand = self.expr(power)?;
+                    self.at_token(start, Expr::Unary(s.into(), Box::new(operand)))
                 }
             }
-            Token::MinimumMagnitude(line) => return Err(format!("integer out of range (line {line})")),
+            Token::MinimumMagnitude => { self.pos = start; return Err(self.error("integer out of range".into())); }
             Token::Word(s) if bare_name(&s) && self.ops.precedence(&s).is_none()
-                && !self.ops.postfix.contains(&s) => Expr::Name(s.into()),
-            Token::Word(_) => { self.pos -= 1; return Err(self.expected("an expression")); }
+                && !self.ops.postfix.contains(&s) => self.at_token(start, Expr::Name(s.into())),
+            Token::Word(_) => { self.pos = start; return Err(self.expected("an expression")); }
             other => Expr::Literal(other),
         };
 
         while let Some(op) = self.peek() {
+            let start = self.pos;
             match op {
                 "(" => {
                     self.pos += 1;
-                    left = Expr::Call(Box::new(left), self.entries(")")?);
+                    let args = self.entries(")")?;
+                    left = self.at_token(start, Expr::Call(Box::new(left), args));
                     continue;
                 }
                 "[" => {
                     self.pos += 1;
                     let index = self.sequence()?;
                     self.expect("]")?;
-                    left = Expr::Get(Box::new(left), Box::new(index));
+                    left = self.at_token(start, Expr::Get(Box::new(left), Box::new(index)));
                     continue;
                 }
                 "." => {
                     self.pos += 1;
-                    left = Expr::Field(Box::new(left), self.name()?);
+                    let name = self.name()?;
+                    left = self.at_token(start + 1, Expr::Field(Box::new(left), name));
                     continue;
                 }
                 op if self.ops.postfix.contains(op) => {
                     self.pos += 1;
-                    left = Expr::Unary(op.to_string().into(), Box::new(left));
+                    left = self.at_token(start, Expr::Unary(op.to_string().into(), Box::new(left)));
                     continue;
                 }
                 _ => {}
@@ -514,14 +554,16 @@ impl<'a> Cursor<'a> {
             self.pos += 1;
             let right = self.expr(if op == "^" { power } else { power + 1 })?;
             if power == 4 {
-                let mut chain = vec![(op.to_string().into(), right)];
+                let mut chain = vec![(op.to_string().into(), self.at_token(start, right))];
                 while let Some(next) = self.peek().filter(|op| self.ops.precedence(op) == Some(4)) {
+                    let start = self.pos;
                     self.pos += 1;
-                    chain.push((next.to_string().into(), self.expr(5)?));
+                    let right = self.expr(5)?;
+                    chain.push((next.to_string().into(), self.at_token(start, right)));
                 }
                 left = Expr::Compare(Box::new(left), chain);
             } else {
-                left = Expr::Binary(op.to_string().into(), Box::new(left), Box::new(right));
+                left = self.at_token(start, Expr::Binary(op.to_string().into(), Box::new(left), Box::new(right)));
             }
         }
         Ok(left)
@@ -542,8 +584,14 @@ impl<'a> Cursor<'a> {
         let mut entries = Vec::new();
         if self.eat(close) { return Ok(entries); }
         loop {
+            let start = self.pos;
             let first = self.sequence()?;
-            entries.push(if self.eat(":") { (Some(first), self.expr(0)?) } else { (None, first) });
+            entries.push(if self.eat(":") {
+                let value = self.expr(0)?;
+                (Some(first), self.at_token(start, value))
+            } else if matches!(first, Expr::Range(..) | Expr::Expand(_)) {
+                (None, self.at_token(start, first))
+            } else { (None, first) });
             if self.eat(close) { return Ok(entries); }
             self.expect(",")?;
         }
@@ -554,8 +602,8 @@ impl<'a> Cursor<'a> {
         let mut types = Vec::new();
         if self.eat(")") { return Ok(types); }
         loop {
-            let kind = self.peek().ok_or("expected a parameter type")?.to_string();
-            if !is_type(&kind) { return Err(format!("unsupported parameter type {kind}")); }
+            let kind = self.peek().ok_or_else(|| self.error("expected a parameter type".into()))?.to_string();
+            if !is_type(&kind) { return Err(self.error(format!("unsupported parameter type {kind}"))); }
             self.pos += 1;
             types.push(kind);
             if self.eat(")") { return Ok(types); }
@@ -575,16 +623,17 @@ impl<'a> Cursor<'a> {
     }
 }
 
-pub fn operator_header(tokens: &[Token]) -> Result<Option<(String, String, bool)>> {
-    let exported = word(tokens.first()) == Some("export");
+pub fn operator_header(line: &Line) -> Result<Option<(String, String, bool)>> {
+    let exported = word(line.tokens.first()) == Some("export");
     let index = usize::from(exported);
-    let kind = word(tokens.get(index));
+    let kind = word(line.tokens.get(index));
     if !matches!(kind, Some("operator" | "comparison")) { return Ok(None); }
     let default_ops = Ops::default();
-    let mut c = Cursor::new(&tokens[index + 1..], &default_ops);
+    let mut c = Cursor::new(line, &default_ops);
+    c.pos = index + 1;
     let prefix = !c.at("(");
     if !prefix { c.types()?; }
-    let name = c.peek().filter(|name| operator_name(name)).ok_or("expected an operator name")?.to_string();
+    let name = c.peek().filter(|name| operator_name(name)).ok_or_else(|| c.error("expected an operator name".into()))?.to_string();
     c.pos += 1;
     let style = if kind == Some("comparison") { "comparison" }
         else if prefix { "prefix" } else if c.at("(") { "infix" } else { "postfix" };
@@ -617,6 +666,11 @@ pub enum ParseError {
     ElseArguments { line: usize, start: usize, end: usize },
 }
 
+// Adds a line to an error that does not name one yet.
+pub fn on_line(message: String, line: usize) -> String {
+    if message.contains("(line ") { message } else { format!("{message} (line {line})") }
+}
+
 type ParseResult<T> = std::result::Result<T, ParseError>;
 
 impl From<String> for ParseError {
@@ -630,8 +684,7 @@ impl From<&str> for ParseError {
 impl ParseError {
     fn on_line(self, line: usize) -> Self {
         match self {
-            Self::Message(message) if !message.contains("(line ") =>
-                Self::Message(format!("{message} (line {line})")),
+            Self::Message(message) => Self::Message(on_line(message, line)),
             error => error,
         }
     }
@@ -644,7 +697,7 @@ pub fn parse(lines: &[Line], ops: &Ops) -> ParseResult<Program> {
         let line = line.clone();
         if line.indent != 0 { return Err(format!("unexpected indentation (line {})", line.number).into()); }
         p.i += 1;
-        let mut c = Cursor::new(&line.tokens, ops);
+        let mut c = Cursor::new(&line, ops);
         let export = c.eat("export");
         let result: ParseResult<()> = (|| {
             match c.peek() {
@@ -655,7 +708,7 @@ pub fn parse(lines: &[Line], ops: &Ops) -> ParseResult<Program> {
                     program.functions.push((Rc::new(function), export));
                 }
                 Some("operator" | "comparison") => {
-                    let (name, _, _) = operator_header(&line.tokens)?.ok_or("expected operator")?;
+                    let (name, _, _) = operator_header(&line)?.ok_or("expected operator")?;
                     c.pos += 1;
                     let mut types = if c.at("(") { c.types()? } else { Vec::new() };
                     c.pos += 1;
@@ -666,7 +719,7 @@ pub fn parse(lines: &[Line], ops: &Ops) -> ParseResult<Program> {
                 _ => {
                     let stmt = p.statement(&mut c, &line, export)?;
                     if let Kind::Set(Expr::Call(callee, args), op, value, exported) = &stmt.kind {
-                        let Expr::Name(name) = callee.as_ref() else { return Err("expected a function name in a one-value definition".into()); };
+                        let (_, Expr::Name(name)) = callee.located() else { return Err("expected a function name in a one-value definition".into()); };
                         if op != "=" || *exported || !program.functions.iter().any(|(f, _)| f.name == name.text) {
                             return Err("one-value definition must follow its function in this file".into());
                         }
@@ -700,7 +753,7 @@ impl Parser<'_> {
         while let Some(line) = self.lines.get(self.i).filter(|line| line.indent >= indent).cloned() {
             if line.indent != indent { return Err(format!("unexpected indentation (line {})", line.number).into()); }
             self.i += 1;
-            let mut c = Cursor::new(&line.tokens, self.ops);
+            let mut c = Cursor::new(&line, self.ops);
             stmts.push(self.statement(&mut c, &line, false)
                 .map_err(|error| error.on_line(line.number))?);
         }
@@ -754,7 +807,7 @@ impl Parser<'_> {
                 if let Some(op @ ("=" | "+=" | "-=" | "*=" | "/=")) = c.peek() {
                     c.pos += 1;
                     if export && !matches!(&target, Expr::Name(_)) { return Err("expected an exported name".into()); }
-                    Kind::Set(target, op.to_string(), c.expr(0)?, export)
+                    Kind::Set(target.without_line(), op.to_string(), c.expr(0)?, export)
                 } else if export { return Err("expected a definition after export".into()); }
                 else { Kind::Expression(target) }
             }
@@ -772,7 +825,7 @@ impl Parser<'_> {
             match word(next.tokens.first()) {
                 Some("elif") => {
                     self.i += 1;
-                    let mut cursor = Cursor::new(&next.tokens, self.ops);
+                    let mut cursor = Cursor::new(&next, self.ops);
                     let kind = self.if_branch(&mut cursor, indent)
                         .map_err(|error| error.on_line(next.number))?;
                     no.push(Stmt { line: next.number, kind });
@@ -829,7 +882,7 @@ impl Parser<'_> {
 
     // Adds one row of an object to the class. Returns true at the closing brace.
     fn member(&mut self, member: &Line, indent: usize, class: &mut Class, public: &mut bool, override_: &mut bool) -> ParseResult<bool> {
-        let mut m = Cursor::new(&member.tokens, self.ops);
+        let mut m = Cursor::new(member, self.ops);
         if m.eat("}") {
             m.end()?;
             if member.indent != indent || *override_ { return Err("invalid object closing brace".into()); }

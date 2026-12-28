@@ -284,8 +284,8 @@ impl Vm {
         let mut ops = Ops::default();
         let mut all = Vec::new();
         for line in &lines {
-            if let Some(op) = syntax::operator_header(&line.tokens)
-                .map_err(|error| diagnostic(&path, &source, line.number, &error, None))? {
+            if let Some(op) = syntax::operator_header(line)
+                .map_err(|error| annotate(syntax::on_line(error, line.number)))? {
                 if line.indent != 0 { return Err(diagnostic(&path, &source, line.number, "operator must be at file scope", None)); }
                 if all.iter().any(|(name, style, _)| name == &op.0 && style != &op.1) {
                     return Err(diagnostic(&path, &source, line.number, &format!("operator {:?} has more than one placement", op.0), None));
@@ -391,9 +391,9 @@ impl Vm {
                 self.validate_class((module, index), &mut HashSet::new())?;
             }
             for (name, args, value, line) in self.modules[module].program.special.clone() {
-                let args = args.iter().map(|e| self.literal(e)).collect::<Result<Vec<_>>>()
+                let args = args.iter().map(|e| self.literal(module, e)).collect::<Result<Vec<_>>>()
                     .map_err(|e| self.at(module, line, e))?;
-                let value = self.literal(&value).and_then(Value::storable).map_err(|e| self.at(module, line, e))?;
+                let value = self.literal(module, &value).and_then(Value::storable).map_err(|e| self.at(module, line, e))?;
                 let slot = self.names.slot(&name).expect("registered function");
                 let overloads = self.modules[module].overloads(slot);
                 if !overloads.iter().any(|(f, _)| f.types.len() == args.len()
@@ -626,20 +626,32 @@ impl Vm {
         Ok(result)
     }
 
-    fn literal(&self, expr: &Expr) -> Result<Value> {
+    // Adds the line of the expression to an error, unless it already names one.
+    #[cold]
+    fn at_expr(&self, module: ModuleId, line: Option<usize>, error: String) -> String {
+        match line {
+            Some(line) => self.at(module, line, error),
+            None => error,
+        }
+    }
+
+    fn literal(&self, module: ModuleId, expr: &Expr) -> Result<Value> {
         match expr {
+            Expr::At(line, value) => self.literal(module, value).map_err(|error| self.at(module, *line, error)),
             Expr::Literal(t) => literal_token(t),
             Expr::Bool(b) => Ok(Value::Bool(*b)),
-            Expr::Unary(op, value) if op.text == "-" || op.text == "+" => unary_number(&op.text, self.literal(value)?),
+            Expr::Unary(op, value) if op.text == "-" || op.text == "+" => unary_number(&op.text, self.literal(module, value)?),
             Expr::Vec(items) => {
                 let mut data = Vec::new();
                 for (key, value) in items {
-                    let name = key.as_ref().map(|k| self.literal(k).and_then(as_key)).transpose()?;
-                    insert_literal(&mut data, name, self.literal(value)?.materialize())?;
+                    let (line, value) = value.located();
+                    key.as_ref().map(|k| self.literal(module, k).and_then(as_key)).transpose()
+                        .and_then(|name| insert_literal(&mut data, name, self.literal(module, value)?.materialize()))
+                        .map_err(|error| self.at_expr(module, line, error))?;
                 }
                 Ok(Value::RawVec(Vector::create(data)))
             }
-            Expr::Address(value) => self.literal(value)?.address(),
+            Expr::Address(value) => self.literal(module, value)?.address(),
             _ => Err("one-value definitions require literals".into()),
         }
     }
@@ -728,7 +740,11 @@ impl Vm {
                 } else { value };
                 self.assign(frame, location, value.storable()?)?;
             }
-            Kind::Expression(expr) => { self.eval(frame, expr)?; }
+            Kind::Expression(expr) => {
+                // Only a call written as a statement may produce no value.
+                let (line, expr) = expr.located();
+                self.eval(frame, expr).map_err(|error| self.at_expr(frame.module, line, error))?;
+            }
             Kind::Return(expr) => {
                 let value = if let Some(expr) = expr { self.value(frame, expr)? } else { Value::Void };
                 if frame.local.is_none() { return Err("return outside a function".into()); }
@@ -751,9 +767,12 @@ impl Vm {
             Kind::Next => return Ok(Flow::Next),
             Kind::For(name, expression, body) => {
                 if let Expr::Vec(items) = expression {
-                    if let [(None, Expr::Range(first, last))] = items.as_slice() {
-                        let (first, last) = self.bounds(frame, first, last)?;
-                        range_len(first, last)?;
+                    if let [(None, range)] = items.as_slice()
+                        && let (line, Expr::Range(first, last)) = range.located()
+                    {
+                        let (first, last) = self.bounds(frame, first, last)
+                            .and_then(|(first, last)| range_len(first, last).map(|_| (first, last)))
+                            .map_err(|error| self.at_expr(frame.module, line, error))?;
                         return self.for_values(frame, name.slot, body, (first..=last).map(Value::Int));
                     }
                 }
@@ -863,29 +882,37 @@ impl Vm {
     fn eval_entries(&mut self, frame: &mut Frame, items: &[(Option<Expr>, Expr)], literal: bool) -> Result<Entries> {
         let mut data = Vec::new();
         for (key, expr) in items {
-            let name = key.as_ref().map(|k| self.value(frame, k).and_then(as_key)).transpose()?;
-            match (name, expr) {
-                (None, Expr::Range(first, last)) => {
-                    let (first, last) = self.bounds(frame, first, last)?;
-                    let count = range_len(first, last)?;
-                    data.try_reserve(count).map_err(|_| "range is too large")?;
-                    data.extend((first..=last).map(|n| (None, Value::Int(n))));
-                }
-                (None, Expr::Expand(expr)) => {
-                    let entries = match self.value(frame, expr)?.materialize() {
-                        Value::Vec(vector) => vector.entries().clone(),
-                        Value::Str(s) => s.chars().map(|c| (None, Value::string(c.to_string()))).collect(),
-                        _ => return Err("expansion needs a vec or str".into()),
-                    };
-                    for (key, value) in entries { insert_literal(&mut data, key, value)?; }
-                }
-                (name, expr) => {
-                    let value = self.value(frame, expr)?;
-                    insert_literal(&mut data, name, if literal { value.materialize() } else { value })?;
-                }
-            }
+            let (line, expr) = expr.located();
+            self.eval_entry(frame, &mut data, key.as_ref(), expr, literal)
+                .map_err(|error| self.at_expr(frame.module, line, error))?;
         }
         Ok(data)
+    }
+
+    #[inline]
+    fn eval_entry(&mut self, frame: &mut Frame, data: &mut Entries, key: Option<&Expr>, expr: &Expr, literal: bool) -> Result<()> {
+        let name = key.map(|k| self.value(frame, k).and_then(as_key)).transpose()?;
+        match (name, expr) {
+            (None, Expr::Range(first, last)) => {
+                let (first, last) = self.bounds(frame, first, last)?;
+                let count = range_len(first, last)?;
+                data.try_reserve(count).map_err(|_| "range is too large")?;
+                data.extend((first..=last).map(|n| (None, Value::Int(n))));
+            }
+            (None, Expr::Expand(expr)) => {
+                let entries = match self.value(frame, expr)?.materialize() {
+                    Value::Vec(vector) => vector.entries().clone(),
+                    Value::Str(s) => s.chars().map(|c| (None, Value::string(c.to_string()))).collect(),
+                    _ => return Err("expansion needs a vec or str".into()),
+                };
+                for (key, value) in entries { insert_literal(data, key, value)?; }
+            }
+            (name, expr) => {
+                let value = self.value(frame, expr)?;
+                insert_literal(data, name, if literal { value.materialize() } else { value })?;
+            }
+        }
+        Ok(())
     }
 
     fn bounds(&mut self, frame: &mut Frame, first: &Expr, last: &Expr) -> Result<(i64, i64)> {
@@ -901,6 +928,7 @@ impl Vm {
         match expr {
             Expr::Literal(t) => literal_token(t),
             Expr::Bool(b) => Ok(Value::Bool(*b)),
+            Expr::At(line, expr) => self.value(frame, expr).map_err(|error| self.at(frame.module, *line, error)),
             Expr::Name(name) => self.lookup(frame, name),
             Expr::Vec(items) => {
                 let data = self.eval_entries(frame, items, true)?;
@@ -974,8 +1002,11 @@ impl Vm {
             Expr::Compare(first, tests) => {
                 let mut left = self.value(frame, first)?;
                 for (op, expr) in tests {
-                    let right = self.value(frame, expr)?;
-                    if !self.binary(frame, &op.text, Some(op.slot), left, right.clone())?.boolean()? { return Ok(Value::Bool(false)); }
+                    let (line, expr) = expr.located();
+                    let right = self.value(frame, expr).map_err(|error| self.at_expr(frame.module, line, error))?;
+                    let holds = self.binary(frame, &op.text, Some(op.slot), left, right.clone()).and_then(Value::boolean)
+                        .map_err(|error| self.at_expr(frame.module, line, error))?;
+                    if !holds { return Ok(Value::Bool(false)); }
                     left = right;
                 }
                 Ok(Value::Bool(true))
@@ -1059,8 +1090,8 @@ impl Vm {
 
     // Recognizes super.Parent as a call target written inside a constructor.
     fn parent_constructor(&mut self, frame: &mut Frame, target: &Expr) -> Result<Option<Value>> {
-        let Expr::Field(base, name) = target else { return Ok(None) };
-        if !frame.constructor || !matches!(&**base, Expr::Name(base) if base.text == "super") { return Ok(None); }
+        let (_, Expr::Field(base, name)) = target.located() else { return Ok(None) };
+        if !frame.constructor || !matches!(base.located().1, Expr::Name(base) if base.text == "super") { return Ok(None); }
         let Some((receiver, owner)) = frame.receiver.clone() else { return Ok(None) };
         let Some(parent) = self.parent(owner)? else { return Ok(None) };
         let own = Value::Call(Callable::Parent(receiver.clone(), parent));
@@ -1307,7 +1338,7 @@ fn literal_token(token: &Token) -> Result<Value> {
         Token::Int(n) => Ok(Value::Int(*n)),
         Token::Real(n) => Ok(Value::Real(*n)),
         Token::Str(s) => Ok(Value::string(s.clone())),
-        Token::Word(_) | Token::MinimumMagnitude(_) => Err("expected a literal".into()),
+        Token::Word(_) | Token::MinimumMagnitude => Err("expected a literal".into()),
     }
 }
 
