@@ -27,22 +27,19 @@ pub fn word(token: Option<&Token>) -> Option<&str> {
 }
 
 // A name may contain operator characters, so a missing space joins an operator to its operands.
-pub fn spacing_hint(text: &str) -> String {
+// Where an operand is expected, only a sign can start one.
+pub fn spacing_hint(text: &str, operand: bool) -> String {
     const OPERATORS: [&str; 17] = ["==", "!=", "<=", ">=", "+=", "-=", "*=", "/=", "=", "+", "-", "*", "/", "%", "^", "<", ">"];
     let found = text.char_indices().find_map(|(at, _)| OPERATORS.iter().find(|op| text[at..].starts_with(**op)).map(|op| (at, *op)));
-    match found {
-        Some((_, op)) if op == text => String::new(),
-        Some((0, "*" | "/" | "%" | "^" | "<" | ">")) => String::new(),
-        Some((0, op)) => format!("; put a space after {op:?}"),
-        Some((at, op)) if at + op.len() == text.len() => format!("; put a space before {op:?}"),
-        Some((_, op)) => format!("; put spaces around {op:?}"),
-        None => String::new(),
-    }
+    let Some((at, op)) = found.filter(|(_, op)| *op != text) else { return String::new(); };
+    if operand && at == 0 && !matches!(op, "+" | "-") { return String::new(); }
+    let place = if at == 0 { "a space after" } else if at + op.len() == text.len() { "a space before" } else { "spaces around" };
+    format!("; if {op:?} is an operator, put {place} it")
 }
 
 fn found(token: &Token) -> String {
     match token {
-        Token::Word(text) => format!("{text:?}{}", spacing_hint(text)),
+        Token::Word(text) => format!("{text:?}{}", spacing_hint(text, false)),
         Token::Str(_) => "string".into(),
         _ => "number".into(),
     }

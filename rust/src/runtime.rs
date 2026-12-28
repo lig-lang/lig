@@ -672,7 +672,7 @@ impl Vm {
             if let Some(value) = self.lookup_local(dep, name, true) { return Ok(value); }
         }
         if name.builtin { return Ok(Value::Call(Callable::Builtin(text.clone()))); }
-        Err(format!("{text:?} is not defined{}", syntax::spacing_hint(text)))
+        Err(format!("{text:?} is not defined{}", syntax::spacing_hint(text, true)))
     }
 
     fn has_method(&self, frame: &Frame, mut class: ClassId, name: &str) -> Result<bool> {
@@ -1124,7 +1124,11 @@ impl Vm {
             }
             Callable::Method(instance, start, name) => {
                 let (owner, f, values) = self.find_method(start, &name, &args)?.ok_or_else(|| {
-                    let defined = self.method_signatures(start, |_, f| f.name == name);
+                    // Lists only methods that this caller can use.
+                    let caller = frame.receiver.as_ref().map(|(_, caller)| *caller);
+                    let defined = self.method_signatures(start, |owner, class, f| {
+                        f.name == name && f.name != class.name && (f.public || caller == Some(owner))
+                    });
                     self.call_error("method", &name, &args, &defined)
                 })?;
                 if !f.public && !frame.receiver.as_ref().is_some_and(|(_, caller)| *caller == owner) {
@@ -1150,19 +1154,19 @@ impl Vm {
             id = self.parent(owner)?;
         }
         if has_constructor || !args.is_empty() {
-            let defined = self.method_signatures(class, |class, f| f.name == class.name);
+            let defined = self.method_signatures(class, |_, class, f| f.name == class.name);
             return Err(self.call_error("constructor", &self.class(class).name, args, &defined));
         }
         Ok(None)
     }
 
     // Lists the matching methods of a class and its ancestors for an error message.
-    fn method_signatures(&self, class: ClassId, matches: impl Fn(&Class, &Function) -> bool) -> Vec<String> {
+    fn method_signatures(&self, class: ClassId, matches: impl Fn(ClassId, &Class, &Function) -> bool) -> Vec<String> {
         let mut defined = Vec::new();
         let mut id = Some(class);
         while let Some(owner) = id {
             let class = self.class(owner);
-            defined.extend(class.methods.iter().filter(|f| matches(class, f)).map(|f| signature(&f.name, f)));
+            defined.extend(class.methods.iter().filter(|f| matches(owner, class, f)).map(|f| signature(&f.name, f)));
             id = self.parent(owner).ok().flatten();
         }
         defined
@@ -1398,7 +1402,12 @@ fn signature(name: &str, function: &Function) -> String {
 }
 
 fn definitions(defined: &[String]) -> String {
-    if defined.is_empty() { String::new() } else { format!("; defined: {}", defined.join(", ")) }
+    // An override or a local definition can repeat an earlier signature.
+    let mut unique: Vec<&str> = Vec::new();
+    for signature in defined {
+        if !unique.contains(&signature.as_str()) { unique.push(signature); }
+    }
+    if unique.is_empty() { String::new() } else { format!("; defined: {}", unique.join(", ")) }
 }
 
 fn compare(name: &str, ordering: Ordering) -> bool {

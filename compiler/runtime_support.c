@@ -195,11 +195,14 @@ static _Noreturn void fail(const char *reason) {
 }
 
 /* The functions below run only after a program has failed, so they may be slow. */
+static int text_matches(const Text *a, const Text *b);
+
 static void write_text(const Text *text) {
     fwrite(text->bytes, 1, text->length, stderr);
 }
 
-/* A name may contain operator characters, so a missing space joins an operator to its operands. */
+/* A name may contain operator characters, so a missing space joins an operator to its operands.
+ * Only a sign can start an operand. */
 static void write_spacing_hint(const Text *name) {
     static const char *const operators[] = {"==", "!=", "<=", ">=", "+=", "-=", "*=", "/=", "=", "+", "-", "*", "/", "%", "^", "<", ">"};
     for (size_t at = 0; at < name->length; ++at)
@@ -208,10 +211,10 @@ static void write_spacing_hint(const Text *name) {
             size_t length = strlen(op);
             if (length > name->length - at || memcmp(name->bytes + at, op, length) != 0)
                 continue;
-            if (length == name->length || (at == 0 && length == 1 && strchr("*/%^<>", *op)))
+            if (length == name->length || (at == 0 && strcmp(op, "+") != 0 && strcmp(op, "-") != 0))
                 return;
             const char *place = at == 0 ? "a space after" : at + length == name->length ? "a space before" : "spaces around";
-            fprintf(stderr, "; put %s \"%s\"", place, op);
+            fprintf(stderr, "; if \"%s\" is an operator, put %s it", op, place);
             return;
         }
 }
@@ -241,9 +244,37 @@ static void write_value_kind(Value value) {
     write_kind(value.tag, instance ? ((const Object *)value.payload)->type : NULL);
 }
 
-static void write_definition(int *first, const Text *name, size_t arity, const Parameter *parameters) {
-    fputs(*first ? "; defined: " : ", ", stderr);
-    *first = 0;
+typedef struct Definition {
+    const struct Definition *previous;
+    const Text *name;
+    size_t arity;
+    const Parameter *parameters;
+} Definition;
+
+static int same_definition(const Definition *a, const Definition *b) {
+    if (a->arity != b->arity || (a->name && !text_matches(a->name, b->name)))
+        return 0;
+    for (size_t i = 0; i < a->arity; ++i) {
+        const Parameter *left = &a->parameters[i], *right = &b->parameters[i];
+        if (left->tag != right->tag ||
+            (left->object_type && !text_matches(left->object_type->name, right->object_type->name)))
+            return 0;
+    }
+    return 1;
+}
+
+/* An override or a local definition can repeat an earlier signature. */
+static void write_definition(const Definition **written, const Text *name, size_t arity, const Parameter *parameters) {
+    Definition definition = {*written, name, arity, parameters};
+    for (const Definition *previous = *written; previous; previous = previous->previous)
+        if (same_definition(&definition, previous))
+            return;
+    fputs(*written ? ", " : "; defined: ", stderr);
+    Definition *saved = malloc(sizeof(*saved));
+    if (saved) {
+        *saved = definition;
+        *written = saved;
+    }
     if (name)
         write_text(name);
     fputc('(', stderr);
@@ -299,14 +330,14 @@ static _Noreturn __attribute__((noinline, cold)) void fail_call(const Callable *
         write_text(callable->name);
         finish_failure();
     }
-    int first = 1;
+    const Definition *written = NULL;
     if (is_operator)
         write_operands((const char *)callable->name->bytes, callable->name->length, args->items, args->length);
     else
         write_call("function", callable->name, args);
     for (const Callable *group = callable; group; group = group->fallback)
         for (size_t i = 0; i < group->count; ++i)
-            write_definition(&first, is_operator ? NULL : callable->name, group->signatures[i].arity, group->signatures[i].parameters);
+            write_definition(&written, is_operator ? NULL : callable->name, group->signatures[i].arity, group->signatures[i].parameters);
     finish_failure();
 }
 
@@ -1507,14 +1538,15 @@ LIG_ABI int lig_native_field_set(Object *object, const Class *caller, const Text
     return 1;
 }
 
-static _Noreturn __attribute__((noinline, cold)) void fail_method(const Class *type, const Text *name, const Vector *args) {
-    int first = 1;
+/* Lists only methods that the caller can use. */
+static _Noreturn __attribute__((noinline, cold)) void fail_method(const Class *type, const Text *name, const Vector *args, const Class *caller) {
+    const Definition *written = NULL;
     write_call(name ? "method" : "constructor", name ? name : type->name, args);
     for (const Class *owner = type; owner; owner = owner->parent)
         for (size_t i = 0; i < owner->method_count; ++i) {
             const Method *method = &owner->methods[i];
-            if (name ? method->role == REGULAR_METHOD && text_matches(name, method->name) : method->role == CONSTRUCTOR)
-                write_definition(&first, method->name, method->arity, method->parameters);
+            if (name ? method->role == REGULAR_METHOD && (method->public || owner == caller) && text_matches(name, method->name) : method->role == CONSTRUCTOR)
+                write_definition(&written, method->name, method->arity, method->parameters);
         }
     finish_failure();
 }
@@ -1557,7 +1589,7 @@ static Value call_object(Value target, const Vector *args, const Class *caller) 
     free(ranks);
     release_cell(bound);
     if (!constructing || has_constructor || args->length)
-        fail_method(type, constructing ? NULL : member->name, args);
+        fail_method(type, constructing ? NULL : member->name, args, caller);
     return member ? (Value){0, 0} : (Value){(uintptr_t)new_object(type, NULL), OBJECT};
 }
 

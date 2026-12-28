@@ -65,6 +65,11 @@ test('unusual whitespace is an error only as indentation of a statement', async 
   assert.equal(await invalid('x = 1 // (\n\u3000y = 2'), true);
 });
 
+test('an assignment ends a bracket that was left open', async () => {
+  const flagged = (await tokens('print([1\n\u3000x = 2')).some(token => token[1].includes('invalid.illegal.indentation'));
+  assert.equal(flagged, true);
+});
+
 test('a statement keyword ends a bracket that was left open', async () => {
   const source = 'print(f([1\nfunction g(num) as (a)\n    return a';
   assert.match(await scopeOf(source, 'function'), /storage\.type\.function/);

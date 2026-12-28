@@ -1,0 +1,13 @@
+object A {
+    function A(str) as (s)
+        print(s)
+}
+object B from A {
+    public:
+    function B()
+        super.A("a")
+    function A(num) as (n)
+        print(n)
+}
+b = & B()
+b.A(true)

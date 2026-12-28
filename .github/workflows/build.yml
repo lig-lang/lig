@@ -351,7 +351,7 @@ jobs:
           status=0
           "$work/diagnostic.exe" 2>"$work/diagnostic.err" || status=$?
           test "$status" -eq 1
-          grep -Fx 'Error: name is not defined' "$work/diagnostic.err"
+          grep -Fx 'Error: "unknown" is not defined' "$work/diagnostic.err"
           grep -Fx '(line 1) print(unknown)' "$work/diagnostic.err"
           grep -Fx '(sub/failed.lig)' "$work/diagnostic.err"
       - name: Rebuild the compiler on Windows and audit native executables

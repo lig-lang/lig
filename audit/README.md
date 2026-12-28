@@ -149,6 +149,9 @@ python3 audit/run.py rust/target/debug/lig audit/cases.json
 | [hint function signature](samples/functions/hint-function-signature.lig) | Error |
 | [hint method signature](samples/objects/hint-method-signature.lig) | Error |
 | [object member syntax error line](samples/objects/member-syntax-error-line.lig) | Error |
+| [hint omitted for a leading assignment](samples/syntax/hint-leading-assignment.lig) | Error |
+| [hint lists callable methods once](samples/objects/hint-callable-methods.lig) | Error |
+| [hint omits an inherited constructor](samples/objects/hint-inherited-constructor.lig) | Error |
 
 ## CPython との速度比較
 

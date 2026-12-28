@@ -1,0 +1,23 @@
+object A {
+    function A(str) as (s)
+        print(s)
+    function m(str) as (s)
+        print(s)
+    public:
+    function m(num) as (n)
+        print(n)
+}
+object B from A {
+    public:
+    function B()
+        super.A("a")
+    function A(num) as (n)
+        print(n)
+    @override
+    function m(num) as (n)
+        print(n)
+}
+b = & B()
+b.m(1)
+b.A(1)
+b.m(true)

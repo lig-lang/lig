@@ -1291,7 +1291,6 @@
     "status": 1,
     "name": "hint text plus number",
     "source": "syntax/hint-text-plus-number.lig",
-    "out": "",
     "errorPattern": "(?m)^Error: \"\\+\" does not accept str and num; use tostr to convert the num to str\\n\\(line 1\\) "
   },
   {
@@ -1305,8 +1304,7 @@
     "status": 1,
     "name": "hint missing spaces",
     "source": "syntax/hint-missing-spaces.lig",
-    "out": "",
-    "errorPattern": "(?m)^Error: \"a\\+1\" is not defined; put spaces around \"\\+\"\\n\\(line 2\\) "
+    "errorPattern": "(?m)^Error: \"a\\+1\" is not defined; if \"\\+\" is an operator, put spaces around it\\n\\(line 2\\) "
   },
   {
     "out": "",
@@ -1319,7 +1317,6 @@
     "status": 1,
     "name": "hint assignment in condition",
     "source": "syntax/hint-assignment-in-condition.lig",
-    "out": "",
     "errorPattern": "(?m)^Error: unexpected \"=\"; use \"==\" to compare\\n\\(line 2\\) "
   },
   {
@@ -1333,7 +1330,6 @@
     "status": 1,
     "name": "hint function signature",
     "source": "functions/hint-function-signature.lig",
-    "out": "",
     "errorPattern": "(?m)^Error: no matching function f\\(str\\); defined: f\\(num\\), f\\(\\*vec, str\\)\\n\\(line 5\\) "
   },
   {
@@ -1347,7 +1343,6 @@
     "status": 1,
     "name": "hint method signature",
     "source": "objects/hint-method-signature.lig",
-    "out": "",
     "errorPattern": "(?m)^Error: no matching method bark\\(str\\); defined: bark\\(num\\)\\n\\(line 7\\) "
   },
   {
@@ -1361,7 +1356,27 @@
     "status": 1,
     "name": "object member syntax error line",
     "source": "objects/member-syntax-error-line.lig",
-    "out": "",
     "errorPattern": "(?m)^Error: unexpected \"extra\"\\n\\(line 2\\) "
+  },
+  {
+    "name": "hint omitted for a leading assignment",
+    "out": "",
+    "source": "syntax/hint-leading-assignment.lig",
+    "status": 1,
+    "errorPattern": "(?m)^Error: \"=x\" is not defined\\n\\(line 2\\) "
+  },
+  {
+    "name": "hint lists callable methods once",
+    "out": "a\n1\n1\n",
+    "source": "objects/hint-callable-methods.lig",
+    "status": 1,
+    "errorPattern": "(?m)^Error: no matching method m\\(bool\\); defined: m\\(num\\)\\n\\(line 23\\) "
+  },
+  {
+    "name": "hint omits an inherited constructor",
+    "out": "a\n",
+    "source": "objects/hint-inherited-constructor.lig",
+    "status": 1,
+    "errorPattern": "(?m)^Error: no matching method A\\(bool\\); defined: A\\(num\\)\\n\\(line 13\\) "
   }
 ]

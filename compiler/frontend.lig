@@ -368,14 +368,14 @@ function spacing_hint(str) as (text)
         for op in ["==", "!=", "<=", ">=", "+=", "-=", "*=", "/=", "=", "+", "-", "*", "/", "%", "^", "<", ">"]
             last = at + count(op)
             if last <= size and text[at .. last - 1] == op
-                if op == text or (at == 0 and count(op) == 1 and contains("*/%^<>", op))
+                if op == text
                     return ""
                 place = "spaces around"
                 if at == 0
                     place = "a space after"
                 elif last == size
                     place = "a space before"
-                return "; put " + place + " \"" + op + "\""
+                return "; if \"" + op + "\" is an operator, put " + place + " it"
     return ""
 
 function expected(*vec, str) as (cursor, what)
