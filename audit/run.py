@@ -1,4 +1,5 @@
 import argparse
+import concurrent.futures
 import json
 import os
 import pathlib
@@ -24,8 +25,10 @@ if options.native and os.name == "nt":
     if bash is None:
         parser.error("the Windows native audit requires MSYS2 Bash")
     build_command = [bash, builder.as_posix()]
-failures = probes = 0
-for case in cases:
+
+
+def run(case):
+    """Return the label of a case and the lines to print for it."""
     with tempfile.TemporaryDirectory() as tmp:
         root = pathlib.Path(tmp)
         (root / "main.lig").write_bytes((samples / case["source"]).read_bytes())
@@ -50,25 +53,32 @@ for case in cases:
                     [*command, *case.get("args", [])],
                     input=case.get("stdin", "").encode(), cwd=root, capture_output=True, timeout=5
                 )
-            out, stderr = result.stdout.decode(), result.stderr.decode()
-            status = case.get("status", 0)
-            ok = all((result.returncode == status, out == case["out"],
-                      not build_failure or stderr.startswith("Error: "),
-                      case.get("diagnostic") is None or case["diagnostic"] in stderr,
-                      case.get("errorPattern") is None or re.search(case["errorPattern"], stderr) is not None,
-                      "stderr" not in case or case["stderr"] == stderr,
-                      "stderr" in case or status != 0 or not stderr))
-            label = "PASS" if ok else "PROBE" if case.get("probe") else "FAIL"
-            print(f"{label} {case['name']}", flush=True)
-            if not ok:
-                print(f"  expected: status={status}; stdout={case['out']!r}; diagnostic={case.get('diagnostic')!r}")
-                print(f"  observed: status={result.returncode}; stdout={out!r}; stderr={stderr!r}", flush=True)
-                if case.get("probe"):
-                    probes += 1
-                else:
-                    failures += 1
         except subprocess.TimeoutExpired:
-            print(f"FAIL {case['name']}: timeout", flush=True)
-            failures += 1
-print(f"SUMMARY total={len(cases)} passed={len(cases)-failures-probes} failed={failures} probe_differences={probes}", flush=True)
+            return "FAIL", [f"FAIL {case['name']}: timeout"]
+    out, stderr = result.stdout.decode(), result.stderr.decode()
+    status = case.get("status", 0)
+    ok = all((result.returncode == status, out == case["out"],
+              not build_failure or stderr.startswith("Error: "),
+              case.get("diagnostic") is None or case["diagnostic"] in stderr,
+              case.get("errorPattern") is None or re.search(case["errorPattern"], stderr) is not None,
+              "stderr" not in case or case["stderr"] == stderr,
+              "stderr" in case or status != 0 or not stderr))
+    if ok:
+        return "PASS", [f"PASS {case['name']}"]
+    label = "PROBE" if case.get("probe") else "FAIL"
+    return label, [
+        f"{label} {case['name']}",
+        f"  expected: status={status}; stdout={case['out']!r}; diagnostic={case.get('diagnostic')!r}",
+        f"  observed: status={result.returncode}; stdout={out!r}; stderr={stderr!r}",
+    ]
+
+
+# Each case waits for its own processes, so one thread per processor runs them side by side.
+labels = []
+with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
+    for label, lines in pool.map(run, cases):
+        labels.append(label)
+        print("\n".join(lines), flush=True)
+failures = labels.count("FAIL")
+print(f"SUMMARY total={len(cases)} passed={labels.count('PASS')} failed={failures} probe_differences={labels.count('PROBE')}", flush=True)
 sys.exit(bool(failures))
