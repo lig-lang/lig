@@ -27,15 +27,26 @@ if options.native and os.name == "nt":
     build_command = [bash, builder.as_posix()]
 
 
+def sample_files(case):
+    """List the files of a case with their names in its directory. A folder with main.lig is one sample."""
+    source = samples / case["source"]
+    if source.name != "main.lig":
+        return [(source, "main.lig")]
+    return [(path, path.relative_to(source.parent)) for path in source.parent.rglob("*") if path.is_file()]
+
+
+unused = {path for path in samples.rglob("*") if path.is_file()} - {path for case in cases for path, _ in sample_files(case)}
+if unused:
+    parser.error("samples without a case: " + ", ".join(sorted(str(path.relative_to(samples)) for path in unused)))
+
+
 def run(case):
     """Return the label of a case and the lines to print for it."""
     with tempfile.TemporaryDirectory() as tmp:
         root = pathlib.Path(tmp)
-        (root / "main.lig").write_bytes((samples / case["source"]).read_bytes())
-        for fixture in case.get("fixtures", []):
-            path = root / fixture["name"]
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes((samples / fixture["source"]).read_bytes())
+        for source, name in sample_files(case):
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, root / name)
         try:
             build_failure = False
             if options.native:
