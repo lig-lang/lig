@@ -60,6 +60,9 @@ test('unusual whitespace is an error only as indentation of a statement', async 
   assert.equal(await invalid('if true\n\u3000print(1)'), true);
   assert.equal(await invalid('x = & [\n\u3000\u30001,\n\u30002\n]'), false);
   assert.equal(await invalid('print(f(\n\u30001\n), [\n\u30002])'), false);
+  for (const comment of ['/* = note */', '// = note', 'f /* = */ (2),', '/*\nx = 1\n*/', '"x = 1",']) {
+    assert.equal(await invalid(`print(\n${comment}\n\u30001)`), false, comment);
+  }
   assert.equal(await invalid('x = [1]\n\u3000y = 2'), true);
   assert.equal(await invalid('x = "("\n\u3000y = 2'), true);
   assert.equal(await invalid('x = 1 // (\n\u3000y = 2'), true);

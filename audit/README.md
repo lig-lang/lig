@@ -152,6 +152,8 @@ python3 audit/run.py rust/target/debug/lig audit/cases.json
 | [hint omitted for a leading assignment](samples/syntax/hint-leading-assignment.lig) | Error |
 | [hint lists callable methods once](samples/objects/hint-callable-methods.lig) | Error |
 | [hint omits an inherited constructor](samples/objects/hint-inherited-constructor.lig) | Error |
+| [hint omits methods hidden by a private override](samples/objects/hint-hidden-method.lig) | Error |
+| [hint lists private methods inside an object](samples/objects/hint-private-method-inside.lig) | Error |
 
 ## CPython との速度比較
 

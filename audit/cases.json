@@ -1378,5 +1378,19 @@
     "source": "objects/hint-inherited-constructor.lig",
     "status": 1,
     "errorPattern": "(?m)^Error: no matching method A\\(bool\\); defined: A\\(num\\)\\n\\(line 13\\) "
+  },
+  {
+    "name": "hint omits methods hidden by a private override",
+    "out": "B num\nA num\nA str\n",
+    "source": "objects/hint-hidden-method.lig",
+    "status": 1,
+    "errorPattern": "(?m)^Error: no matching method m\\(bool\\); defined: m\\(str\\)\\n\\(line 30\\) "
+  },
+  {
+    "name": "hint lists private methods inside an object",
+    "out": "B num\nA num\n",
+    "source": "objects/hint-private-method-inside.lig",
+    "status": 1,
+    "errorPattern": "(?m)^Error: no matching method m\\(bool\\); defined: m\\(num\\), m\\(\\*Animal\\), m\\(\\*Dog\\), m\\(str\\)\\n\\(line 26\\) "
   }
 ]

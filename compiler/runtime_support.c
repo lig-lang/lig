@@ -1538,14 +1538,45 @@ LIG_ABI int lig_native_field_set(Object *object, const Class *caller, const Text
     return 1;
 }
 
-/* Lists only methods that the caller can use. */
+/* Tells whether a method accepts all the positional arguments that another one accepts. */
+static int accepts_all(const Method *method, const Method *other) {
+    if (method->arity != other->arity)
+        return 0;
+    for (size_t i = 0; i < method->arity; ++i) {
+        const Parameter *expected = &method->parameters[i], *narrower = &other->parameters[i];
+        if (expected->tag != narrower->tag)
+            return 0;
+        const Class *type = narrower->object_type;
+        while (type && type != expected->object_type)
+            type = type->parent;
+        if (expected->object_type && !type)
+            return 0;
+    }
+    return 1;
+}
+
+/* A call selects the nearest class that accepts the arguments before it checks access,
+ * so an inaccessible method also hides the ancestors' methods whose arguments it accepts. */
+static int method_usable(const Class *type, const Class *owner, const Method *method, const Class *caller) {
+    if (!method->public && owner != caller)
+        return 0;
+    for (; type != owner; type = type->parent)
+        for (size_t i = 0; i < type->method_count; ++i) {
+            const Method *nearer = &type->methods[i];
+            if (nearer->role == REGULAR_METHOD && !nearer->public && type != caller &&
+                text_matches(nearer->name, method->name) && accepts_all(nearer, method))
+                return 0;
+        }
+    return 1;
+}
+
 static _Noreturn __attribute__((noinline, cold)) void fail_method(const Class *type, const Text *name, const Vector *args, const Class *caller) {
     const Definition *written = NULL;
     write_call(name ? "method" : "constructor", name ? name : type->name, args);
     for (const Class *owner = type; owner; owner = owner->parent)
         for (size_t i = 0; i < owner->method_count; ++i) {
             const Method *method = &owner->methods[i];
-            if (name ? method->role == REGULAR_METHOD && (method->public || owner == caller) && text_matches(name, method->name) : method->role == CONSTRUCTOR)
+            if (name ? method->role == REGULAR_METHOD && text_matches(name, method->name) && method_usable(type, owner, method, caller) : method->role == CONSTRUCTOR)
                 write_definition(&written, method->name, method->arity, method->parameters);
         }
     finish_failure();

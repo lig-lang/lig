@@ -1124,11 +1124,8 @@ impl Vm {
             }
             Callable::Method(instance, start, name) => {
                 let (owner, f, values) = self.find_method(start, &name, &args)?.ok_or_else(|| {
-                    // Lists only methods that this caller can use.
                     let caller = frame.receiver.as_ref().map(|(_, caller)| *caller);
-                    let defined = self.method_signatures(start, |owner, class, f| {
-                        f.name == name && f.name != class.name && (f.public || caller == Some(owner))
-                    });
+                    let defined = self.callable_methods(start, &name, caller);
                     self.call_error("method", &name, &args, &defined)
                 })?;
                 if !f.public && !frame.receiver.as_ref().is_some_and(|(_, caller)| *caller == owner) {
@@ -1154,22 +1151,46 @@ impl Vm {
             id = self.parent(owner)?;
         }
         if has_constructor || !args.is_empty() {
-            let defined = self.method_signatures(class, |_, class, f| f.name == class.name);
+            let defined = self.ancestry(class).flat_map(|(_, class)| class.methods.iter().filter(|f| f.name == class.name))
+                .map(|f| signature(&f.name, f)).collect::<Vec<_>>();
             return Err(self.call_error("constructor", &self.class(class).name, args, &defined));
         }
         Ok(None)
     }
 
-    // Lists the matching methods of a class and its ancestors for an error message.
-    fn method_signatures(&self, class: ClassId, matches: impl Fn(ClassId, &Class, &Function) -> bool) -> Vec<String> {
+    fn ancestry(&self, class: ClassId) -> impl Iterator<Item = (ClassId, &Class)> {
+        std::iter::successors(Some(class), |id| self.parent(*id).ok().flatten()).map(|id| (id, self.class(id)))
+    }
+
+    // Lists the methods that this caller can use, for an error message.
+    // A call selects the nearest class that accepts the arguments before it checks access,
+    // so an inaccessible method also hides the ancestors' methods whose arguments it accepts.
+    fn callable_methods(&self, class: ClassId, name: &str, caller: Option<ClassId>) -> Vec<String> {
         let mut defined = Vec::new();
-        let mut id = Some(class);
-        while let Some(owner) = id {
-            let class = self.class(owner);
-            defined.extend(class.methods.iter().filter(|f| matches(owner, class, f)).map(|f| signature(&f.name, f)));
-            id = self.parent(owner).ok().flatten();
+        let mut inaccessible: Vec<(ModuleId, &Function)> = Vec::new();
+        for (owner, class) in self.ancestry(class) {
+            let methods = class.methods.iter().filter(|f| f.name == name && f.name != class.name);
+            let (usable, private): (Vec<_>, Vec<_>) = methods.partition(|f| f.public || caller == Some(owner));
+            defined.extend(usable.into_iter()
+                .filter(|f| !inaccessible.iter().any(|(module, other)| self.accepts_all(*module, other, owner.0, f)))
+                .map(|f| signature(&f.name, f)));
+            inaccessible.extend(private.into_iter().map(|f| (owner.0, &**f)));
         }
         defined
+    }
+
+    // Tells whether a function accepts all the positional arguments that another one accepts.
+    fn accepts_all(&self, module: ModuleId, function: &Function, other_module: ModuleId, other: &Function) -> bool {
+        function.types.len() == other.types.len() && function.types.iter().zip(&other.types).all(|(kind, narrower)| {
+            match (syntax::object_type(kind), syntax::object_type(narrower)) {
+                (Some(kind), Some(narrower)) => match (self.resolve_class(module, kind), self.resolve_class(other_module, narrower)) {
+                    (Some(expected), Some(class)) => self.ancestry(class).any(|(id, _)| id == expected),
+                    _ => false,
+                },
+                (None, None) => kind == narrower,
+                _ => false,
+            }
+        })
     }
 
     fn invoke(&mut self, module: ModuleId, function: Rc<Function>, args: Vec<Value>, receiver: Option<(Handle<Instance>, ClassId)>) -> Result<Value> {
