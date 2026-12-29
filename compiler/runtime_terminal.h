@@ -20,6 +20,20 @@ static void enable_output(void) {
         atexit(restore_output);
 }
 
+/* The key being held and how many more times it was pressed.
+ * While a program is busy, the console joins these presses into one event with a count. */
+static struct { char key[16]; size_t length; unsigned repeats; } held;
+
+/* Drops the rest of a held key when input takes over, so that it does not reach a later readkey. */
+static void forget_repeats(void) { held.repeats = 0; }
+
+static Value press_key(const void *key, size_t length, unsigned repeats) {
+    memcpy(held.key, key, length);
+    held.length = length;
+    held.repeats = repeats ? repeats - 1 : 0;
+    return text_value(key, length);
+}
+
 static const char *key_name(WORD key) {
     switch (key) {
     case VK_UP: return "up";
@@ -40,6 +54,10 @@ static Value read_key(void) {
     DWORD mode, count;
     if (!GetConsoleMode(console, &mode))
         fail(NOT_A_TERMINAL);
+    if (held.repeats) {
+        --held.repeats;
+        return text_value(held.key, held.length);
+    }
     uint32_t high = 0;
     for (;;) {
         INPUT_RECORD record;
@@ -56,7 +74,7 @@ static Value read_key(void) {
         } else {
             const char *name = key_name(event->wVirtualKeyCode);
             if (name)
-                return text_value(name, strlen(name));
+                return press_key(name, strlen(name), event->wRepeatCount);
             /* AltGr, which types characters, is reported as Ctrl and Alt together. */
             int alt = (event->dwControlKeyState & (LEFT_ALT_PRESSED | RIGHT_ALT_PRESSED)) != 0;
             int control = (event->dwControlKeyState & (LEFT_CTRL_PRESSED | RIGHT_CTRL_PRESSED)) != 0;
@@ -81,7 +99,9 @@ static Value read_key(void) {
             continue;
         TextBuffer text = {0};
         append_character(&text, unit);
-        return buffer_text(&text);
+        Value key = press_key(text.bytes, text.length, event->wRepeatCount);
+        free(text.bytes);
+        return key;
     }
 }
 
@@ -91,6 +111,8 @@ static Value read_key(void) {
 enum { SEQUENCE_TIMEOUT = 50, SEQUENCE_END = -1 };
 
 static struct termios saved_input, key_input;
+
+static void forget_repeats(void) {}
 
 static void apply_input(const struct termios *settings) {
     while (tcsetattr(STDIN_FILENO, TCSANOW, settings) != 0)

@@ -23,15 +23,19 @@ static DWORD output_mode(void) {
     return mode;
 }
 
-static void event(int down, WORD key, wchar_t character, DWORD modifiers) {
+static void repeated(int down, WORD key, wchar_t character, DWORD modifiers, WORD repeat) {
     INPUT_RECORD record = {.EventType = KEY_EVENT};
     record.Event.KeyEvent.bKeyDown = down;
-    record.Event.KeyEvent.wRepeatCount = 1;
+    record.Event.KeyEvent.wRepeatCount = repeat;
     record.Event.KeyEvent.wVirtualKeyCode = key;
     record.Event.KeyEvent.uChar.UnicodeChar = character;
     record.Event.KeyEvent.dwControlKeyState = modifiers;
     DWORD count;
     check(WriteConsoleInputW(input, &record, 1, &count) && count == 1, "cannot send a key");
+}
+
+static void event(int down, WORD key, wchar_t character, DWORD modifiers) {
+    repeated(down, key, character, modifiers, 1);
 }
 
 static void press(WORD key, wchar_t character, DWORD modifiers) {
@@ -86,7 +90,9 @@ int wmain(int argc, wchar_t **argv) {
     press('X', L'x', LEFT_ALT_PRESSED);
     press('A', 1, LEFT_CTRL_PRESSED);
     press(VK_UP, 0, LEFT_CTRL_PRESSED);
-    press('Q', L'q', 0);
+    repeated(1, VK_DOWN, 0, 0, 3);        /* held keys, joined into one event */
+    repeated(1, 'B', L'b', 0, 2);
+    repeated(1, 'Q', L'q', 0, 2);         /* input drops the second q */
     press(0, 0x3042, 0);  /* input: あx, Backspace, い, Enter */
     press('X', L'x', 0);
     press(VK_BACK, L'\b', 0);

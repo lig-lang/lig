@@ -2146,11 +2146,14 @@ LIG_ABI Value lig_native_options_cantostr(const Vector *args, size_t positional,
     return (Value){convertible(args->items[0], NULL), LIG_BOOL};
 }
 
+static void forget_repeats(void);
+
 LIG_ABI Value lig_native_options_input(const Vector *args, size_t positional, const Class *caller) {
     (void)caller;
     reject_options(args, positional);
     if (positional > 1)
         fail("invalid arguments to input");
+    forget_repeats();
     if (positional) {
         as_text(args->items[0]);
         write_display(args, positional, stdout, 0);

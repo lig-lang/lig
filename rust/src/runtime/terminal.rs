@@ -4,7 +4,7 @@
 //! operating system directly. It is the only part of the interpreter that uses `unsafe`.
 //! `compiler/runtime_terminal.h` has the same behavior for native executables.
 
-pub(super) use system::{enable_output, readkey, restore_output};
+pub(super) use system::{enable_output, forget_repeats, readkey, restore_output};
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 const NOT_A_TERMINAL: &str = "readkey requires standard input to be a terminal";
@@ -170,6 +170,7 @@ mod system {
         })
     }
 
+    pub(in crate::runtime) fn forget_repeats() {}
     pub(in crate::runtime) fn enable_output() {}
     pub(in crate::runtime) fn restore_output() {}
 
@@ -254,6 +255,10 @@ mod system {
 
     static SAVED_OUTPUT: Mutex<Option<u32>> = Mutex::new(None);
 
+    /// The key being held and how many more times it was pressed.
+    /// While a program is busy, the console joins these presses into one event with a count.
+    static HELD: Mutex<(String, u16)> = Mutex::new((String::new(), 0));
+
     fn mode(console: *mut c_void) -> Option<u32> {
         let mut mode = 0;
         // SAFETY: `mode` is writable. The call fails when the handle is not a console.
@@ -264,6 +269,15 @@ mod system {
     pub(in crate::runtime) fn readkey() -> Result<String> {
         let console = io::stdin().as_raw_handle();
         if mode(console).is_none() { return Err(NOT_A_TERMINAL.into()); }
+        let mut held = HELD.lock().unwrap();
+        if held.1 > 0 {
+            held.1 -= 1;
+            return Ok(held.0.clone());
+        }
+        let mut press = |key: String, repeat: u16| {
+            *held = (key.clone(), repeat.saturating_sub(1));
+            Ok(key)
+        };
         let mut high = None;
         loop {
             let mut record = InputRecord::default();
@@ -288,7 +302,7 @@ mod system {
                     0x2e => "delete",
                     _ => "",
                 };
-                if !name.is_empty() { return Ok(name.into()); }
+                if !name.is_empty() { return press(name.into(), record.repeat); }
                 // AltGr, which types characters, is reported as Ctrl and Alt together.
                 if (record.modifiers & ALT != 0) != (record.modifiers & CONTROL != 0) { continue; }
             }
@@ -296,12 +310,15 @@ mod system {
             // A character outside the basic plane arrives as two events.
             let units = high.take().into_iter().chain([record.character]);
             match char::decode_utf16(units).last() {
-                Some(Ok(character)) if !character.is_control() => return Ok(character.into()),
+                Some(Ok(character)) if !character.is_control() => return press(character.into(), record.repeat),
                 Some(Err(error)) if error.unpaired_surrogate() < 0xdc00 => high = Some(record.character),
                 _ => {}
             }
         }
     }
+
+    /// Drops the rest of a held key when `input` takes over, so that it does not reach a later `readkey`.
+    pub(in crate::runtime) fn forget_repeats() { HELD.lock().unwrap().1 = 0; }
 
     /// Lets the console interpret escape sequences until `restore_output`.
     pub(in crate::runtime) fn enable_output() {
@@ -327,6 +344,7 @@ mod system {
     pub(in crate::runtime) fn readkey() -> crate::syntax::Result<String> {
         Err("readkey requires Linux or Windows".into())
     }
+    pub(in crate::runtime) fn forget_repeats() {}
     pub(in crate::runtime) fn enable_output() {}
     pub(in crate::runtime) fn restore_output() {}
 }

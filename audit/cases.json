@@ -1195,6 +1195,16 @@
     "diagnostic": "Error: index out of range"
   },
   {
+    "name": "ui menu leaves the terminal unchanged when an item is invalid",
+    "source": "stdlib/ui-menu-invalid-item.lig",
+    "stdlib": [
+      "ui.lig"
+    ],
+    "status": 1,
+    "out": "題名\n",
+    "diagnostic": "Error: \"+\" does not accept str and num"
+  },
+  {
     "name": "ui askfile",
     "source": "stdlib/ui-askfile.lig",
     "stdlib": [

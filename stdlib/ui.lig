@@ -2,15 +2,15 @@ esc = "\u{1b}"
 
 function draw(*vec, num) as (items, selected)
     // Long items are cut at the edge: a wrapped line would shift the next drawing.
-    put(esc + "[?7l")
+    // The text is finished first, so an Error in an item leaves the terminal as it was.
+    text = esc + "[?7l"
     for i in [0 .. count(items) - 1]
-        line = esc + "[2K"
+        text += esc + "[2K"
         if i == selected
-            line += esc + "[1;36m> " + items[i] + esc + "[0m"
+            text += esc + "[1;36m> " + items[i] + esc + "[0m\n"
         else
-            line += "  " + items[i]
-        print(line)
-    put(esc + "[?7h")
+            text += "  " + items[i] + "\n"
+    put(text + esc + "[?7h")
 
 export function menu(str, *vec) as (title, items)
     size = count(items)

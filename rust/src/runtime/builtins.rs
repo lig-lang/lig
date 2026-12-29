@@ -159,6 +159,7 @@ impl Vm {
                 Ok(self.io_result(result.map(|_| Value::Bool(true))))
             }
             ("input", [] | [Value::Str(_)]) => {
+                terminal::forget_repeats();
                 if let [Value::Str(prompt)] = values.as_slice() {
                     let mut out = io::stdout().lock();
                     write!(out, "{prompt}").and_then(|_| out.flush()).map_err(|err| err.to_string())?;
