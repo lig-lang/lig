@@ -47,6 +47,7 @@ class Terminal:
             os.execv(command[0], command)
         self.output = b""
         self.seen = 0
+        self.closed = False
         settings = termios.tcgetattr(self.fd)
         settings[0] |= IUTF8
         termios.tcsetattr(self.fd, termios.TCSANOW, settings)
@@ -57,12 +58,14 @@ class Terminal:
         while not ready():
             if time.monotonic() > deadline:
                 raise AssertionError(f"{what} を待っても起きない: {self.output!r}")
-            if select.select([self.fd], [], [], 0.01)[0]:
+            if self.closed:
+                time.sleep(0.01)
+            elif select.select([self.fd], [], [], 0.01)[0]:
                 try:
                     self.output += os.read(self.fd, 4096)
                 except OSError:
-                    if not ready():
-                        raise AssertionError(f"{what} の前に終了した: {self.output!r}") from None
+                    # プログラムが端末を閉じた。終了コードはこの少し後に読めるようになる。
+                    self.closed = True
 
     def expect(self, text):
         text = text.encode()
