@@ -38,7 +38,7 @@ Rust 製 LIG を使うのは最初のビルドだけ。各世代のコード生�
 - `/` と `/=` は実数を返す。`%` は右辺に符号を揃える。整数対実数の比較では整数の精度を保つ。`floor`、`ceil`、`round`、`abs`、`sqrt` と実数の表示・文字列化。
 - `args`、`contains`、`startswith`、`endswith`、ベクトルや文字列への `append`、数値・真偽値・文字列の `tostr` と `warn`、`exit`。
 - `split`、`join`、整数と実数の `tonum` と `cantonum`。
-- `put`、`input`、`cantostr`、`find`、`replace`、`upper`、`lower`、`trim`、`set`、`reverse`、`sum`、乱数、`exp`、`log`、`dot`、`matvec`。文字列の大文字・小文字変換は Unicode 15.0 のデータを使用する。
+- `put`、`input`、`readkey`、`cantostr`、`find`、`replace`、`upper`、`lower`、`trim`、`set`、`reverse`、`sum`、乱数、`exp`、`log`、`dot`、`matvec`。文字列の大文字・小文字変換は Unicode 15.0 のデータを使用する。
 - 組み込みの名前付きオプションは `tostr` の `"digits"`・`"sep"`、`pad` の `"align"`、`sort`・`min`・`max` の `"key"` に対応する。
 - `readfile`、`readlines`、`writefile`、`appendfile`。戻り値は `ok`、`value` または `reason` をキーで読み取れる。`exists` は通常のファイルの有無を返す。
 - `if` / `else`、`loop`、ベクトルや文字列を巡回する `for`、`break`、`next`、再帰、`return`。
@@ -50,6 +50,10 @@ Rust 製 LIG を使うのは最初のビルドだけ。各世代のコード生�
 - 代入前のローカル名から外側の値を読む挙動、巡回変数の一時的な隠蔽、範囲の両端の評価順と大きさの上限を確認している。
 
 実行時のエラーは理由と元のファイル・行番号・ソース行を出す。重複する関数シグネチャの診断は両方の定義位置を出す。仕様監査と世代間の再ビルドを CI で確認する。
+
+## 端末
+
+`readkey` と、Windows で画面制御を有効にする処理は [runtime_terminal.h](runtime_terminal.h) にある。直接実行の処理系では [terminal.rs](../rust/src/runtime/terminal.rs) が同じ動作をする。片方を変えたら、もう片方も合わせる。
 
 ## メモリの解放
 

@@ -1,0 +1,76 @@
+esc = "\u{1b}"
+
+function draw(*vec, num) as (items, selected)
+    // Long items are cut at the edge: a wrapped line would shift the next drawing.
+    put(esc + "[?7l")
+    for i in [0 .. count(items) - 1]
+        line = esc + "[2K"
+        if i == selected
+            line += esc + "[1;36m> " + items[i] + esc + "[0m"
+        else
+            line += "  " + items[i]
+        print(line)
+    put(esc + "[?7h")
+
+export function menu(str, *vec) as (title, items)
+    size = count(items)
+    items[0]    // An empty menu is an Error here.
+    print(title)
+    selected = 0
+    draw(items, selected)
+    loop true
+        key = readkey()
+        if key == "enter"
+            return selected
+        if key == "esc"
+            return - 1
+        if key == "up" and selected > 0
+            selected -= 1
+        elif key == "down" and selected < size - 1
+            selected += 1
+        else
+            next
+        put(esc + "[" + tostr(size) + "A")
+        draw(items, selected)
+
+// Removes the quotes or backslashes that a terminal adds to a dropped path.
+function unquote(str) as (path)
+    size = count(path)
+    for quote in "\"'"
+        if size >= 2 and startswith(path, quote) and endswith(path, quote)
+            if size == 2
+                return ""
+            return replace(path[1 .. size - 2], "'\\''", "'")
+    result = ""
+    escaped = false
+    for ch in path
+        if ch == "\\" and not escaped
+            escaped = true
+            next
+        if escaped and not contains(" \t!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~", ch)
+            result += "\\"
+        result += ch
+        escaped = false
+    if escaped
+        result += "\\"
+    return result
+
+export function askfile(str) as (label)
+    loop true
+        answer = & input(label + " > ")
+        if not answer["ok"]
+            return answer
+        path = trim(answer["value"])
+        for candidate in [path, unquote(path)]
+            if candidate == ""
+                return & ["ok": false, "reason": "cancelled"]
+            if exists(candidate)
+                return & ["ok": true, "value": candidate]
+        print("ファイルが見つかりません: " + path)
+
+export function progress(str, num, num) as (label, done, total)
+    percent = floor(done * 100 / total)
+    filled = floor(done * 20 / total)
+    put("\r" + label + " [" + "#" * filled + "-" * (20 - filled) + "] " + tostr(percent) + "%")
+    if done == total
+        print("")

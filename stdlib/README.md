@@ -1,4 +1,4 @@
-# 数値計算・データ処理ライブラリ
+# 標準ライブラリ
 
 以下の数学関数は標準ライブラリではなく組み込み関数。旧版 v0.6 の `ml.lig` は新しい組み込み名と衝突するため更新が必要。
 
@@ -42,5 +42,33 @@ cargo run --release --manifest-path rust/Cargo.toml -- examples/active-learning.
 | `shuffle(v, seed)` | 要素を並べ替えた新しい位置ベクトルを返す。整数の seed と入力が同じなら同じ並びになる。 |
 
 CSV の結果は `result["ok"]` で成功を確認し、`result["value"]` または `result["reason"]` を読む。ヘッダーも文字列の行として返る。CRLF 改行は LF にそろえる。
+
+## 端末の UI
+
+`ui.lig` を import すると使える。画面全体は消さず、呼んだ順に上から足していく。文の表示には `print`、入力欄には `input` を使う。
+
+| 関数 | 動作 |
+| --- | --- |
+| `menu(題名, 項目)` | 項目を縦に並べ、↑↓ で選び Enter で決める。選んだ位置を返す。位置は `0` から始まる。Esc なら `-1`。 |
+| `askfile(ラベル)` | ファイルのパスを聞く。端末へのドラッグにも対応する。ファイルがなければ聞き直す。結果は `result["ok"]` と `result["value"]` で読む。何も入れずに Enter を押すと `result["ok"]` が `false`、`result["reason"]` が `"cancelled"` になる。 |
+| `progress(ラベル, 今, 全体)` | 進み具合を同じ行に描く。`今` が `全体` と同じになると改行する。 |
+
+```lig
+import "ui.lig"
+
+choice = menu("画像ツール", & ["変換する", "終了"])
+if choice == 0
+    file = askfile("ファイル")
+    if file["ok"]
+        for i in [1 .. 100]
+            //ここで少しずつ処理する
+            progress("処理中", i, 100)
+        print("完了しました")
+```
+
+- `menu` の項目が空のときと、`progress` の `全体` が `0` のときは Error。
+- `menu` は、端末の幅を超える項目を端で切って表示する。項目は改行を含まない文字列にし、数は画面の高さに収める。
+- `progress` の `今` は `0` 以上 `全体` 以下にする。
+- `askfile` はまず入力どおりのファイルを探し、なければ、囲みの `"` `'` や記号の前の `\` を外して探す。
 
 学習手順を使った例は [アヤメの３クラス分類](../examples/iris/README.md) にある。

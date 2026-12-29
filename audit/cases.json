@@ -1157,5 +1157,50 @@
     "status": 1,
     "out": "B num\nA num\n",
     "errorPattern": "(?m)^Error: no matching method m\\(bool\\); defined: m\\(num\\), m\\(\\*Animal\\), m\\(\\*Dog\\), m\\(str\\)\\n\\(line 26\\) "
+  },
+  {
+    "name": "readkey without a terminal",
+    "source": "errors-and-io/readkey-without-terminal.lig",
+    "stdin": "line\n",
+    "status": 1,
+    "out": "line\n",
+    "errorPattern": "(?m)^Error: readkey requires standard input to be a terminal\\n\\(line 4\\) "
+  },
+  {
+    "name": "ui progress",
+    "source": "stdlib/ui-progress.lig",
+    "stdlib": [
+      "ui.lig"
+    ],
+    "out": "\r処理中 [--------------------] 0%\r処理中 [#####---------------] 25%\r処理中 [##########----------] 50%\r処理中 [###############-----] 75%\r処理中 [####################] 100%\n\r半端 [######--------------] 33%\r半端 [####################] 100%\n"
+  },
+  {
+    "name": "ui progress of nothing",
+    "source": "stdlib/ui-progress-zero.lig",
+    "stdlib": [
+      "ui.lig"
+    ],
+    "status": 1,
+    "out": "",
+    "diagnostic": "Error: division by zero"
+  },
+  {
+    "name": "ui menu without items",
+    "source": "stdlib/ui-menu-empty.lig",
+    "stdlib": [
+      "ui.lig"
+    ],
+    "status": 1,
+    "out": "",
+    "diagnostic": "Error: index out of range"
+  },
+  {
+    "name": "ui askfile",
+    "source": "stdlib/ui-askfile.lig",
+    "stdlib": [
+      "ui.lig"
+    ],
+    "stdin": "missing.txt\n  \"my photo.txt\" \r\n'my photo.txt'\nmy\\ photo.txt\n'it'\\''s.txt'\n'quoted'\n  \n",
+    "out": "ファイル > ファイルが見つかりません: missing.txt\nファイル > [\"ok\": true, \"value\": \"my photo.txt\"]\nファイル > [\"ok\": true, \"value\": \"my photo.txt\"]\nファイル > [\"ok\": true, \"value\": \"my photo.txt\"]\nファイル > [\"ok\": true, \"value\": \"it's.txt\"]\nファイル > [\"ok\": true, \"value\": \"'quoted'\"]\nファイル > [\"ok\": false, \"reason\": \"cancelled\"]\nファイル > [\"ok\": false, \"reason\": \"end of input\"]\n"
   }
 ]

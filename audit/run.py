@@ -19,6 +19,7 @@ binary = options.binary.resolve()
 cases_path = options.cases.resolve()
 cases = json.loads(cases_path.read_text(encoding="utf-8"))
 samples = cases_path.parent / "samples"
+stdlib = cases_path.parent.parent / "stdlib"
 builder = pathlib.Path(__file__).resolve().parents[1] / "compiler" / "build-native.sh"
 build_command = [str(builder)]
 if options.native and os.name == "nt":
@@ -68,6 +69,8 @@ def run(case):
         for source, name in sample_files(case):
             (root / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, root / name)
+        for name in case.get("stdlib", []):
+            shutil.copyfile(stdlib / name, root / name)
         try:
             build_failure = False
             if options.native:

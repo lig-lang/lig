@@ -174,6 +174,7 @@ impl Vm {
                 });
                 Ok(self.io_result(input))
             }
+            ("readkey", []) => terminal::readkey().map(Value::string),
             ("seed", [Value::Int(seed)]) => {
                 self.rng = Random::seeded(*seed as u64);
                 Ok(Value::Void)

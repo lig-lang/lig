@@ -313,6 +313,8 @@ jobs:
           printf '%s\n' '["one", "two"]' hello data | diff -u - arguments.actual
       - name: Run the language specification audit
         run: timeout 180 python3 audit/run.py rust/target/debug/lig audit/cases.json
+      - name: Check key input in a pseudo-terminal
+        run: timeout 180 python3 audit/terminal.py rust/target/debug/lig
   windows-native:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.readme_only != 'true' }}
@@ -354,6 +356,26 @@ jobs:
           grep -Fx 'Error: "unknown" is not defined' "$work/diagnostic.err"
           grep -Fx '(line 1) print(unknown)' "$work/diagnostic.err"
           grep -Fx '(sub/failed.lig)' "$work/diagnostic.err"
+      - name: Check key input and escape sequences in a Windows console
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          export CC=gcc
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          gcc -municode audit/windows/console.c -o "$work/console.exe"
+          cp rust/target/debug/lig.exe audit/windows/keys.lig "$work"
+          expected="$PWD/audit/windows/keys.expected"
+          cd "$work"
+          ./lig.exe keys.lig --compile
+          for command in 'lig.exe keys.lig' 'lig.exe keys.lig --run' keys.exe; do
+            for ending in '0 normal' '1 error' '3 exit'; do
+              rm -f log.txt
+              timeout 120 ./console.exe "${ending% *}" "$command ${ending#* }"
+              diff -u "$expected" log.txt
+              echo "PASS $command $ending"
+            done
+          done
       - name: Rebuild the compiler on Windows and audit native executables
         shell: msys2 {0}
         run: |

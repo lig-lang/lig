@@ -1,0 +1,6 @@
+// 0% から 100% まで同じ行に描き、100% で改行する。
+import "ui.lig"
+for i in [0 .. 4]
+    progress("処理中", i, 4)
+progress("半端", 1, 3)
+progress("半端", 2.5, 2.5)

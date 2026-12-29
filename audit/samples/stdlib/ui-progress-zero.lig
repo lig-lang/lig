@@ -1,0 +1,2 @@
+import "ui.lig"
+progress("処理中", 0, 0)
