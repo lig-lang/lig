@@ -1,0 +1,18 @@
+// console.c が送るキーを順に記録し、引数に応じて終わる。
+print("\u{1b}[31mred")
+function record(str) as (text)
+    appendfile("log.txt", text + "\n")
+
+loop true
+    key = readkey()
+    record(key)
+    if key == "q"
+        break
+line = & input("name > ")
+record("[" + line["value"] + "]")
+record(readkey())
+ending = args()[0]
+if ending == "exit"
+    exit(3)
+if ending == "error"
+    print(1 / 0)

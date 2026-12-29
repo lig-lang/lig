@@ -606,6 +606,30 @@ else
     print("could not read: " + result["reason"])
 ```
 
+### キーを1つ読む
+
+`readkey()` は、Enter を待たずにキーを1つ読み、文字列で返す。
+
+| キー | 返す値 |
+| --- | --- |
+| ↑ ↓ ← → | `"up"`、`"down"`、`"left"`、`"right"` |
+| Enter、Esc、Backspace、Delete | `"enter"`、`"esc"`、`"backspace"`、`"delete"` |
+| 文字 | その文字。Space は `" "` |
+
+Tab や F1 など、表にないキーは無視して待ち続ける。押した文字は画面に表示しない。待つ間に Ctrl+C を押すと、ふだんどおりプログラムが終わる。
+
+標準入力が端末でないとき（`lig main.lig < in.txt` など）は Error。`input` は端末でなくても使える。
+
+```lig
+print("続けるには Enter")
+loop readkey() != "enter"
+    print("Enter ではありません")
+```
+
+### 画面の制御
+
+`print` や `put` で `"\u{1b}[2J"` のような制御用の文字列を出すと、端末の画面を操作できる。Windows では、標準出力がコンソールのとき、プログラムの実行中だけこの機能を有効にし、終了時に元に戻す。有効にできない環境でも Error にはしない。
+
 ## 9. ファイル分割
 
 ### importの書き方

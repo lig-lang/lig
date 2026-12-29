@@ -1,6 +1,7 @@
 mod builtins;
 mod memory;
 mod names;
+mod terminal;
 
 use crate::syntax::{self, Class, Expr, Function, Kind, Ops, Program, Result, Stmt, Symbol, Token};
 use memory::{Fields, Handle, Instance, Vector};
@@ -209,7 +210,8 @@ fn run_on_stack(
     args: Vec<String>,
     load: impl FnOnce(&mut Vm) -> Result<()> + Send + 'static,
 ) -> Result<()> {
-    on_stack(move || {
+    terminal::enable_output();
+    let result = on_stack(move || {
         let mut vm = Vm { args, ..Vm::default() };
         load(&mut vm)?;
         vm.prepare()?;
@@ -218,7 +220,9 @@ fn run_on_stack(
             vm.block(&mut frame, &vm.modules[module].program.body.clone())?;
         }
         vm.finalize()
-    })
+    });
+    terminal::restore_output();
+    result
 }
 
 fn source_context(line: usize, raw: &str, span: Option<(usize, usize)>) -> String {
@@ -1316,6 +1320,7 @@ impl Vm {
             }
             ("exit", [Value::Int(status)]) => {
                 let status = u8::try_from(*status).map_err(|_| "exit status must be between 0 and 255")?;
+                terminal::restore_output();
                 std::process::exit(status.into());
             }
             _ => Err(format!("invalid arguments to {name}")),
@@ -1325,7 +1330,7 @@ impl Vm {
 
 const BUILTINS: &[&str] = &[
     "print", "put", "warn", "tostr", "cantostr", "tonum", "cantonum", "count", "args",
-    "input", "readfile", "writefile", "appendfile", "veccopy", "veckeys", "haskey", "objcopy", "floor", "ceil",
+    "input", "readkey", "readfile", "writefile", "appendfile", "veccopy", "veckeys", "haskey", "objcopy", "floor", "ceil",
     "round", "abs", "sqrt", "exit", "readlines", "exists", "contains", "find", "replace",
     "split", "join", "upper", "lower", "trim", "startswith", "endswith", "pad", "min",
     "max", "sum", "sort", "reverse", "random", "randint", "seed", "set", "append",

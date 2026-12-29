@@ -1,0 +1,4 @@
+// 標準入力が端末でないとき、input は使えるが readkey は Error。
+line = & input()
+print(line["value"])
+readkey()

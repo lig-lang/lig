@@ -1,0 +1,7 @@
+// 囲みの記号や \ は、入力どおりのファイルがないときだけ外す。
+import "ui.lig"
+writefile("my photo.txt", "")
+writefile("it's.txt", "")
+writefile("'quoted'", "")
+for i in [1 .. 7]
+    print(askfile("ファイル"))

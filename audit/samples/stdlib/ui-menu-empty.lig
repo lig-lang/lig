@@ -1,0 +1,2 @@
+import "ui.lig"
+menu("題名", & [])

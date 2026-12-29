@@ -22,6 +22,9 @@
 #include <windows.h>
 #define LIG_ABI __attribute__((sysv_abi))
 #else
+#include <poll.h>
+#include <signal.h>
+#include <termios.h>
 #include <unistd.h>
 #define LIG_ABI
 #endif
@@ -2143,11 +2146,14 @@ LIG_ABI Value lig_native_options_cantostr(const Vector *args, size_t positional,
     return (Value){convertible(args->items[0], NULL), LIG_BOOL};
 }
 
+static void forget_repeats(void);
+
 LIG_ABI Value lig_native_options_input(const Vector *args, size_t positional, const Class *caller) {
     (void)caller;
     reject_options(args, positional);
     if (positional > 1)
         fail("invalid arguments to input");
+    forget_repeats();
     if (positional) {
         as_text(args->items[0]);
         write_display(args, positional, stdout, 0);
@@ -2601,6 +2607,14 @@ LIG_ABI Value lig_native_options_lig_compiler_source(const Vector *args, size_t 
     return read_text_file(as_text(args->items[0]), 0, 1);
 }
 
+#include "runtime_terminal.h"
+
+LIG_ABI Value lig_native_options_readkey(const Vector *args, size_t positional, const Class *caller) {
+    (void)caller;
+    reject_options(args, positional);
+    return read_key();
+}
+
 LIG_ABI int lig_native_main(int argc, char **argv);
 
 #ifdef _WIN32
@@ -2608,6 +2622,7 @@ int wmain(int argc, wchar_t **wide_argv) {
     heap_start(__builtin_frame_address(0));
     SetConsoleCP(CP_UTF8);
     SetConsoleOutputCP(CP_UTF8);
+    enable_output();
     _setmode(_fileno(stdin), _O_BINARY);
     _setmode(_fileno(stdout), _O_BINARY);
     _setmode(_fileno(stderr), _O_BINARY);

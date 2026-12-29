@@ -34,6 +34,7 @@ python3 audit/run.py rust/target/debug/lig audit/cases.json
 | 項目 | 内容 |
 | --- | --- |
 | `args`、`stdin` | 実行時の引数と標準入力 |
+| `stdlib` | 実行場所にコピーする標準ライブラリのファイル名の一覧 |
 | `status` | 終了コード。省略時は 0 |
 | `diagnostic` | 標準エラー出力に含まれる文字列 |
 | `errorPattern` | 標準エラー出力に一致する正規表現。行番号まで確かめるときに使う |
@@ -42,6 +43,16 @@ python3 audit/run.py rust/target/debug/lig audit/cases.json
 `status` が 0 以外のケースには、`diagnostic`、`errorPattern`、`stderr` のどれかを書く。関係のない失敗を合格にしないためである。
 
 ケースのないサンプルや、期待する Error を書いていないケースがあると、ランナーは実行前に Error にする。
+
+## 端末のキー入力
+
+`readkey` と `ui.lig` の `menu` は端末がないと試せないので、別のプログラムで確かめる。
+
+```sh
+python3 audit/terminal.py rust/target/debug/lig
+```
+
+[terminal.py](terminal.py) は Linux の疑似端末でキーを送り、直接実行、`--run`、`--compile` の結果と、終了後の端末の設定を確かめる。Windows では [windows/console.c](windows/console.c) が新しいコンソールを開いてキーを送る。使い方は CI の `windows-native` を参照。
 
 ## CPython との速度比較
 
