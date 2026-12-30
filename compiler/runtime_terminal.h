@@ -114,14 +114,20 @@ static struct termios saved_input, key_input;
 
 static void forget_repeats(void) {}
 
+static int set_input(const struct termios *settings) {
+    int result;
+    while ((result = tcsetattr(STDIN_FILENO, TCSANOW, settings)) != 0 && errno == EINTR)
+        ;
+    return result;
+}
+
 static void apply_input(const struct termios *settings) {
-    while (tcsetattr(STDIN_FILENO, TCSANOW, settings) != 0)
-        if (errno != EINTR)
-            fail(strerror(errno));
+    if (set_input(settings) != 0)
+        fail(strerror(errno));
 }
 
 static _Noreturn void key_failure(const char *reason) {
-    tcsetattr(STDIN_FILENO, TCSANOW, &saved_input);
+    set_input(&saved_input);
     fail(reason);
 }
 
