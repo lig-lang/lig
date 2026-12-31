@@ -1,0 +1,236 @@
+// WebView2 でウィンドウを作るライブラリ。host.ps1 とは1行ずつやり取りし、項目はタブで区切る。
+
+export object Part {
+    function Part()
+        id = 0
+        sent = ""
+    public:
+        num id
+        str sent
+        function kind()
+            return ""
+        // 画面に伝える中身。前に伝えたものと違うときだけ送る。
+        function state()
+            return ""
+        function sync()
+            now = state()
+            if now != sent
+                sent = now
+                print("state\t" + tostr(id) + "\t" + now + "\tend")
+        // 画面での操作を受け取る。
+        function receive(str) as (value)
+            return
+}
+
+export object Label from Part {
+    function Label(str) as (value)
+        super.Part()
+        text = value
+    public:
+        str text
+        @override
+        function kind()
+            return "label"
+        @override
+        function state()
+            return encode(text)
+}
+
+export object Button from Part {
+    function Button(str, func) as (value, action)
+        super.Part()
+        text = value
+        pressed = action
+        enabled = true
+    public:
+        str text
+        func pressed
+        bool enabled
+        @override
+        function kind()
+            return "button"
+        @override
+        function state()
+            return encode(text) + "\t" + tostr(enabled)
+        @override
+        function receive(str) as (value)
+            pressed()
+}
+
+export object List from Part {
+    function List(func) as (action)
+        super.Part()
+        items = & []
+        selected = ""
+        chosen = action
+    public:
+        *vec items
+        str selected
+        func chosen
+        @override
+        function kind()
+            return "list"
+        @override
+        function state()
+            fields = & [encode(selected)]
+            for item in items
+                fields = & append(fields, encode(item))
+            return join(fields, "\t")
+        @override
+        function receive(str) as (value)
+            selected = value
+            chosen()
+}
+
+export object Textbox from Part {
+    function Textbox()
+        super.Part()
+        text = ""
+        enabled = true
+    public:
+        str text
+        bool enabled
+        @override
+        function kind()
+            return "textbox"
+        @override
+        function state()
+            return encode(text) + "\t" + tostr(enabled)
+        @override
+        function receive(str) as (value)
+            // 入力した人の画面には、もう出ている。
+            text = value
+            sent = state()
+}
+
+export object Video from Part {
+    function Video()
+        super.Part()
+        file = ""
+    public:
+        str file
+        @override
+        function kind()
+            return "video"
+        @override
+        function state()
+            return encode(file)
+}
+
+export function label(str) as (value)
+    return & Label(value)
+
+export function button(str, func) as (value, action)
+    return & Button(value, action)
+
+export function list(func) as (action)
+    return & List(action)
+
+export function textbox()
+    return & Textbox()
+
+export function video()
+    return & Video()
+
+function encode(str) as (value)
+    value = replace(replace(value, "%", "%25"), "\t", "%09")
+    return replace(replace(value, "\r", "%0D"), "\n", "%0A")
+
+function decode(str) as (value)
+    value = replace(replace(value, "%09", "\t"), "%0A", "\n")
+    return replace(replace(value, "%0D", "\r"), "%25", "%")
+
+screen = & ["parts": & [], "groups": 0, "waiting": & []]
+
+function send(*vec) as (fields)
+    line = ""
+    for field in fields
+        line += encode(field) + "\t"
+    print(line + "end")
+
+function receive()
+    line = & input()
+    // 画面が先に終わったら、こちらも終わる。
+    if not line["ok"]
+        exit(0)
+    fields = & split(replace(line["value"], "\r", ""), "\t")
+    for i in [0 .. count(fields) - 1]
+        fields[i] = decode(fields[i])
+    return fields
+
+function nextevent()
+    waiting = screen["waiting"]
+    if count(waiting) == 0
+        return receive()
+    screen["waiting"] = & waiting[1 .. count(waiting) - 1]
+    return waiting[0]
+
+// 答えを待つ間に届いた操作は、後で順に扱う。
+function ask(*vec) as (fields)
+    send(fields)
+    loop true
+        got = receive()
+        if got[0] == "reply"
+            return got
+        screen["waiting"] = & append(screen["waiting"], got)
+
+function place(str, num) as (value, group)
+    place(label(value), group)
+
+function place(*Part, num) as (part, group)
+    screen["parts"] = & append(screen["parts"], part)
+    part.id = count(screen["parts"]) - 1
+    send( & ["part", tostr(group), part.kind(), tostr(part.id)])
+
+function place(*vec, num) as (inside, group)
+    screen["groups"] = screen["groups"] + 1
+    made = screen["groups"]
+    send( & ["group", tostr(group), tostr(made)])
+    for item in inside
+        place(item, made)
+
+// 長い処理の途中で、ここまでの変更を画面に出す。
+export function refresh()
+    for part in screen["parts"]
+        part.sync()
+
+export function notify(str) as (message)
+    refresh()
+    ask( & ["notify", message])
+
+export function confirm(str) as (message)
+    refresh()
+    return ask( & ["confirm", message])[2] == "yes"
+
+// 選ばれたフォルダ。やめたときは ""。
+export function askfolder(str) as (title)
+    return ask( & ["askfolder", title])[2]
+
+export function listfolder(str) as (path)
+    got = ask( & ["listfolder", path])
+    if got[1] != "ok"
+        return & ["ok": false, "reason": got[2]]
+    size = tonum(got[2])
+    return & ["ok": true, "folders": & got[3 .. 2 + size], "files": & got[3 + size .. count(got) - 1]]
+
+function nothing()
+    return
+
+export function window(str, *vec) as (title, layout)
+    window(title, layout, nothing)
+
+// layout の並びは、外側から順に 縦、横、縦、… と向きが変わる。閉じるまで戻らない。
+export function window(str, *vec, func) as (title, layout, closing)
+    place(layout, 0)
+    refresh()
+    send( & ["show", title])
+    loop true
+        event = nextevent()
+        if event[0] == "close"
+            closing()
+            send( & ["quit"])
+            return
+        if event[0] == "part"
+            part = screen["parts"][tonum(event[1])]
+            part.receive(event[2])
+        refresh()
