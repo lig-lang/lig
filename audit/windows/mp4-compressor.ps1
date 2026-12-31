@@ -32,7 +32,8 @@ function Texts($parent) {
     $parent.FindAll('Descendants', [System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name }
 }
 # Invoke はダイアログが閉じるまで戻らないことがあるので、ボタンへ直接メッセージを送る。
-Add-Type -Namespace Native -Name User -MemberDefinition '[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);'
+Add-Type -Namespace Native -Name User -MemberDefinition '[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, string l);'
 function Click($element) {
     $null = [Native.User]::PostMessage([IntPtr]$element.Current.NativeWindowHandle, 0xF5, [IntPtr]::Zero, [IntPtr]::Zero)
 }
@@ -61,9 +62,10 @@ function Pick($window, [string[]]$paths) {
     }
     Start-Sleep 1
     $name = Find $dialog 'AutomationId' '1148'
-    $edit = Find $name 'ClassName' 'Edit'
-    if (-not $edit) { $edit = $name }
-    $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue((($paths | ForEach-Object { "`"$_`"" }) -join ' '))
+    $edit = if ($name.Current.ClassName -eq 'Edit') { $name } else { Find $name 'ClassName' 'Edit' }
+    $text = ($paths | ForEach-Object { "`"$_`"" }) -join ' '
+    # 0x0C は WM_SETTEXT。
+    $null = [Native.User]::SendMessage([IntPtr]$edit.Current.NativeWindowHandle, 0x0C, [IntPtr]::Zero, $text)
     Save-Screen 'pick'
     Click (Find $dialog 'AutomationId' '1')
     Wait-For 'selection' { (Texts $window) -contains "$($paths.Count) 本を選択しました" }
