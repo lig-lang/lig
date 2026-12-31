@@ -1,0 +1,352 @@
+import "window.lig"
+
+qualities = & ["18", "20", "21", "22", "23", "24", "25", "26", "28"]
+presets = & ["veryfast", "faster", "fast", "medium", "slow"]
+
+// 関数から外の変数は書き換えられないので、変わる値はベクトルに置く。
+app = & [
+    "files": & [], "crf": "28", "preset": "medium", "folder": "",
+    "running": false, "cancel": false, "quit": false,
+    "at": 0, "step": "", "length": 0, "newlength": 0, "error": "",
+    "done": 0, "failed": 0, "skipped": 0,
+    "ffmpeg": "", "ffprobe": ""
+]
+
+// パス
+
+function separator(str) as (path)
+    if contains(path, "\\")
+        return "\\"
+    return "/"
+
+function filename(str) as (path)
+    parts = & split(path, separator(path))
+    return parts[count(parts) - 1]
+
+function parent(str) as (path)
+    size = count(path) - count(filename(path)) - 1
+    // C:\ や / の直下では、区切りを残さないと別の場所を指す。
+    if size <= 0 or path[size - 1] == ":"
+        return path[0 .. size]
+    return path[0 .. size - 1]
+
+function within(str, str) as (folder, name)
+    if endswith(folder, separator(folder))
+        return folder + name
+    return folder + separator(folder) + name
+
+function target()
+    return within(app["folder"], filename(app["files"][app["at"]]))
+
+function partial()
+    path = target()
+    return path[0 .. count(path) - 5] + ".part.mp4"
+
+// 表示
+
+function sizetext(num) as (bytes)
+    if bytes >= 1073741824
+        return tostr(bytes / 1073741824, "digits": 2) + " GB"
+    if bytes >= 1048576
+        return tostr(bytes / 1048576, "digits": 1) + " MB"
+    return tostr(ceil(bytes / 1024)) + " KB"
+
+function pathsize(str) as (path)
+    size = filesize(path)
+    if size["ok"]
+        return sizetext(tonum(size["value"]))
+    return "不明"
+
+function status(str) as (text)
+    send( & ["text", "status", text])
+
+function mark(str) as (text)
+    send( & ["cell", "list", tostr(app["at"]), "2", text])
+
+function showprogress(num) as (part)
+    part = max([0, min([1, part])])
+    total = (app["at"] + part) / count(app["files"])
+    send( & ["value", "total", tostr(floor(total * 1000))])
+
+function enable(str, bool) as (id, state)
+    send( & ["enable", id, tostr(state)])
+
+function refresh()
+    idle = not app["running"]
+    for id in ["pick", "crf", "preset"]
+        enable(id, idle)
+    enable("start", idle and count(app["files"]) > 0)
+    enable("cancel", not idle and not app["cancel"])
+    enable("open", app["folder"] != "")
+
+// 選択
+
+function selectfiles(*vec) as (event)
+    files = & []
+    send( & ["clear", "list"])
+    for i in [2 .. count(event) - 1]
+        path = event[i]
+        if endswith(lower(path), ".mp4")
+            files = & append(files, path)
+            send( & ["row", "list", filename(path), pathsize(path), "待機中"])
+    app["files"] = files
+    if count(files) > 0
+        app["folder"] = within(parent(files[0]), "compressed")
+        send( & ["text", "folder", "出力先: " + app["folder"]])
+    send( & ["value", "total", "0"])
+    status(tostr(count(files)) + " 本を選択しました")
+    refresh()
+
+function repeated()
+    names = & []
+    seen = & [" ": true]
+    for path in app["files"]
+        name = lower(filename(path))
+        if haskey(seen, name)
+            names = & append(names, filename(path))
+        seen[name] = true
+    return names
+
+// 圧縮。probe（元の長さ）→ encode（変換）→ verify（変換後の長さ）を1本ずつ進める。
+
+function begin()
+    if app["running"] or count(app["files"]) == 0
+        return
+    ffmpeg = findprogram("ffmpeg")
+    if not ffmpeg["ok"]
+        send( & ["alert", "FFmpeg が見つかりません。\nPATH の通った場所か、このアプリと同じフォルダに ffmpeg.exe を置いてください。"])
+        return
+    app["ffmpeg"] = ffmpeg["value"]
+    app["ffprobe"] = ""
+    ffprobe = findprogram("ffprobe")
+    if ffprobe["ok"]
+        app["ffprobe"] = ffprobe["value"]
+    names = repeated()
+    if count(names) > 0
+        send( & ["confirm", "same", "同じ名前の動画があります。\n\n" + join(names, "\n") + "\n\n2本目以降はスキップします。続けますか？"])
+        return
+    run()
+
+function run()
+    folder = makedir(app["folder"])
+    if not folder["ok"]
+        send( & ["alert", "出力フォルダを作れません。\n" + folder["reason"]])
+        return
+    app["running"] = true
+    app["cancel"] = false
+    app["done"] = 0
+    app["failed"] = 0
+    app["skipped"] = 0
+    app["at"] = 0
+    for i in [0 .. count(app["files"]) - 1]
+        send( & ["cell", "list", tostr(i), "2", "待機中"])
+    refresh()
+    current()
+
+// 今の動画を始める。始めるものがなくなったら終える。
+function current()
+    loop app["at"] < count(app["files"]) and not app["cancel"]
+        if prepare()
+            return
+        app["at"] = app["at"] + 1
+    finish()
+
+function prepare()
+    path = app["files"][app["at"]]
+    showprogress(0)
+    app["length"] = 0
+    app["newlength"] = 0
+    app["error"] = ""
+    if exists(target())
+        app["skipped"] = app["skipped"] + 1
+        mark("スキップ")
+        return false
+    // 一時ファイルは消すことがあるので、選ばれた元動画と重なるなら始めない。
+    for other in app["files"]
+        if lower(other) == lower(partial())
+            fail("一時ファイルと同じ名前の動画が選ばれています")
+            return false
+    mark("変換中")
+    status(tostr(app["at"] + 1) + " / " + tostr(count(app["files"])) + "  " + filename(path))
+    if app["ffprobe"] != "" and probe("probe", path)
+        return true
+    return encode()
+
+function probe(str, str) as (step, path)
+    app["step"] = step
+    started = startprogram(step, app["ffprobe"], & [
+        "-v", "error", "-show_entries", "format=duration",
+        "-of", "default=noprint_wrappers=1:nokey=1", path
+    ])
+    return started["ok"]
+
+function encode()
+    app["step"] = "encode"
+    started = startprogram("encode", app["ffmpeg"], & [
+        "-hide_banner", "-nostdin", "-y", "-i", app["files"][app["at"]],
+        "-map", "0:v:0", "-map", "0:a?",
+        "-c:v", "libx264", "-preset", app["preset"], "-crf", app["crf"], "-pix_fmt", "yuv420p",
+        "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart",
+        "-progress", "pipe:1", "-nostats", partial()
+    ])
+    if not started["ok"]
+        fail(started["reason"])
+    return started["ok"]
+
+function output(str) as (line)
+    if app["step"] == "encode"
+        text = replace(line, "out_time_us=", "")
+        if startswith(line, "out_time_us=") and cantonum(text) and app["length"] > 0
+            showprogress(tonum(text) / 1000000 / app["length"])
+    elif cantonum(trim(line))
+        if app["step"] == "probe"
+            app["length"] = tonum(trim(line))
+        else
+            app["newlength"] = tonum(trim(line))
+
+function exited(str) as (code)
+    if app["cancel"]
+        discard()
+        finish()
+        return
+    if app["step"] == "probe"
+        app["error"] = ""
+        if encode()
+            return
+    elif app["step"] == "encode"
+        if code != "0"
+            fail(app["error"])
+        elif app["length"] > 0 and probe("verify", partial())
+            return
+        else
+            publish()
+    elif app["newlength"] < app["length"] - 1
+        fail("変換後の動画が短くなっています（" + tostr(app["length"], "digits": 1) + " 秒 → " + tostr(app["newlength"], "digits": 1) + " 秒）")
+    else
+        publish()
+    app["at"] = app["at"] + 1
+    current()
+
+function publish()
+    moved = movefile(partial(), target())
+    if not moved["ok"]
+        fail(moved["reason"])
+        return
+    app["done"] = app["done"] + 1
+    mark("完了  " + pathsize(target()))
+
+function discard()
+    if exists(partial())
+        removed = removefile(partial())
+        if not removed["ok"]
+            send( & ["alert", "一時ファイルを削除できません。\n" + partial() + "\n" + removed["reason"]])
+
+function fail(str) as (reason)
+    app["failed"] = app["failed"] + 1
+    mark("エラー  " + reason)
+    // 選ばれた元動画と重なるときは、元動画を守るために残す。
+    for other in app["files"]
+        if lower(other) == lower(partial())
+            return
+    discard()
+
+function finish()
+    app["running"] = false
+    if app["quit"]
+        send( & ["quit"])
+        return
+    summary = "成功 " + tostr(app["done"]) + " 件、エラー " + tostr(app["failed"]) + " 件"
+    if app["skipped"] > 0
+        summary += "、スキップ " + tostr(app["skipped"]) + " 件"
+    if app["cancel"]
+        for i in [app["at"] .. count(app["files"]) - 1]
+            send( & ["cell", "list", tostr(i), "2", "キャンセル"])
+        summary = "キャンセルしました（" + summary + "）"
+    else
+        send( & ["value", "total", "1000"])
+    app["cancel"] = false
+    status(summary)
+    refresh()
+    send( & ["alert", summary])
+
+function stop()
+    if app["running"] and not app["cancel"]
+        app["cancel"] = true
+        status("停止しています")
+        refresh()
+        send( & ["kill", app["step"]])
+
+// 操作
+
+function clicked(str) as (id)
+    if id == "pick"
+        send( & ["pickfiles", "files", "MP4を複数選択", "MP4", "*.mp4"])
+    elif id == "start"
+        begin()
+    elif id == "cancel"
+        stop()
+    elif id == "open"
+        folder = app["folder"]
+        opened = makedir(folder)
+        if opened["ok"]
+            send( & ["openfolder", folder])
+        else
+            send( & ["alert", opened["reason"]])
+
+function answered(str, bool) as (id, yes)
+    if yes and id == "same"
+        run()
+    elif yes and id == "close"
+        // 確認中に変換が終わっていれば、すぐに閉じる。
+        if app["running"]
+            app["quit"] = true
+            stop()
+        else
+            send( & ["quit"])
+
+function closing()
+    if app["running"]
+        send( & ["confirm", "close", "変換中です。中止して終了しますか？"])
+    else
+        send( & ["quit"])
+
+send( & ["window", "MP4一括圧縮ツール", "760", "570"])
+send( & ["line"])
+send( & ["button", "pick", "MP4を複数選択"])
+send( & ["label", "folder", "出力先: 未選択"])
+send( & ["line"])
+send( & ["choice", "crf", "圧縮品質（CRF・小さいほど高画質）", app["crf"], qualities...])
+send( & ["choice", "preset", "圧縮速度", app["preset"], presets...])
+send( & ["table", "list", "ファイル名", "圧縮前", "状態 / 圧縮後"])
+send( & ["line"])
+send( & ["label", "status", "MP4を選択してください"])
+send( & ["bar", "total"])
+send( & ["line"])
+send( & ["button", "start", "一括圧縮を開始"])
+send( & ["button", "cancel", "キャンセル"])
+send( & ["button", "open", "出力フォルダを開く"])
+refresh()
+send( & ["show"])
+
+loop true
+    event = nextevent()
+    kind = event[0]
+    if kind == "out"
+        if event[1] == app["step"]
+            output(event[2])
+    elif kind == "err"
+        if event[1] == app["step"] and trim(event[2]) != ""
+            app["error"] = trim(event[2])
+    elif kind == "exit"
+        exited(event[2])
+    elif kind == "click"
+        clicked(event[1])
+    elif kind == "choose"
+        app[event[1]] = event[2]
+    elif kind == "files"
+        if not app["running"]
+            selectfiles(event)
+    elif kind == "answer"
+        answered(event[1], event[2] == "yes")
+    elif kind == "close"
+        closing()

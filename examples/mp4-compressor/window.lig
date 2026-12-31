@@ -1,0 +1,70 @@
+// 画面係 host.ps1 とのやり取り。1行が1つの指示で、項目はタブで区切る。
+queue = & ["events": & []]
+
+function encode(str) as (text)
+    text = replace(replace(text, "%", "%25"), "\t", "%09")
+    return replace(replace(text, "\r", "%0D"), "\n", "%0A")
+
+function decode(str) as (text)
+    text = replace(replace(text, "%09", "\t"), "%0A", "\n")
+    return replace(replace(text, "%0D", "\r"), "%25", "%")
+
+export function send(*vec) as (fields)
+    line = ""
+    for field in fields
+        line += encode(field) + "\t"
+    print(line + "end")
+
+function receive()
+    line = & input()
+    // 画面係が終わったら、こちらも終わる。
+    if not line["ok"]
+        exit(0)
+    fields = & split(replace(line["value"], "\r", ""), "\t")
+    for i in [0 .. count(fields) - 1]
+        fields[i] = decode(fields[i])
+    return fields
+
+// 次の出来事を待つ。
+export function nextevent()
+    waiting = queue["events"]
+    if count(waiting) == 0
+        return receive()
+    first = waiting[0]
+    rest = & []
+    for i in [0 .. count(waiting) - 1]
+        if i > 0
+            rest = & append(rest, waiting[i])
+    queue["events"] = rest
+    return first
+
+// 答えを待つ指示。待つ間に届いた出来事は後で nextevent が返す。
+function ask(*vec) as (fields)
+    send(fields)
+    loop true
+        got = receive()
+        if got[0] == "reply"
+            if got[1] == "ok"
+                return & ["ok": true, "value": got[2]]
+            return & ["ok": false, "reason": got[2]]
+        queue["events"] = & append(queue["events"], got)
+
+// ここから下が、LIG の組み込みにあれば画面係に頼まずに済むもの。
+export function filesize(str) as (path)
+    return ask( & ["filesize", path])
+
+export function makedir(str) as (path)
+    return ask( & ["makedir", path])
+
+export function movefile(str, str) as (source, destination)
+    return ask( & ["movefile", source, destination])
+
+export function removefile(str) as (path)
+    return ask( & ["removefile", path])
+
+export function findprogram(str) as (name)
+    return ask( & ["findprogram", name])
+
+// 結果は出来事 out（標準出力の1行）、err（標準エラーの1行）、exit（終了コード）で届く。
+export function startprogram(str, str, *vec) as (id, path, arguments)
+    return ask( & ["start", id, path, arguments...])
