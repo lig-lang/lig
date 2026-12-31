@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<title>LIG</title>
+<style>
+:root { color-scheme: dark; font: 14px "Yu Gothic UI", "Meiryo", sans-serif; background: #202020; color: #f3f3f3; }
+* { box-sizing: border-box; }
+body { margin: 0; }
+/* 隣り合う部品が同じ数を使っても、くっつかないように隙間を空ける。 */
+#screen { position: fixed; inset: 8px; }
+.unit { position: absolute; margin: 4px; }
+button { font: inherit; color: inherit; border: 1px solid #3b3b3b; border-radius: 4px; background: #2d2d2d; padding: 0 6px; }
+button:hover:enabled { filter: brightness(1.25); }
+button:active:enabled { filter: brightness(0.85); }
+button:disabled { color: #777; }
+:focus-visible { outline: 2px solid #76a9ea; outline-offset: -2px; }
+.label { display: flex; align-items: center; overflow: hidden; overflow-wrap: anywhere; white-space: pre-wrap; }
+[hidden] { display: none; }
+.list { overflow-y: auto; background: #272727; border-radius: 4px; }
+.list button { display: block; width: 100%; text-align: left; border: 0; border-radius: 0; background: none; padding: 8px 10px; overflow-wrap: anywhere; }
+.list button:nth-child(even) { background: #2c2c2c; }
+.list button:hover { background: #353535; }
+.list button[aria-current] { background: #46587d; }
+textarea { font: inherit; color: inherit; resize: none; background: #2b2b2b; border: 1px solid #3b3b3b; border-radius: 4px; padding: 8px; }
+textarea:disabled { background: #242424; }
+video { background: #000; object-fit: contain; }
+</style>
+<body>
+<div id="screen"></div>
+<script>
+"use strict";
+const host = window.chrome.webview;
+const encode = text => text.replaceAll("%", "%25").replaceAll("\t", "%09").replaceAll("\r", "%0D").replaceAll("\n", "%0A");
+const decode = text => text.replaceAll("%09", "\t").replaceAll("%0A", "\n").replaceAll("%0D", "\r").replaceAll("%25", "%");
+const send = (...fields) => host.postMessage(fields.map(encode).join("\t"));
+const units = new Map();
+
+function fileUrl(path) {
+    const names = path.replaceAll("\\", "/").split("/").map(encodeURIComponent);
+    const url = names.join("/").replace(/^([A-Za-z])%3A/, "$1:");
+    // \\サーバー\共有 は file://サーバー/共有 になる。
+    return url.startsWith("//") ? "file:" + url : "file:///" + url.replace(/^\//, "");
+}
+
+// それぞれ、要素を作り、LIG から届いた中身を映す関数を返す。
+const kinds = {
+    unit() { return [document.createElement("div"), () => { }]; },
+    label() {
+        const element = document.createElement("div");
+        return [element, text => { element.textContent = text; }];
+    },
+    button(id) {
+        const element = document.createElement("button");
+        element.onclick = () => send("unit", id, "");
+        return [element, (text, color, enabled) => {
+            element.textContent = text;
+            element.style.background = color;
+            element.disabled = enabled !== "true";
+        }];
+    },
+    list(id) {
+        const element = document.createElement("div");
+        let shown = null;
+        return [element, (selected, ...items) => {
+            if (shown === null || items.join("\t") !== shown.join("\t")) {
+                shown = items;
+                element.replaceChildren(...items.map(item => {
+                    const row = document.createElement("button");
+                    row.textContent = item;
+                    row.onclick = () => send("unit", id, item);
+                    return row;
+                }));
+                element.scrollTop = 0;
+            }
+            for (const row of element.children) row.toggleAttribute("aria-current", row.textContent === selected);
+        }];
+    },
+    textbox(id) {
+        const element = document.createElement("textarea");
+        element.oninput = () => send("unit", id, element.value);
+        return [element, (text, enabled) => {
+            if (element.value !== text) element.value = text;
+            element.disabled = enabled !== "true";
+        }];
+    },
+    vplayer() {
+        const element = document.createElement("video");
+        element.controls = true;
+        let shown = "";
+        return [element, file => {
+            if (element.hidden) element.pause();
+            if (file === shown) return;
+            shown = file;
+            if (file === "") {
+                element.removeAttribute("src");
+                element.load();
+                return;
+            }
+            element.src = fileUrl(file);
+            element.play().catch(() => { });
+        }];
+    }
+};
+
+const commands = {
+    unit(id, kind, left, top, right, down, visible, ...details) {
+        if (!units.has(id)) {
+            const [element, show] = kinds[kind](id);
+            element.classList.add("unit", kind);
+            // 作った順に重ねる。
+            element.style.zIndex = id;
+            document.getElementById("screen").append(element);
+            units.set(id, { element, show });
+        }
+        const { element, show } = units.get(id);
+        element.style.left = left * 100 + "%";
+        element.style.top = top * 100 + "%";
+        element.style.width = `calc(${(right - left) * 100}% - 8px)`;
+        element.style.height = `calc(${(down - top) * 100}% - 8px)`;
+        element.hidden = visible !== "true";
+        show(...details);
+    },
+    remove(id) {
+        units.get(id).element.remove();
+        units.delete(id);
+    }
+};
+
+host.addEventListener("message", event => {
+    if (event.data === "") return;
+    for (const line of event.data.split("\n")) {
+        const [name, ...fields] = line.split("\t").map(decode);
+        commands[name](...fields);
+    }
+});
+// 落としたファイルにページが置き換わるのを防ぐ。
+for (const type of ["dragover", "drop"]) addEventListener(type, event => event.preventDefault());
+// メニューの「再読み込み」で部品が消えるのを防ぐ。入力欄では、貼り付けなどに使う。
+addEventListener("contextmenu", event => { if (event.target.tagName !== "TEXTAREA") event.preventDefault(); });
+host.postMessage("ready");
+</script>

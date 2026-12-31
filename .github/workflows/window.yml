@@ -1,0 +1,59 @@
+name: Window library
+on:
+  push:
+    paths:
+      - stdlib/window/**
+      - examples/video-explorer/**
+      - audit/windows/video-explorer.ps1
+      - audit/windows/window-parts.lig
+      - audit/windows/ui.ps1
+      - .github/workflows/window.yml
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Build window.dll
+        shell: powershell
+        run: stdlib\window\build.ps1
+      - run: cargo build --release --manifest-path rust/Cargo.toml
+      - uses: msys2/setup-msys2@v2
+        id: msys2
+        with:
+          msystem: UCRT64
+          install: mingw-w64-ucrt-x86_64-gcc
+      - run: choco install ffmpeg -y --no-progress
+      - name: Drive the window with the interpreter and the compiled program
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Copy-Item rust\target\release\lig.exe "$env:RUNNER_TEMP\lig.exe"
+          $env:PATH = "$env:RUNNER_TEMP;${{ steps.msys2.outputs.msys2-location }}\ucrt64\bin;$env:PATH"
+          foreach ($mode in 'direct', 'compiled') {
+              Write-Host "== $mode"
+              powershell -NoProfile -ExecutionPolicy Bypass -STA -File audit\windows\video-explorer.ps1 -Mode $mode -Work "$env:RUNNER_TEMP\$mode" -Shots "$PWD\shots\$mode"
+              if ($LASTEXITCODE) { throw "$mode failed" }
+          }
+      - name: Collect the app
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Copy-Item examples\video-explorer app -Recurse
+          Copy-Item stdlib\window app -Recurse
+          Remove-Item app\window\build.ps1, app\window\window.cpp
+          Copy-Item "$env:RUNNER_TEMP\compiled\* #1\main.exe" app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: video-explorer
+          path: app
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: shots
+          if-no-files-found: ignore

@@ -1,0 +1,132 @@
+import "window/window.lig"
+
+foldermark = "📁 "
+memoname = "フォルダーのメモ.txt"
+
+// 保存してあるメモ。入力欄と違えば、まだ保存していない。
+saved = & ["memo": ""]
+
+function within(str, str) as (folder, name)
+    if endswith(folder, "\\") or endswith(folder, "/")
+        return folder + name
+    if contains(folder, "\\")
+        return folder + "\\" + name
+    return folder + "/" + name
+
+function parent(str) as (path)
+    mark = "/"
+    if contains(path, "\\")
+        mark = "\\"
+    names = & split(path, mark)
+    if names[count(names) - 1] == ""
+        return ""
+    above = join(names[0 .. count(names) - 2], mark)
+    // C: だけだと、ドライブの直下ではない別の場所を指す。
+    if above == "" or endswith(above, ":")
+        return above + mark
+    return above
+
+function isvideo(str) as (name)
+    for ending in [".mp4", ".m4v", ".webm"]
+        if endswith(lower(name), ending)
+            return true
+    return false
+
+function savememo()
+    written = & writefile(within(place.text, memoname), memo.text)
+    if written["ok"]
+        saved["memo"] = memo.text
+    else
+        app.notify("メモを保存できません。\n" + written["reason"])
+
+// 今のフォルダを離れる前に呼ぶ。保存できなかったときは false を返す。
+function keepmemo()
+    if memo.text == saved["memo"] or not app.confirm("メモが保存されていません。保存しますか？")
+        return true
+    savememo()
+    return memo.text == saved["memo"]
+
+// 保存できるか、保存しないと決めるまで、繰り返し聞く。
+function finish()
+    done = keepmemo()
+    loop not done
+        done = keepmemo()
+
+function readmemo(str) as (folder)
+    memo.text = ""
+    memo.enabled = true
+    path = within(folder, memoname)
+    if exists(path)
+        read = & readfile(path)
+        if read["ok"]
+            memo.text = read["value"]
+        else
+            // 読めないまま保存すると、元のメモが消える。
+            memo.enabled = false
+            app.notify("メモを読めません。\n" + read["reason"])
+    saved["memo"] = memo.text
+    savebutton.enabled = memo.enabled
+
+function openfolder(str) as (folder)
+    found = listfolder(folder)
+    if not found["ok"]
+        app.notify("フォルダを開けません。\n" + found["reason"])
+        return
+    if not keepmemo()
+        return
+    items = & []
+    for name in found["folders"]
+        items = & append(items, foldermark + name)
+    for name in found["files"]
+        if isvideo(name)
+            items = & append(items, name)
+    files.items = items
+    files.selected = ""
+    player.file = ""
+    place.text = folder
+    upbutton.enabled = parent(folder) != ""
+    readmemo(folder)
+
+function pickfolder()
+    folder = app.askfolder("動画のフォルダを選ぶ")
+    if folder != ""
+        openfolder(folder)
+
+function goup()
+    openfolder(parent(place.text))
+
+function choose()
+    if startswith(files.selected, foldermark)
+        openfolder(within(place.text, replace(files.selected, foldermark, "")))
+    else
+        player.file = within(place.text, files.selected)
+
+app = & Window("Video Explorer")
+app.minwidth = 960
+app.minheight = 560
+app.closing = finish
+
+upbutton = & Button(app, "上の階層に戻る", 0, 0, 0.13, 0.07)
+upbutton.action = goup
+upbutton.enabled = false
+
+pickbutton = & Button(app, "フォルダを読み込む", 0.13, 0, 0.29, 0.07)
+pickbutton.action = pickfolder
+
+place = & Label(app, "フォルダを読み込んでください", 0.29, 0, 1, 0.07)
+
+files = & List(app, 0, 0.07, 0.5, 1)
+files.action = choose
+
+player = & VPlayer(app, 0.5, 0.07, 1, 0.64)
+
+heading = & Label(app, "このフォルダーのメモ", 0.5, 0.64, 1, 0.7)
+
+memo = & Textbox(app, 0.5, 0.7, 1, 0.93)
+memo.enabled = false
+
+savebutton = & Button(app, "メモを保存", 0.5, 0.93, 0.61, 1)
+savebutton.action = savememo
+savebutton.enabled = false
+
+app.open()

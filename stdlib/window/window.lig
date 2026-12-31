@@ -1,0 +1,288 @@
+// WebView2 でウィンドウを作るライブラリ。画面のことは、隣の window.dll に任せる。
+// 渡す文字列は、項目をタブで区切る。
+
+export object Window {
+    function Window(str) as (value)
+        title = value
+        width = 1280
+        height = 720
+        minwidth = 640
+        minheight = 400
+        closing = nothing
+        alive = true
+        opened = false
+        syncs = & []
+        receivers = & []
+        unsent = ""
+    private:
+        bool alive
+        bool opened
+        *vec syncs
+        *vec receivers
+        str unsent
+        function update()
+            for sync in syncs
+                sync()
+        function handle(*vec) as (event)
+            if event[0] == "close"
+                closing()
+                remove()
+            elif event[0] == "unit"
+                receive = receivers[tonum(event[1])]
+                receive(event[2])
+            elif event[0] == "broken"
+                stop(event[1])
+    public:
+        str title
+        num width
+        num height
+        num minwidth
+        num minheight
+        // 閉じる前に呼ぶ関数。
+        func closing
+        // Unit が自分を登録する。返す番号は、画面とのやり取りで使う。後から登録したものほど手前に出る。
+        function add(func, func) as (sync, receive)
+            syncs = & append(syncs, sync)
+            receivers = & append(receivers, receive)
+            return count(syncs) - 1
+        function drop(num) as (id)
+            syncs[id] = nothing
+            receivers[id] = ignore
+        // 画面への指示をためる。
+        function tell(*vec) as (fields)
+            if unsent != ""
+                unsent += "\n"
+            unsent += line(fields)
+        // 長い処理の途中で、ここまでの変更を画面に出す。
+        function refresh()
+            // 開く前の変更は、open がまとめて渡す。
+            if not opened
+                return
+            update()
+            if unsent != ""
+                calldll("window.dll", "sendunits", unsent)
+                unsent = ""
+        function notify(str) as (message)
+            refresh()
+            calldll("window.dll", "notify", message)
+        function confirm(str) as (message)
+            refresh()
+            return calldll("window.dll", "confirm", message) == "yes"
+        // 選ばれたフォルダ。やめたときは ""。
+        function askfolder(str) as (message)
+            refresh()
+            return calldll("window.dll", "askfolder", message)
+        // ウィンドウを閉じる。open のループは、今の action が終わると止まる。
+        function remove()
+            alive = false
+        // 画面を出し、remove が呼ばれるまで操作を待つ。
+        function open()
+            update()
+            options = line( & [title, wholenumber(width), wholenumber(height), wholenumber(minwidth), wholenumber(minheight)])
+            problem = calldll("window.dll", "openwindow", options + "\n" + unsent)
+            if problem != ""
+                stop(problem)
+            unsent = ""
+            opened = true
+            loop alive
+                handle(parse(calldll("window.dll", "nextevent", "")))
+                refresh()
+            opened = false
+            calldll("window.dll", "closewindow", "")
+}
+
+// 画面に出すものの大元。作ると、渡したウィンドウに出る。場所は、ウィンドウの左上を 0, 0、右下を 1, 1 とする。
+export object Unit {
+    function Unit(*Window, num, num, num, num) as (owner, x1, y1, x2, y2)
+        left = x1
+        top = y1
+        right = x2
+        down = y2
+        visible = true
+        sent = ""
+        window = owner
+        id = window.add(sync, receive)
+    private:
+        *Window window
+        num id
+        str sent
+    public:
+        num left
+        num top
+        num right
+        num down
+        bool visible
+        function move(num, num) as (across, along)
+            left += across
+            right += across
+            top += along
+            down += along
+        // 画面から完全に消す。消したものは戻せない。
+        function remove()
+            window.drop(id)
+            if sent != ""
+                window.tell( & ["remove", tostr(id)])
+                sent = ""
+        // 種類ごとに、page.html での名前と、画面に伝える独自の変数を返す。
+        function kind()
+            return "unit"
+        function details()
+            return & []
+        function state()
+            return & ["unit", tostr(id), kind(), tostr(left), tostr(top), tostr(right), tostr(down), tostr(visible), details()...]
+        // 前に伝えたものと違うときだけ送る。
+        function sync()
+            now = line(state())
+            if now != sent
+                sent = now
+                window.tell(state())
+        // 今の中身を、画面に伝え済みとする。
+        function settle()
+            sent = line(state())
+        // 画面での操作を受け取る。
+        function receive(str) as (value)
+            return
+}
+
+export object Label from Unit {
+    function Label(*Window, str, num, num, num, num) as (owner, value, x1, y1, x2, y2)
+        super.Unit(owner, x1, y1, x2, y2)
+        text = value
+    public:
+        str text
+        @override
+        function kind()
+            return "label"
+        @override
+        function details()
+            return & [text]
+}
+
+export object Button from Unit {
+    function Button(*Window, str, num, num, num, num) as (owner, value, x1, y1, x2, y2)
+        super.Unit(owner, x1, y1, x2, y2)
+        text = value
+        color = ""
+        enabled = true
+        action = nothing
+    public:
+        str text
+        str color
+        bool enabled
+        func action
+        // 押されたとき。
+        function press()
+            action()
+        @override
+        function kind()
+            return "button"
+        @override
+        function details()
+            return & [text, color, tostr(enabled)]
+        @override
+        function receive(str) as (value)
+            press()
+}
+
+export object List from Unit {
+    function List(*Window, num, num, num, num) as (owner, x1, y1, x2, y2)
+        super.Unit(owner, x1, y1, x2, y2)
+        items = & []
+        selected = ""
+        action = nothing
+    public:
+        *vec items
+        str selected
+        func action
+        // 選ばれたとき。
+        function choose(str) as (value)
+            selected = value
+            action()
+        @override
+        function kind()
+            return "list"
+        @override
+        function details()
+            return & [selected, items...]
+        @override
+        function receive(str) as (value)
+            choose(value)
+}
+
+export object Textbox from Unit {
+    function Textbox(*Window, num, num, num, num) as (owner, x1, y1, x2, y2)
+        super.Unit(owner, x1, y1, x2, y2)
+        text = ""
+        enabled = true
+    public:
+        str text
+        bool enabled
+        @override
+        function kind()
+            return "textbox"
+        @override
+        function details()
+            return & [text, tostr(enabled)]
+        @override
+        function receive(str) as (value)
+            // 入力した人の画面には、もう出ている。
+            text = value
+            settle()
+}
+
+export object VPlayer from Unit {
+    function VPlayer(*Window, num, num, num, num) as (owner, x1, y1, x2, y2)
+        super.Unit(owner, x1, y1, x2, y2)
+        file = ""
+    public:
+        str file
+        @override
+        function kind()
+            return "vplayer"
+        @override
+        function details()
+            return & [file]
+}
+
+function nothing()
+    return
+
+function ignore(str) as (value)
+    return
+
+function wholenumber(num) as (value)
+    return tostr(round(value))
+
+function encode(str) as (value)
+    value = replace(replace(value, "%", "%25"), "\t", "%09")
+    return replace(replace(value, "\r", "%0D"), "\n", "%0A")
+
+function decode(str) as (value)
+    value = replace(replace(value, "%09", "\t"), "%0A", "\n")
+    return replace(replace(value, "%0D", "\r"), "%25", "%")
+
+function line(*vec) as (fields)
+    encoded = & []
+    for field in fields
+        encoded = & append(encoded, encode(field))
+    return join(encoded, "\t")
+
+function parse(str) as (text)
+    fields = & split(text, "\t")
+    for i in [0 .. count(fields) - 1]
+        fields[i] = decode(fields[i])
+    return fields
+
+// 画面が使えなくなったときは、理由を出して終わる。
+function stop(str) as (reason)
+    warn(reason)
+    calldll("window.dll", "notify", reason)
+    exit(1)
+
+// フォルダの中にあるフォルダとファイルの名前。
+export function listfolder(str) as (path)
+    got = parse(calldll("window.dll", "listfolder", path))
+    if got[0] != "ok"
+        return & ["ok": false, "reason": got[1]]
+    size = tonum(got[1])
+    return & ["ok": true, "folders": & got[2 .. 1 + size], "files": & got[2 + size .. count(got) - 1]]
