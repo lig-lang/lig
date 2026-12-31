@@ -8,9 +8,11 @@ export object Window {
         minwidth = 640
         minheight = 400
         closing = nothing
+        alive = true
         syncs = & []
         receivers = & []
     private:
+        bool alive
         *vec syncs
         *vec receivers
     public:
@@ -43,20 +45,23 @@ export object Window {
         function askfolder(str) as (message)
             refresh()
             return ask( & ["askfolder", message])[2]
-        // 画面を出し、閉じるまで操作を待つ。
+        // ウィンドウを閉じる。open のループは、今の action が終わると止まる。
+        function remove()
+            alive = false
+        // 画面を出し、remove が呼ばれるまで操作を待つ。
         function open()
             refresh()
             send( & ["show", title, tostr(width), tostr(height), tostr(minwidth), tostr(minheight)])
-            loop true
+            loop alive
                 event = nextevent()
                 if event[0] == "close"
                     closing()
-                    send( & ["quit"])
-                    return
-                if event[0] == "unit"
+                    remove()
+                elif event[0] == "unit"
                     receive = receivers[tonum(event[1])]
                     receive(event[2])
                 refresh()
+            send( & ["quit"])
 }
 
 // 答えを待つ間に届いた操作。
