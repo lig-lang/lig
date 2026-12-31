@@ -29,8 +29,7 @@ $utf8 = New-Object System.Text.UTF8Encoding($false)
 [IO.File]::WriteAllText((Join-Path $trip $memo), "前からのメモ", $utf8)
 
 # ページの中は、Chromium の開発者向けの口から見る。
-$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9333'
-Start-Process (Join-Path $App 'start.cmd') -WindowStyle Hidden
+Start-Process (Join-Path $App 'start.cmd') -ArgumentList '-DebugPort', '9333' -WindowStyle Hidden
 $window = Wait-For 'main window' {
     $condition = New-Object System.Windows.Automation.PropertyCondition($ui::NameProperty, $title)
     $ui::RootElement.FindFirst('Children', $condition)

@@ -1,8 +1,12 @@
 ﻿# LIG のプログラムを起動し、WebView2 のページとつなぐ。ファイルの選択など、LIG にまだない機能も受け持つ。
-param([string]$App = (Split-Path $PSScriptRoot))
+# DebugPort は、画面の確認でページの中を見るときだけ使う。
+param([string]$App = (Split-Path $PSScriptRoot), [int]$DebugPort = 0)
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+# 何もしないと、拡大表示の画面で Windows が引き伸ばし、文字がぼやける。
+Add-Type -Namespace Lig -Name Screen -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();'
+$null = [Lig.Screen]::SetProcessDPIAware()
 [System.Windows.Forms.Application]::EnableVisualStyles()
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 # StandardInput はこの文字コードで開かれ、BOM 付きだと最初の行に BOM が混ざる。
@@ -13,7 +17,10 @@ $form = New-Object System.Windows.Forms.Form
 $form.Text = 'LIG'
 $form.StartPosition = 'CenterScreen'
 $area = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
-$form.ClientSize = New-Object System.Drawing.Size(1280, 720)
+$graphics = $form.CreateGraphics()
+$scale = $graphics.DpiX / 96
+$graphics.Dispose()
+$form.ClientSize = New-Object System.Drawing.Size([int](1280 * $scale), [int](720 * $scale))
 $form.Size = New-Object System.Drawing.Size([Math]::Min($form.Width, $area.Width), [Math]::Min($form.Height, $area.Height))
 $form.BackColor = [System.Drawing.Color]::FromArgb(32, 32, 32)
 $quitting = $false
@@ -199,6 +206,7 @@ try {
     $web.DefaultBackgroundColor = $form.BackColor
     $web.CreationProperties = New-Object Microsoft.Web.WebView2.WinForms.CoreWebView2CreationProperties
     $web.CreationProperties.UserDataFolder = Join-Path $env:LOCALAPPDATA 'LIG\WebView2'
+    if ($DebugPort) { $web.CreationProperties.AdditionalBrowserArguments = "--remote-debugging-port=$DebugPort" }
     $web.Add_CoreWebView2InitializationCompleted({
         if (-not $_.IsSuccess) { Stop-WithError "WebView2 を起動できません。`n$($_.InitializationException.Message)" }
     })
