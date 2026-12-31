@@ -1,30 +1,65 @@
 // WebView2 でウィンドウを作るライブラリ。host.ps1 とは1行ずつやり取りし、項目はタブで区切る。
 
-export object Part {
-    function Part()
-        id = 0
+// 画面に出すものの大元。作ると画面に出る。場所は、ウィンドウの左上を 0, 0、右下を 1, 1 とする。
+export object Unit {
+    function Unit(num, num, num, num) as (x1, y1, x2, y2)
+        left = x1
+        top = y1
+        right = x2
+        down = y2
+        visible = true
         sent = ""
-    public:
+        id = count(screen["sync"])
+        // 後から作ったものほど手前に出る。
+        screen["sync"] = & append(screen["sync"], sync)
+        screen["receive"] = & append(screen["receive"], receive)
+    private:
         num id
         str sent
+    public:
+        num left
+        num top
+        num right
+        num down
+        bool visible
+        function move(num, num) as (across, along)
+            left += across
+            right += across
+            top += along
+            down += along
+        // 画面から完全に消す。消したものは戻せない。
+        function remove()
+            screen["sync"][id] = nothing
+            screen["receive"][id] = ignore
+            if sent != ""
+                send( & ["remove", tostr(id)])
+        // 種類ごとに、page.html での名前と、画面に伝える独自の変数を返す。
         function kind()
-            return ""
-        // 画面に伝える中身。前に伝えたものと違うときだけ送る。
+            return "unit"
+        function details()
+            return & []
         function state()
-            return ""
+            place = & [left, top, right, down, visible]
+            for i in [0 .. 4]
+                place[i] = tostr(place[i])
+            return line( & [kind(), place..., details()...])
+        // 前に伝えたものと違うときだけ送る。
         function sync()
             now = state()
             if now != sent
                 sent = now
-                print("state\t" + tostr(id) + "\t" + now + "\tend")
+                print("unit\t" + tostr(id) + "\t" + now)
+        // 今の中身を、画面に伝え済みとする。
+        function settle()
+            sent = state()
         // 画面での操作を受け取る。
         function receive(str) as (value)
             return
 }
 
-export object Label from Part {
-    function Label(str) as (value)
-        super.Part()
+export object Label from Unit {
+    function Label(str, num, num, num, num) as (value, x1, y1, x2, y2)
+        super.Unit(x1, y1, x2, y2)
         text = value
     public:
         str text
@@ -32,59 +67,64 @@ export object Label from Part {
         function kind()
             return "label"
         @override
-        function state()
-            return encode(text)
+        function details()
+            return & [text]
 }
 
-export object Button from Part {
-    function Button(str, func) as (value, action)
-        super.Part()
+export object Button from Unit {
+    function Button(str, num, num, num, num) as (value, x1, y1, x2, y2)
+        super.Unit(x1, y1, x2, y2)
         text = value
-        pressed = action
+        color = ""
         enabled = true
+        action = nothing
     public:
         str text
-        func pressed
+        str color
         bool enabled
+        func action
+        // 押されたとき。
+        function press()
+            action()
         @override
         function kind()
             return "button"
         @override
-        function state()
-            return encode(text) + "\t" + tostr(enabled)
+        function details()
+            return & [text, color, tostr(enabled)]
         @override
         function receive(str) as (value)
-            pressed()
+            press()
 }
 
-export object List from Part {
-    function List(func) as (action)
-        super.Part()
+export object List from Unit {
+    function List(num, num, num, num) as (x1, y1, x2, y2)
+        super.Unit(x1, y1, x2, y2)
         items = & []
         selected = ""
-        chosen = action
+        action = nothing
     public:
         *vec items
         str selected
-        func chosen
+        func action
+        // 選ばれたとき。
+        function choose(str) as (value)
+            selected = value
+            action()
         @override
         function kind()
             return "list"
         @override
-        function state()
-            fields = & [encode(selected)]
-            for item in items
-                fields = & append(fields, encode(item))
-            return join(fields, "\t")
+        function details()
+            return & [selected, items...]
         @override
         function receive(str) as (value)
-            selected = value
-            chosen()
+            choose(value)
 }
 
-export object Textbox from Part {
-    function Textbox()
-        super.Part()
+export object Textbox from Unit {
+    function Textbox(num, num, num, num) as (x1, y1, x2, y2)
+        super.Unit(x1, y1, x2, y2)
         text = ""
         enabled = true
     public:
@@ -94,43 +134,68 @@ export object Textbox from Part {
         function kind()
             return "textbox"
         @override
-        function state()
-            return encode(text) + "\t" + tostr(enabled)
+        function details()
+            return & [text, tostr(enabled)]
         @override
         function receive(str) as (value)
             // 入力した人の画面には、もう出ている。
             text = value
-            sent = state()
+            settle()
 }
 
-export object Video from Part {
-    function Video()
-        super.Part()
+export object VPlayer from Unit {
+    function VPlayer(num, num, num, num) as (x1, y1, x2, y2)
+        super.Unit(x1, y1, x2, y2)
         file = ""
     public:
         str file
         @override
         function kind()
-            return "video"
+            return "vplayer"
         @override
-        function state()
-            return encode(file)
+        function details()
+            return & [file]
 }
 
-export function label(str) as (value)
-    return & Label(value)
+export object Window {
+    function Window(str) as (value)
+        title = value
+        width = 1280
+        height = 720
+        minwidth = 640
+        minheight = 400
+        closing = nothing
+    public:
+        str title
+        num width
+        num height
+        num minwidth
+        num minheight
+        // 閉じる前に呼ぶ関数。
+        func closing
+        // 画面を出し、閉じるまで操作を待つ。
+        function open()
+            refresh()
+            send( & ["show", title, tostr(width), tostr(height), tostr(minwidth), tostr(minheight)])
+            loop true
+                event = nextevent()
+                if event[0] == "close"
+                    closing()
+                    send( & ["quit"])
+                    return
+                if event[0] == "unit"
+                    handle = screen["receive"][tonum(event[1])]
+                    handle(event[2])
+                refresh()
+}
 
-export function button(str, func) as (value, action)
-    return & Button(value, action)
+screen = & ["sync": & [], "receive": & [], "waiting": & []]
 
-export function list(func) as (action)
-    return & List(action)
+function nothing()
+    return
 
-export function textbox()
-    return & Textbox()
-
-export function video()
-    return & Video()
+function ignore(str) as (value)
+    return
 
 function encode(str) as (value)
     value = replace(replace(value, "%", "%25"), "\t", "%09")
@@ -140,20 +205,22 @@ function decode(str) as (value)
     value = replace(replace(value, "%09", "\t"), "%0A", "\n")
     return replace(replace(value, "%0D", "\r"), "%25", "%")
 
-screen = & ["parts": & [], "groups": 0, "waiting": & []]
+// 項目が空でも区切りが分かるように、行末に end を付ける。
+function line(*vec) as (fields)
+    text = ""
+    for field in fields
+        text += encode(field) + "\t"
+    return text + "end"
 
 function send(*vec) as (fields)
-    line = ""
-    for field in fields
-        line += encode(field) + "\t"
-    print(line + "end")
+    print(line(fields))
 
 function receive()
-    line = & input()
+    got = & input()
     // 画面が先に終わったら、こちらも終わる。
-    if not line["ok"]
+    if not got["ok"]
         exit(0)
-    fields = & split(replace(line["value"], "\r", ""), "\t")
+    fields = & split(replace(got["value"], "\r", ""), "\t")
     for i in [0 .. count(fields) - 1]
         fields[i] = decode(fields[i])
     return fields
@@ -174,25 +241,10 @@ function ask(*vec) as (fields)
             return got
         screen["waiting"] = & append(screen["waiting"], got)
 
-function place(str, num) as (value, group)
-    place(label(value), group)
-
-function place(*Part, num) as (part, group)
-    screen["parts"] = & append(screen["parts"], part)
-    part.id = count(screen["parts"]) - 1
-    send( & ["part", tostr(group), part.kind(), tostr(part.id)])
-
-function place(*vec, num) as (inside, group)
-    screen["groups"] = screen["groups"] + 1
-    made = screen["groups"]
-    send( & ["group", tostr(group), tostr(made)])
-    for item in inside
-        place(item, made)
-
 // 長い処理の途中で、ここまでの変更を画面に出す。
 export function refresh()
-    for part in screen["parts"]
-        part.sync()
+    for sync in screen["sync"]
+        sync()
 
 export function notify(str) as (message)
     refresh()
@@ -212,25 +264,3 @@ export function listfolder(str) as (path)
         return & ["ok": false, "reason": got[2]]
     size = tonum(got[2])
     return & ["ok": true, "folders": & got[3 .. 2 + size], "files": & got[3 + size .. count(got) - 1]]
-
-function nothing()
-    return
-
-export function window(str, *vec) as (title, layout)
-    window(title, layout, nothing)
-
-// layout の並びは、外側から順に 縦、横、縦、… と向きが変わる。閉じるまで戻らない。
-export function window(str, *vec, func) as (title, layout, closing)
-    place(layout, 0)
-    refresh()
-    send( & ["show", title])
-    loop true
-        event = nextevent()
-        if event[0] == "close"
-            closing()
-            send( & ["quit"])
-            return
-        if event[0] == "part"
-            part = screen["parts"][tonum(event[1])]
-            part.receive(event[2])
-        refresh()

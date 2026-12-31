@@ -12,7 +12,7 @@
 
 ## window.lig の書き方
 
-部品を作って名前を付け、画面と同じ形に並べる。
+部品のインスタンスを作ると、画面に出る。中の変数を書き換えると、画面も変わる。
 
 ```lig
 import "window/window.lig"
@@ -20,27 +20,38 @@ import "window/window.lig"
 function greet()
     answer.text = "こんにちは、" + name.text
 
-name = textbox()
-answer = label("名前を入れてください")
+name = & Textbox(0, 0, 1, 0.5)
+answer = & Label("名前を入れてください", 0.3, 0.5, 1, 1)
 
-window("あいさつ", & [
-    name,
-    [button("あいさつする", greet), answer]
-])
+hello = & Button("あいさつする", 0, 0.5, 0.3, 1)
+hello.action = greet
+
+app = & Window("あいさつ")
+app.open()
 ```
 
-- 並びは、外側が縦、その中の `[ ]` が横、さらに中が縦、と交互に変わる。文字列はそのまま文として出る。
-- ボタンや一覧には、選んだときに呼ぶ関数を渡す。
-- `answer.text = …` のように部品の箱へ入れると、関数が終わったときに画面が変わる。人が入力した内容も同じ箱に入っている。
-- `window` は閉じるまで戻らないので、最後に書く。3つ目に関数を渡すと、閉じる前に呼ぶ。
+場所は 左、上、右、下 の端の順に書く。ウィンドウの左上が `0, 0`、右下が `1, 1`。隣り合う部品には同じ数を書けばよく、間には決まった隙間が空く。
 
-| 部品 | 箱 |
+表示するものはすべて `Unit` を継承する。
+
+| `Unit` | 内容 |
 | --- | --- |
-| `label(文)` | `text` |
-| `button(文, 関数)` | `text`、`enabled` |
-| `list(関数)` | `items`（文字列の並び）、`selected`（選んだ文字列） |
-| `textbox()` | `text`、`enabled` |
-| `video()` | `file`（動画のパス） |
+| `left`、`top`、`right`、`down` | 端の場所。 |
+| `visible` | `false` にすると隠れる。 |
+| `move(横, 縦)` | 今の場所から動かす。 |
+| `remove()` | 画面から完全に消す。戻せない。 |
+
+| 部品 | 独自の変数 |
+| --- | --- |
+| `Label(文, 左, 上, 右, 下)` | `text` |
+| `Button(文, 左, 上, 右, 下)` | `text`、`color`（`"#46587d"` など。`""` なら標準の色）、`enabled`、`action`（押されたときに呼ぶ関数） |
+| `List(左, 上, 右, 下)` | `items`（文字列の並び）、`selected`（選んだ文字列）、`action`（選ばれたときに呼ぶ関数） |
+| `Textbox(左, 上, 右, 下)` | `text`（人が入力した内容も入る）、`enabled` |
+| `VPlayer(左, 上, 右, 下)` | `file`（動画のパス） |
+
+`Button` を継承して `press()` を上書きすると、押されたときの動きを変えられる。`super.press()` が `action` を呼ぶ。
+
+ウィンドウは `Window(題名)`。`open()` は閉じるまで戻らないので、最後に書く。大きさは `width`、`height`、縮められる限界は `minwidth`、`minheight` に画素数で入れる。`closing` に入れた関数は、閉じる前に呼ばれる。
 
 | 関数 | 動作 |
 | --- | --- |
@@ -48,7 +59,7 @@ window("あいさつ", & [
 | `confirm(文)` | はい・いいえを聞き、`true` か `false` を返す。 |
 | `askfolder(題名)` | フォルダを選ばせ、パスを返す。やめたときは `""`。 |
 | `listfolder(パス)` | 中にあるフォルダとファイルの名前を、`["ok": true, "folders": …, "files": …]` で返す。 |
-| `refresh()` | 長い処理の途中で、ここまでの変更を画面に出す。 |
+| `refresh()` | 画面は `action` が終わったときに変わる。長い処理の途中で、ここまでの変更を画面に出す。 |
 
 ## 仕組み
 

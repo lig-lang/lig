@@ -92,17 +92,31 @@ function choose()
     else
         player.file = within(place.text, files.selected)
 
-place = label("フォルダを読み込んでください")
-files = list(choose)
-player = video()
-memo = textbox()
-upbutton = button("上の階層に戻る", goup)
-savebutton = button("メモを保存", savememo)
+upbutton = & Button("上の階層に戻る", 0, 0, 0.13, 0.07)
+upbutton.action = goup
 upbutton.enabled = false
+
+pickbutton = & Button("フォルダを読み込む", 0.13, 0, 0.29, 0.07)
+pickbutton.action = pickfolder
+
+place = & Label("フォルダを読み込んでください", 0.29, 0, 1, 0.07)
+
+files = & List(0, 0.07, 0.5, 1)
+files.action = choose
+
+player = & VPlayer(0.5, 0.07, 1, 0.64)
+
+heading = & Label("このフォルダーのメモ", 0.5, 0.64, 1, 0.7)
+
+memo = & Textbox(0.5, 0.7, 1, 0.93)
 memo.enabled = false
+
+savebutton = & Button("メモを保存", 0.5, 0.93, 0.61, 1)
+savebutton.action = savememo
 savebutton.enabled = false
 
-window("Video Explorer", & [
-    [upbutton, button("フォルダを読み込む", pickfolder), place],
-    [files, [player, "このフォルダーのメモ", memo, savebutton]]
-], keepmemo)
+app = & Window("Video Explorer")
+app.minwidth = 960
+app.minheight = 560
+app.closing = keepmemo
+app.open()

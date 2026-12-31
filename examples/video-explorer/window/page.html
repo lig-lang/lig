@@ -5,39 +5,35 @@
 <style>
 :root { color-scheme: dark; font: 14px "Yu Gothic UI", "Meiryo", sans-serif; background: #202020; color: #f3f3f3; }
 * { box-sizing: border-box; }
-body { margin: 0; height: 100vh; padding: 12px; display: flex; overflow: hidden; }
-.group { display: flex; gap: 8px; min-width: 0; min-height: 0; }
-.column { flex-direction: column; }
-.row { align-items: center; }
-/* 広がる部品を含む並びは、余った場所を分け合う。 */
-.grow { flex: 1 1 0; }
-.row > .grow { align-self: stretch; }
-.column > .video.grow { flex-grow: 2.4; }
-button { font: inherit; color: inherit; border: 1px solid #3b3b3b; border-radius: 4px; background: #2d2d2d; padding: 6px 14px; }
-button:hover:enabled { background: #383838; }
-button:active:enabled { background: #272727; }
+body { margin: 0; }
+/* 隣り合う部品が同じ数を使っても、くっつかないように隙間を空ける。 */
+#screen { position: fixed; inset: 8px; }
+.unit { position: absolute; margin: 4px; }
+button { font: inherit; color: inherit; border: 1px solid #3b3b3b; border-radius: 4px; background: #2d2d2d; padding: 0 6px; }
+button:hover:enabled { filter: brightness(1.25); }
+button:active:enabled { filter: brightness(0.85); }
 button:disabled { color: #777; }
-.column > button { align-self: flex-start; }
 :focus-visible { outline: 2px solid #76a9ea; outline-offset: -2px; }
-.label { overflow-wrap: anywhere; min-width: 0; }
+.label { display: flex; align-items: center; overflow: hidden; overflow-wrap: anywhere; }
+[hidden] { display: none; }
 .list { overflow-y: auto; background: #272727; border-radius: 4px; }
 .list button { display: block; width: 100%; text-align: left; border: 0; border-radius: 0; background: none; padding: 8px 10px; overflow-wrap: anywhere; }
 .list button:nth-child(even) { background: #2c2c2c; }
 .list button:hover { background: #353535; }
 .list button[aria-current] { background: #46587d; }
-textarea { font: inherit; color: inherit; width: 100%; resize: none; background: #2b2b2b; border: 1px solid #3b3b3b; border-radius: 4px; padding: 8px; }
+textarea { font: inherit; color: inherit; resize: none; background: #2b2b2b; border: 1px solid #3b3b3b; border-radius: 4px; padding: 8px; }
 textarea:disabled { background: #242424; }
-video { width: 100%; background: #000; object-fit: contain; min-height: 0; }
+video { background: #000; object-fit: contain; }
 </style>
 <body>
+<div id="screen"></div>
 <script>
 "use strict";
 const host = window.chrome.webview;
 const encode = text => text.replaceAll("%", "%25").replaceAll("\t", "%09").replaceAll("\r", "%0D").replaceAll("\n", "%0A");
 const decode = text => text.replaceAll("%09", "\t").replaceAll("%0A", "\n").replaceAll("%0D", "\r").replaceAll("%25", "%");
 const send = (...fields) => host.postMessage(fields.map(encode).join("\t"));
-const groups = new Map([["0", document.body]]);
-const parts = new Map();
+const units = new Map();
 
 function fileUrl(path) {
     const names = path.replaceAll("\\", "/").split("/").map(encodeURIComponent);
@@ -48,15 +44,17 @@ function fileUrl(path) {
 
 // それぞれ、要素を作り、LIG から届いた中身を映す関数を返す。
 const kinds = {
+    unit() { return [document.createElement("div"), () => { }]; },
     label() {
         const element = document.createElement("div");
         return [element, text => { element.textContent = text; }];
     },
     button(id) {
         const element = document.createElement("button");
-        element.onclick = () => send("part", id, "");
-        return [element, (text, enabled) => {
+        element.onclick = () => send("unit", id, "");
+        return [element, (text, color, enabled) => {
             element.textContent = text;
+            element.style.background = color;
             element.disabled = enabled !== "true";
         }];
     },
@@ -69,7 +67,7 @@ const kinds = {
                 element.replaceChildren(...items.map(item => {
                     const row = document.createElement("button");
                     row.textContent = item;
-                    row.onclick = () => send("part", id, item);
+                    row.onclick = () => send("unit", id, item);
                     return row;
                 }));
                 element.scrollTop = 0;
@@ -79,16 +77,20 @@ const kinds = {
     },
     textbox(id) {
         const element = document.createElement("textarea");
-        element.oninput = () => send("part", id, element.value);
+        element.oninput = () => send("unit", id, element.value);
         return [element, (text, enabled) => {
             if (element.value !== text) element.value = text;
             element.disabled = enabled !== "true";
         }];
     },
-    video() {
+    vplayer() {
         const element = document.createElement("video");
         element.controls = true;
+        let shown = "";
         return [element, file => {
+            if (element.hidden) element.pause();
+            if (file === shown) return;
+            shown = file;
             if (file === "") {
                 element.removeAttribute("src");
                 element.load();
@@ -101,25 +103,27 @@ const kinds = {
 };
 
 const commands = {
-    group(parent, id) {
-        const element = document.createElement("div");
-        const outer = groups.get(parent);
-        element.className = "group " + (outer.classList.contains("column") ? "row" : "column");
-        if (parent === "0") element.classList.add("grow");
-        outer.append(element);
-        groups.set(id, element);
-    },
-    part(parent, kind, id) {
-        const [element, show] = kinds[kind](id);
-        element.classList.add(kind);
-        const outer = groups.get(parent);
-        outer.append(element);
-        if (["list", "textbox", "video"].includes(kind)) {
-            for (let e = element; e !== document.body; e = e.parentElement) e.classList.add("grow");
+    unit(id, kind, left, top, right, down, visible, ...details) {
+        if (!units.has(id)) {
+            const [element, show] = kinds[kind](id);
+            element.classList.add("unit", kind);
+            // 作った順に重ねる。
+            element.style.zIndex = id;
+            document.getElementById("screen").append(element);
+            units.set(id, { element, show });
         }
-        parts.set(id, show);
+        const { element, show } = units.get(id);
+        element.style.left = left * 100 + "%";
+        element.style.top = top * 100 + "%";
+        element.style.width = `calc(${(right - left) * 100}% - 8px)`;
+        element.style.height = `calc(${(down - top) * 100}% - 8px)`;
+        element.hidden = visible !== "true";
+        show(...details);
     },
-    state(id, ...fields) { parts.get(id)(...fields); }
+    remove(id) {
+        units.get(id).element.remove();
+        units.delete(id);
+    }
 };
 
 host.addEventListener("message", event => {

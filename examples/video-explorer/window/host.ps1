@@ -15,13 +15,6 @@ try { [Console]::InputEncoding = $utf8 } catch { }
 $context = New-Object System.Windows.Forms.ApplicationContext
 $form = New-Object System.Windows.Forms.Form
 $form.Text = 'LIG'
-$form.StartPosition = 'CenterScreen'
-$area = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
-$graphics = [System.Drawing.Graphics]::FromHwnd([IntPtr]::Zero)
-$scale = $graphics.DpiX / 96
-$graphics.Dispose()
-$form.ClientSize = New-Object System.Drawing.Size([int](1280 * $scale), [int](720 * $scale))
-$form.Size = New-Object System.Drawing.Size([Math]::Min($form.Width, $area.Width), [Math]::Min($form.Height, $area.Height))
 $form.BackColor = [System.Drawing.Color]::FromArgb(32, 32, 32)
 $quitting = $false
 $pageReady = $false
@@ -46,6 +39,25 @@ function Send-Line([string]$line) {
 function Send-Reply([string[]]$fields) {
     Send-Line ((@('reply') + $fields | ForEach-Object { ConvertTo-Field $_ }) -join "`t")
     $script:replied = $true
+}
+
+# 大きさは、拡大表示をしない画面での画素数で受け取る。
+function Set-WindowSize($width, $height, $minWidth, $minHeight) {
+    $area = [System.Windows.Forms.Screen]::FromControl($form).WorkingArea
+    $graphics = $form.CreateGraphics()
+    $scale = $graphics.DpiX / 96
+    $graphics.Dispose()
+    $frame = $form.Size - $form.ClientSize
+    $sizes = foreach ($pair in @($minWidth, $minHeight), @($width, $height)) {
+        # 画面より大きいと、端の部品を操作できない。
+        New-Object System.Drawing.Size(
+            [int][Math]::Min($pair[0] * $scale + $frame.Width, $area.Width),
+            [int][Math]::Min($pair[1] * $scale + $frame.Height, $area.Height))
+    }
+    $form.MinimumSize = $sizes[0]
+    $form.Size = $sizes[1]
+    $form.Location = New-Object System.Drawing.Point(
+        ($area.X + [int](($area.Width - $form.Width) / 2)), ($area.Y + [int](($area.Height - $form.Height) / 2)))
 }
 
 function Get-Names($items) {
@@ -106,6 +118,7 @@ function Invoke-Instruction([string]$line) {
     switch ($f[0]) {
         'show' {
             $form.Text = $f[1]
+            Set-WindowSize ([double]$f[2]) ([double]$f[3]) ([double]$f[4]) ([double]$f[5])
             $form.Opacity = 1
             $form.Activate()
         }
