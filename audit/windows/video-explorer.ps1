@@ -126,7 +126,7 @@ $place = $window.Current.BoundingRectangle
 $screen = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
 Check ($place.Left -ge $screen.Left -and $place.Right -le $screen.Right -and $place.Width -gt 600) '大きすぎるウィンドウを、画面に収めた'
 Save-Screen 'parts'
-$heading = "document.querySelector('.label').textContent"
+$heading = "document.querySelector('.label').innerText"
 Check ((Js $heading) -eq "<b>100%`t\</b>`n2行目") '記号や改行を、そのまま表示した'
 Check (Js "[...document.querySelectorAll('button')].find(e => e.textContent === 'hidden').hidden") 'visible が false の部品を隠した'
 $long = "あ%09`t`"\`n" * 3000
