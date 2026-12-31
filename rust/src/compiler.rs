@@ -16,6 +16,7 @@ const RUNTIME_SOURCES: &[(&str, &str)] = &[
     ("runtime/terminal.rs", include_str!("runtime/terminal.rs")),
     ("runtime/builtins.rs", include_str!("runtime/builtins.rs")),
     ("runtime/builtins/ml.rs", include_str!("runtime/builtins/ml.rs")),
+    ("runtime/builtins/process.rs", include_str!("runtime/builtins/process.rs")),
     ("runtime/builtins/width.rs", include_str!("runtime/builtins/width.rs")),
 ];
 
@@ -68,6 +69,7 @@ pub fn compile_native(source: &Path, output: &Path) -> Result<()> {
         ("runtime_errors.h", include_bytes!("../../compiler/runtime_errors.h")),
         ("runtime_heap.h", include_bytes!("../../compiler/runtime_heap.h")),
         ("runtime_terminal.h", include_bytes!("../../compiler/runtime_terminal.h")),
+        ("runtime_process.h", include_bytes!("../../compiler/runtime_process.h")),
         ("runtime_width.h", include_bytes!("../../compiler/runtime_width.h")),
         ("runtime_unicode.h", include_bytes!("../../compiler/runtime_unicode.h")),
     ];

@@ -1,5 +1,8 @@
 @echo off
-if not exist "%~dp0window\webview2" (
-  powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0window\setup.ps1" || (pause & exit /b 1)
+cd /d "%~dp0"
+if not "%~1"=="run" (
+  start "" /min cmd /c ""%~f0" run"
+  exit /b
 )
-start "" powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File "%~dp0window\host.ps1" %*
+if exist main.exe (main.exe) else (lig main.lig)
+if errorlevel 1 pause

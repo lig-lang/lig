@@ -22,8 +22,10 @@
 #include <windows.h>
 #define LIG_ABI __attribute__((sysv_abi))
 #else
+#include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
+#include <sys/wait.h>
 #include <termios.h>
 #include <unistd.h>
 #define LIG_ABI
@@ -2608,6 +2610,7 @@ LIG_ABI Value lig_native_options_lig_compiler_source(const Vector *args, size_t 
 }
 
 #include "runtime_terminal.h"
+#include "runtime_process.h"
 
 LIG_ABI Value lig_native_options_readkey(const Vector *args, size_t positional, const Class *caller) {
     (void)caller;

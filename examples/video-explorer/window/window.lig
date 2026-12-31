@@ -1,4 +1,5 @@
-// WebView2 でウィンドウを作るライブラリ。host.ps1 とは1行ずつやり取りし、項目はタブで区切る。
+// WebView2 でウィンドウを作るライブラリ。host.ps1 を起動し、画面のことを任せる。
+// やり取りは1行ずつで、項目はタブで区切る。
 
 export object Window {
     function Window(str) as (value)
@@ -21,6 +22,9 @@ export object Window {
         *vec frames
         *vec jobs
         bool waiting
+        function update()
+            for sync in syncs
+                sync()
         // 次のフレームを頼む。頼んでから届くまでは、重ねて頼まない。
         function nextframe()
             if alive and not waiting and count(frames) + count(jobs) > 0
@@ -65,24 +69,24 @@ export object Window {
             jobs = & append(jobs, job)
         // 長い処理の途中で、ここまでの変更を画面に出す。
         function refresh()
-            for sync in syncs
-                sync()
+            update()
+            exchange("go")
         function notify(str) as (message)
-            refresh()
+            update()
             ask( & ["notify", message])
         function confirm(str) as (message)
-            refresh()
+            update()
             return ask( & ["confirm", message])[2] == "yes"
         // 選ばれたフォルダ。やめたときは ""。
         function askfolder(str) as (message)
-            refresh()
+            update()
             return ask( & ["askfolder", message])[2]
         // ウィンドウを閉じる。open のループは、今の action が終わると止まる。
         function remove()
             alive = false
         // 画面を出し、remove が呼ばれるまで操作を待つ。
         function open()
-            refresh()
+            update()
             send( & ["show", title, tostr(width), tostr(height), tostr(minwidth), tostr(minheight)])
             loop alive
                 nextframe()
@@ -96,12 +100,13 @@ export object Window {
                 elif event[0] == "frame"
                     // 止まっていた間の分まで、一度に進めない。
                     runframe(min([tonum(event[1]), 0.1]))
-                refresh()
+                update()
             send( & ["quit"])
+            disconnect()
 }
 
-// 答えを待つ間に届いた操作。
-queue = & ["waiting": & []]
+// path は host.ps1 との受け渡し口、unsent はまだ渡していない指示、waiting はまだ扱っていない操作。
+link = & ["path": "", "unsent": "", "waiting": & []]
 
 // 画面に出すものの大元。作ると、渡したウィンドウに出る。場所は、ウィンドウの左上を 0, 0、右下を 1, 1 とする。
 export object Unit {
@@ -149,7 +154,7 @@ export object Unit {
             now = state()
             if now != sent
                 sent = now
-                print("unit\t" + tostr(id) + "\t" + now)
+                sendline("unit\t" + tostr(id) + "\t" + now)
         // 今の中身を、画面に伝え済みとする。
         function settle()
             sent = state()
@@ -279,34 +284,76 @@ function line(*vec) as (fields)
         text += encode(field) + "\t"
     return text + "end"
 
-function send(*vec) as (fields)
-    print(line(fields))
+function sendline(str) as (text)
+    link["unsent"] = link["unsent"] + text + "\n"
 
-function readline()
-    got = & input()
+function send(*vec) as (fields)
+    sendline(line(fields))
+
+function connect()
+    script = "window/host.ps1"
+    if not exists(script)
+        warn(script + " がありません。アプリのフォルダで起動してください。")
+        exit(1)
+    if not exists("window/webview2/LICENSE.txt")
+        print("初回だけ、WebView2 につなぐ部品を取得します。")
+    started = & runprogram("powershell", & ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script])
+    if not started["ok"]
+        warn("PowerShell を起動できません: " + started["reason"])
+        exit(1)
+    if started["code"] != 0
+        warn("画面を起動できません。\n" + started["error"])
+        exit(1)
+    link["path"] = trim(started["value"])
+
+// ためた指示を渡し、届いた操作を受け取る。need が "wait" なら、何か届くまで待つ。
+function exchange(str) as (need)
+    if link["path"] == ""
+        connect()
+    given = & writefile(link["path"] + ".in", link["unsent"] + need)
+    link["unsent"] = ""
+    if given["ok"]
+        got = & readfile(link["path"] + ".out")
+        if got["ok"]
+            received = & []
+            for text in split(got["value"], "\n")
+                if text != ""
+                    received = & append(received, parse(text))
+            return received
     // 画面が先に終わったら、こちらも終わる。
-    if not got["ok"]
-        exit(0)
-    fields = & split(replace(got["value"], "\r", ""), "\t")
+    exit(0)
+
+// 画面を終わらせる。次に使うときは、起動し直す。
+function disconnect()
+    writefile(link["path"] + ".in", link["unsent"] + "go")
+    link["path"] = ""
+    link["unsent"] = ""
+    link["waiting"] = & []
+
+function parse(str) as (text)
+    fields = & split(text, "\t")
     for i in [0 .. count(fields) - 1]
         fields[i] = decode(fields[i])
     return fields
 
 function nextevent()
-    waiting = queue["waiting"]
-    if count(waiting) == 0
-        return readline()
-    queue["waiting"] = & waiting[1 .. count(waiting) - 1]
+    loop count(link["waiting"]) == 0
+        link["waiting"] = exchange("wait")
+    waiting = link["waiting"]
+    link["waiting"] = & waiting[1 .. count(waiting) - 1]
     return waiting[0]
 
 // 答えを待つ間に届いた操作は、後で順に扱う。
 function ask(*vec) as (fields)
     send(fields)
-    loop true
-        got = readline()
-        if got[0] == "reply"
-            return got
-        queue["waiting"] = & append(queue["waiting"], got)
+    answer = & []
+    loop count(answer) == 0
+        for got in exchange("wait")
+            if got[0] == "reply"
+                answer = got
+            else
+                link["waiting"] = & append(link["waiting"], got)
+    return answer
 
 export function listfolder(str) as (path)
     got = ask( & ["listfolder", path])

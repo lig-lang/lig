@@ -29,7 +29,8 @@ $utf8 = New-Object System.Text.UTF8Encoding($false)
 [IO.File]::WriteAllText((Join-Path $trip $memo), "前からのメモ", $utf8)
 
 # ページの中は、Chromium の開発者向けの口から見る。
-Start-Process (Join-Path $App 'start.cmd') -ArgumentList '-DebugPort', '9333' -WindowStyle Hidden
+$env:LIG_WINDOW_DEBUG_PORT = '9333'
+Start-Process (Join-Path $App 'start.cmd') -WindowStyle Hidden
 $window = Wait-For 'main window' {
     $condition = New-Object System.Windows.Automation.PropertyCondition($ui::NameProperty, $title)
     $ui::RootElement.FindFirst('Children', $condition)
@@ -111,8 +112,10 @@ if ($Mode -eq 'compiled') {
     if ($LASTEXITCODE) { throw 'compile failed' }
 }
 Copy-Item (Join-Path $App 'window\webview2') (Join-Path $frames 'window') -Recurse
-$process = Start-Process powershell.exe -PassThru -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-STA', '-WindowStyle', 'Hidden', '-File', "`"$frames\window\host.ps1`""
-Start-Sleep 2
+$env:LIG_WINDOW_DEBUG_PORT = ''
+$command = if ($Mode -eq 'compiled') { @{ FilePath = Join-Path $frames 'main.exe' } } else { @{ FilePath = 'lig'; ArgumentList = 'main.lig' } }
+$process = Start-Process @command -PassThru -WindowStyle Hidden -WorkingDirectory $frames
+Start-Sleep 4
 Save-Screen 'frames'
 $null = Closed $process
 $result = Get-Content (Join-Path $frames 'result.txt')
@@ -121,3 +124,18 @@ $order, $count, $time = $result.Split(' ')
 Check ($order -eq '3b21') '順番待ちの関数を、加えた順に1つずつ呼んだ'
 Check ([double]$time -ge 1.9 -and [double]$time -le 2.3) '決めた速さで動いた'
 Check ([int]$count / [double]$time -ge 20) '1秒に20回以上呼んだ'
+
+# LIG が途中で止まったら、画面にも知らせて閉じる。
+[IO.File]::WriteAllText((Join-Path $frames 'main.lig'), @'
+import "window/window.lig"
+app = & Window("Broken")
+function stop()
+    print([1][5])
+app.later(stop)
+app.open()
+'@, $utf8)
+$process = Start-Process lig -ArgumentList 'main.lig' -PassThru -WindowStyle Hidden -WorkingDirectory $frames
+$dialog = Dialog '途中で終了しました'
+Save-Screen 'broken'
+Click (Find $dialog 'ClassName' 'Button')
+Check (Closed $process) 'LIG が途中で止まったことを知らせた'

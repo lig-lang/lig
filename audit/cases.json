@@ -1212,5 +1212,17 @@
     ],
     "stdin": "missing.txt\n  \"my photo.txt\" \r\n'my photo.txt'\nmy\\ photo.txt\n'it'\\''s.txt'\n'quoted'\n  \n",
     "out": "ファイル > ファイルが見つかりません: missing.txt\nファイル > [\"ok\": true, \"value\": \"my photo.txt\"]\nファイル > [\"ok\": true, \"value\": \"my photo.txt\"]\nファイル > [\"ok\": true, \"value\": \"my photo.txt\"]\nファイル > [\"ok\": true, \"value\": \"it's.txt\"]\nファイル > [\"ok\": true, \"value\": \"'quoted'\"]\nファイル > [\"ok\": false, \"reason\": \"cancelled\"]\nファイル > [\"ok\": false, \"reason\": \"end of input\"]\n"
+  },
+  {
+    "name": "run program",
+    "source": "errors-and-io/run-program.lig",
+    "out": "[\"ok\": true, \"value\": \"['a b', '', 'q\\\"\\\\\\\\', 'end \\\\\\\\', '* | %PATH% & ^']\\n\", \"error\": \"�\\n\", \"code\": 3]\n300000\n[\"ok\": false, \"reason\": \"file not found\"]\n[\"ok\": false, \"reason\": \"file not found\"]\n"
+  },
+  {
+    "name": "run program argument type",
+    "source": "errors-and-io/run-program-argument-type.lig",
+    "status": 1,
+    "out": "",
+    "diagnostic": "runprogram arguments must be str"
   }
 ]

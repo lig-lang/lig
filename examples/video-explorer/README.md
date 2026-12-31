@@ -4,9 +4,9 @@
 
 ## 使い方
 
-`lig.exe` を PATH に置き、`start.cmd` をダブルクリックする。初回だけ、WebView2 につなぐ部品を Microsoft の配布元（nuget.org）から `window/webview2` に取得する。取得した後はインターネット接続は要らない。
+`lig.exe` を PATH に置き、`start.cmd` をダブルクリックする。このフォルダで `lig main.lig` を実行してもよい。初回だけ、WebView2 につなぐ部品を Microsoft の配布元（nuget.org）から `window/webview2` に取得する。取得した後はインターネット接続は要らない。
 
-`lig main.lig --compile` で `main.exe` を作ると、`lig.exe` がなくても動く。コンパイルに失敗するときは、英数字だけの名前のフォルダで試す。配布するときは `start.cmd`、`main.exe`、`window` フォルダをまとめる。
+`lig main.lig --compile` で `main.exe` を作ると、`lig.exe` がなくても動く。コンパイルに失敗するときは、英数字だけの名前のフォルダで試す。配布するときは `start.cmd`、`main.exe`、`window` フォルダをまとめる。`main.exe` を直接ダブルクリックしても動くが、黒い画面も出る。
 
 一覧には mp4、m4v、webm を出す。メモはそのフォルダの `フォルダーのメモ.txt` に保存する。動画は変更しない。
 
@@ -85,6 +85,8 @@ app.eachframe(fall)
 | [main.lig](main.lig) | アプリ本体。 |
 | [window/window.lig](window/window.lig) | 部品と、画面とのやり取り。 |
 | [window/page.html](window/page.html) | 部品の表示。 |
-| [window/host.ps1](window/host.ps1) | LIG のプログラムと WebView2 をつなぐ。フォルダの選択と一覧も受け持つ。 |
+| [window/host.ps1](window/host.ps1) | WebView2 のウィンドウを出す。フォルダの選択と一覧も受け持つ。 |
+
+`window.lig` が最初の指示を出すときに、`runprogram` で `host.ps1` を裏で起動する。その後は、`host.ps1` が作る名前付きパイプに `writefile` で指示を書き、`readfile` で操作を読む。標準入出力は使わないので、`print` は普段どおり黒い画面に出る。LIG のプログラムが終わると、ウィンドウも閉じる。
 
 [audit/windows/video-explorer.ps1](../../audit/windows/video-explorer.ps1) が、直接実行とコンパイル後の両方を Windows の画面で確かめる。

@@ -1,16 +1,100 @@
-﻿# LIG のプログラムを起動し、WebView2 のページとつなぐ。ファイルの選択など、LIG にまだない機能も受け持つ。
-# DebugPort は、画面の確認でページの中を見るときだけ使う。
-param([string]$App = (Split-Path $PSScriptRoot), [int]$DebugPort = 0)
+﻿# WebView2 のウィンドウを出し、LIG のプログラムの指示どおりに動かす。フォルダの選択など、LIG にまだない機能も受け持つ。
+# window.lig は、引数なしで起動する。自分をもう1つ裏で起動し、準備ができたら受け渡し口のパスを出力して終わる。
+param([string]$Channel, [int]$Owner)
 
 $ErrorActionPreference = 'Stop'
+$utf8 = New-Object System.Text.UTF8Encoding($false)
+if (-not $Channel) {
+    try {
+        [Console]::OutputEncoding = $utf8
+        if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'webview2'))) {
+            $log = & (Join-Path $PSScriptRoot 'setup.ps1') 6>&1 | Out-String
+            if ($LASTEXITCODE) { throw $log.Trim() }
+        }
+        $name = 'lig-' + [guid]::NewGuid().ToString('N')
+        $ready = New-Object System.Threading.EventWaitHandle($false, 'ManualReset', $name)
+        $caller = (Get-CimInstance Win32_Process -Filter "ProcessId = $PID").ParentProcessId
+        $window = Start-Process powershell.exe -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass',
+            '-STA', '-File', "`"$PSCommandPath`"", '-Channel', $name, '-Owner', $caller
+        while (-not $ready.WaitOne(200)) {
+            if ($window.HasExited) { throw 'ウィンドウを出すプログラムが終了しました。' }
+        }
+        [Console]::Out.Write("\\.\pipe\$name")
+        exit 0
+    } catch {
+        [Console]::Error.Write("$_")
+        exit 1
+    }
+}
+
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 # 何もしないと、拡大表示の画面で Windows が引き伸ばし、文字がぼやける。
 Add-Type -Namespace Lig -Name Screen -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();'
 $null = [Lig.Screen]::SetProcessDPIAware()
 [System.Windows.Forms.Application]::EnableVisualStyles()
-$utf8 = New-Object System.Text.UTF8Encoding($false)
-# StandardInput はこの文字コードで開かれ、BOM 付きだと最初の行に BOM が混ざる。
-try { [Console]::InputEncoding = $utf8 } catch { }
+Add-Type -ReferencedAssemblies System.Core @'
+using System;
+using System.Collections.Concurrent;
+using System.IO;
+using System.IO.Pipes;
+using System.Security.Principal;
+using System.Text;
+using System.Threading;
+namespace Lig {
+    // LIG は「指示を書く、操作を読む」を必ず交互に行う。どちらも、名前付きパイプをファイルとして開く。
+    public class Channel {
+        readonly BlockingCollection<string> instructions = new BlockingCollection<string>();
+        readonly BlockingCollection<string> events = new BlockingCollection<string>();
+        readonly string name;
+        readonly PipeSecurity security = new PipeSecurity();
+        public Channel(string name) {
+            this.name = name;
+            // ほかの利用者のプログラムからは開けないようにする。
+            security.AddAccessRule(new PipeAccessRule(WindowsIdentity.GetCurrent().User, PipeAccessRights.FullControl,
+                System.Security.AccessControl.AccessControlType.Allow));
+            var input = Open(".in", PipeDirection.In);
+            var output = Open(".out", PipeDirection.Out);
+            var thread = new Thread(() => Serve(input, output));
+            thread.IsBackground = true;
+            thread.Start();
+        }
+        public void Send(string line) { events.Add(line); }
+        public string Receive(int wait) {
+            string line;
+            return instructions.TryTake(out line, wait) ? line : null;
+        }
+        NamedPipeServerStream Open(string end, PipeDirection direction) {
+            return new NamedPipeServerStream(name + end, direction, 2, PipeTransmissionMode.Byte, PipeOptions.None, 65536, 65536, security);
+        }
+        void Serve(NamedPipeServerStream input, NamedPipeServerStream output) {
+            try {
+                while (true) {
+                    input.WaitForConnection();
+                    string[] lines = new StreamReader(input, Encoding.UTF8).ReadToEnd().Split('\n');
+                    // LIG が次に開くときに口がないと失敗するので、次を作ってから閉じる。
+                    var next = Open(".in", PipeDirection.In);
+                    input.Dispose();
+                    input = next;
+                    for (int i = 0; i < lines.Length - 1; ++i) instructions.Add(lines[i]);
+                    var reply = new StringBuilder();
+                    string line;
+                    if (lines[lines.Length - 1] == "wait") reply.Append(events.Take()).Append('\n');
+                    while (events.TryTake(out line)) reply.Append(line).Append('\n');
+                    output.WaitForConnection();
+                    next = Open(".out", PipeDirection.Out);
+                    byte[] bytes = Encoding.UTF8.GetBytes(reply.ToString());
+                    try {
+                        output.Write(bytes, 0, bytes.Length);
+                        output.WaitForPipeDrain();
+                    } catch (IOException) { }   // LIG が途中で終わった。
+                    output.Dispose();
+                    output = next;
+                }
+            } catch (Exception problem) { instructions.Add("broken\t" + problem.Message.Replace('\r', ' ').Replace('\n', ' ') + "\tend"); }
+        }
+    }
+}
+'@
 
 $context = New-Object System.Windows.Forms.ApplicationContext
 $form = New-Object System.Windows.Forms.Form
@@ -30,13 +114,7 @@ function ConvertFrom-Field([string]$text) {
     $text.Replace('%09', "`t").Replace('%0A', "`n").Replace('%0D', "`r").Replace('%25', '%')
 }
 
-function Send-Line([string]$line) {
-    $bytes = $utf8.GetBytes($line + "`n")
-    try {
-        $lig.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length)
-        $lig.StandardInput.BaseStream.Flush()
-    } catch [System.IO.IOException] { }   # LIG が終わった直後。終了の処理は Receive-Lig がする。
-}
+function Send-Line([string]$line) { $link.Send($line) }
 
 function Send-Reply([string[]]$fields) {
     Send-Line ((@('reply') + $fields | ForEach-Object { ConvertTo-Field $_ }) -join "`t")
@@ -151,6 +229,7 @@ function Invoke-Instruction([string]$line) {
             $script:quitting = $true
             $context.ExitThread()
         }
+        'broken' { throw $f[1] }
         # 残りは画面の部品の指示なので、ページに渡す。
         default { $web.CoreWebView2.PostWebMessageAsString($line) }
     }
@@ -159,20 +238,15 @@ function Invoke-Instruction([string]$line) {
 function Receive-Lig {
     while (-not $script:quitting) {
         # 答えを返した直後は次の指示がすぐ届くので、少しだけ待つ。
-        if ($script:replied) { $script:replied = $false; $null = $script:ligLine.Wait(20) }
-        if (-not $script:ligLine.IsCompleted) { return }
-        $line = $script:ligLine.Result
-        if ($null -eq $line) {
-            $script:quitting = $true
-            $message = $ligError.Result
-            if (-not $message) { $message = 'LIG のプログラムが終了しました。' }
-            $null = [System.Windows.Forms.MessageBox]::Show($message, $form.Text, 'OK', 'Error')
-            $context.ExitThread()
-            return
-        }
-        # ダイアログを出している間もここが呼ばれるので、先に次の行を読み始める。
-        $script:ligLine = $lig.StandardOutput.ReadLineAsync()
-        Invoke-Instruction $line
+        $wait = if ($script:replied) { 20 } else { 0 }
+        $script:replied = $false
+        $ended = $lig.HasExited
+        # 最後の指示を書いてすぐ終わることがある。
+        if ($ended) { $wait = 1000 }
+        $line = $link.Receive($wait)
+        if ($null -ne $line) { Invoke-Instruction $line }
+        elseif ($ended) { Stop-WithError 'LIG のプログラムが途中で終了しました。黒い画面に理由が出ていることがあります。' }
+        else { return }
     }
 }
 
@@ -208,23 +282,9 @@ try {
     $cpu = @{ AMD64 = 'x64'; ARM64 = 'arm64'; x86 = 'x86' }[$env:PROCESSOR_ARCHITECTURE]
     [Microsoft.Web.WebView2.Core.CoreWebView2Environment]::SetLoaderDllFolderPath((Join-Path $PSScriptRoot "webview2\$cpu"))
 
-    $info = New-Object System.Diagnostics.ProcessStartInfo
-    $info.FileName = Join-Path $App 'main.exe'
-    if (-not (Test-Path -LiteralPath $info.FileName)) {
-        $info.FileName = (Get-Command -Name lig.exe -CommandType Application | Select-Object -First 1).Source
-        $info.Arguments = '"' + (Join-Path $App 'main.lig') + '"'
-    }
-    $info.WorkingDirectory = $App
-    $info.UseShellExecute = $false
-    $info.CreateNoWindow = $true
-    $info.RedirectStandardInput = $true
-    $info.RedirectStandardOutput = $true
-    $info.RedirectStandardError = $true
-    $info.StandardOutputEncoding = $utf8
-    $info.StandardErrorEncoding = $utf8
-    $lig = [System.Diagnostics.Process]::Start($info)
-    $ligLine = $lig.StandardOutput.ReadLineAsync()
-    $ligError = $lig.StandardError.ReadToEndAsync()
+    $lig = [System.Diagnostics.Process]::GetProcessById($Owner)
+    $null = $lig.Handle   # 終わった後に、同じ番号の別のプログラムと取り違えない。
+    $ready = [System.Threading.EventWaitHandle]::OpenExisting($Channel)
 
     $timer = New-Object System.Windows.Forms.Timer
     $timer.Interval = 15
@@ -235,7 +295,8 @@ try {
     $web.DefaultBackgroundColor = $form.BackColor
     $web.CreationProperties = New-Object Microsoft.Web.WebView2.WinForms.CoreWebView2CreationProperties
     $web.CreationProperties.UserDataFolder = Join-Path $env:LOCALAPPDATA 'LIG\WebView2'
-    if ($DebugPort) { $web.CreationProperties.AdditionalBrowserArguments = "--remote-debugging-port=$DebugPort" }
+    # 画面の確認でページの中を見るときだけ使う。
+    if ($env:LIG_WINDOW_DEBUG_PORT) { $web.CreationProperties.AdditionalBrowserArguments = "--remote-debugging-port=$env:LIG_WINDOW_DEBUG_PORT" }
     $web.Add_CoreWebView2InitializationCompleted({
         if (-not $_.IsSuccess) { Stop-WithError "WebView2 を起動できません。`n$($_.InitializationException.Message)" }
     })
@@ -243,6 +304,8 @@ try {
         $message = $_.TryGetWebMessageAsString()
         if ($message -eq 'ready') {
             $script:pageReady = $true
+            $script:link = New-Object Lig.Channel $Channel
+            $null = $ready.Set()
             $timer.Start()
         } else { Send-Line $message }
     })
@@ -256,9 +319,5 @@ try {
 } catch {
     $null = [System.Windows.Forms.MessageBox]::Show("起動できません。`n$_", $form.Text, 'OK', 'Error')
 } finally {
-    if ($lig -and -not $lig.HasExited) {
-        $lig.StandardInput.Close()
-        if (-not $lig.WaitForExit(3000)) { $lig.Kill() }
-    }
     if ($web) { $web.Dispose() }
 }
