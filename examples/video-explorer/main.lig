@@ -4,7 +4,7 @@ foldermark = "📁 "
 memoname = "フォルダーのメモ.txt"
 
 // 保存してあるメモ。入力欄と違えば、まだ保存していない。
-saved = & ["memo": "", "readable": true]
+saved = & ["memo": ""]
 
 function within(str, str) as (folder, name)
     if endswith(folder, "\\") or endswith(folder, "/")
@@ -39,10 +39,18 @@ function savememo()
     else
         app.notify("メモを保存できません。\n" + written["reason"])
 
-// 今のフォルダを離れる前に呼ぶ。
+// 今のフォルダを離れる前に呼ぶ。保存できなかったときは false を返す。
 function keepmemo()
-    if memo.text != saved["memo"] and app.confirm("メモが保存されていません。保存しますか？")
-        savememo()
+    if memo.text == saved["memo"] or not app.confirm("メモが保存されていません。保存しますか？")
+        return true
+    savememo()
+    return memo.text == saved["memo"]
+
+// 保存できるか、保存しないと決めるまで、繰り返し聞く。
+function finish()
+    done = keepmemo()
+    loop not done
+        done = keepmemo()
 
 function readmemo(str) as (folder)
     memo.text = ""
@@ -64,7 +72,8 @@ function openfolder(str) as (folder)
     if not found["ok"]
         app.notify("フォルダを開けません。\n" + found["reason"])
         return
-    keepmemo()
+    if not keepmemo()
+        return
     items = & []
     for name in found["folders"]
         items = & append(items, foldermark + name)
@@ -95,7 +104,7 @@ function choose()
 app = & Window("Video Explorer")
 app.minwidth = 960
 app.minheight = 560
-app.closing = keepmemo
+app.closing = finish
 
 upbutton = & Button(app, "上の階層に戻る", 0, 0, 0.13, 0.07)
 upbutton.action = goup

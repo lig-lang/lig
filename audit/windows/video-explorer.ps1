@@ -99,9 +99,22 @@ Check ((Items) -eq '') 'フォルダに入り、そこのメモを出した'
 Press '上の階層に戻る'
 $null = Wait-For 'parent folder' { (Memo) -like '面白い*' }
 Write-Memo '閉じる前のメモ'
+$file = Get-Item -LiteralPath (Join-Path $Videos $memo)
+$file.IsReadOnly = $true
+Press '📁 旅行'
+Click (Find (Dialog 'メモが保存されていません') 'AutomationId' '6')
+Click (Find (Dialog 'メモを保存できません') 'ClassName' 'Button')
+$null = Wait-For 'dialogs to close' { (Find $window 'ClassName' '#32770') -eq $null }
+Start-Sleep 1
+Check ((Memo) -eq '閉じる前のメモ' -and (Items) -like '📁 旅行|*') '保存できないときは、フォルダを移らずメモを残した'
 $null = [Native.User]::PostMessage([IntPtr]$window.Current.NativeWindowHandle, 0x10, [IntPtr]::Zero, [IntPtr]::Zero)
 $dialog = Dialog 'メモが保存されていません'
 Save-Screen 'closing'
+Click (Find $dialog 'AutomationId' '6')
+Click (Find (Dialog 'メモを保存できません') 'ClassName' 'Button')
+$dialog = Dialog 'メモが保存されていません'
+Check (-not $process.HasExited) '保存できないときは、閉じずに聞き直した'
+$file.IsReadOnly = $false
 Click (Find $dialog 'AutomationId' '6')
 $null = Closed $process
 Check ([IO.File]::ReadAllText((Join-Path $Videos $memo)) -eq '閉じる前のメモ') '閉じる前にメモを保存した'
@@ -121,6 +134,7 @@ $command = if ($Mode -eq 'compiled') { @{ FilePath = Join-Path $parts 'main.exe'
 $errors = Join-Path $Work 'errors.txt'
 $process = Start-Process @command -PassThru -WindowStyle Hidden -WorkingDirectory $parts -RedirectStandardError $errors
 $null = $process.Handle   # 終了コードを後で読む。
+Click (Find (Dialog '始めます') 'ClassName' 'Button')
 $window = Open-Window 'Parts'
 $place = $window.Current.BoundingRectangle
 $screen = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
@@ -150,6 +164,11 @@ Check $true 'WebView2 のプロセスが残っていない'
 # DLL を、LIG 以外からも呼んで、失敗したときの返事を見る。
 Add-Type -Namespace Lig -Name Dll -MemberDefinition @"
 [DllImport(@"$parts\window\window.dll")] public static extern IntPtr listfolder(byte[] text);
+[DllImport(@"$parts\window\window.dll")] public static extern IntPtr openwindow(byte[] text);
+[DllImport(@"$parts\window\window.dll")] public static extern IntPtr notify(byte[] text);
+[DllImport(@"$parts\window\window.dll")] public static extern IntPtr closewindow(byte[] text);
+[DllImport("user32.dll")] public static extern IntPtr CreateMenu();
+[DllImport("user32.dll")] public static extern bool DestroyMenu(IntPtr menu);
 "@
 function List-Folder([string]$path) {
     $answer = [Lig.Dll]::listfolder($utf8.GetBytes($path + "`0"))
@@ -165,3 +184,13 @@ Check ($none -like "fail`t*0x80070003*") 'ないフォルダを、失敗とし�
 $deep = "\\?\$Work\" + ('長い名前' * 25) + '\' + ('長い名前' * 25)
 $null = [IO.Directory]::CreateDirectory($deep + '\中')
 Check ((List-Folder $deep.Substring(4)) -eq "ok`t1`t中") '長いパスのフォルダを開いた'
+
+# このプロセスで作れる数まで使い切り、画面のスレッドがウィンドウを作れないようにする。
+$empty = [byte[]]@(0)
+$menus = New-Object System.Collections.Generic.List[IntPtr]
+while (($menu = [Lig.Dll]::CreateMenu()) -ne [IntPtr]::Zero) { $menus.Add($menu) }
+$opened = [Lig.Dll]::openwindow($utf8.GetBytes("x`t640`t400`t100`t100`n`0"))
+$told = [Lig.Dll]::notify($empty)
+foreach ($menu in $menus) { $null = [Lig.Dll]::DestroyMenu($menu) }
+Check ($opened -eq [IntPtr]::Zero -and $told -eq [IntPtr]::Zero) '画面のスレッドを使えないとき、待ち続けずに失敗を返した'
+Check ([Lig.Dll]::closewindow($empty) -ne [IntPtr]::Zero) '使えるようになった後は、また動いた'

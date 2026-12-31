@@ -445,7 +445,9 @@ DWORD WINAPI screen_thread(void *started) {
     kind.lpszClassName = L"LigWindowDesk";
     RegisterClassW(&kind);
     state.desk = CreateWindowExW(0, kind.lpszClassName, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, kind.hInstance, nullptr);
+    bool ready = state.desk != nullptr;
     SetEvent(started);
+    if (!ready) return 1;
     MSG message;
     while (GetMessageW(&message, nullptr, 0, 0) > 0) {
         TranslateMessage(&message);
@@ -454,20 +456,26 @@ DWORD WINAPI screen_thread(void *started) {
     return 0;
 }
 
-// 画面のスレッドで action を行い、終わるまで待つ。
-void on_screen(std::function<void()> action) {
+// 画面のスレッドで action を行い、終わるまで待つ。仕事を渡せなければ、待たずに false を返す。
+bool on_screen(std::function<void()> action) {
     HANDLE done = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    if (!done) return false;
     if (!state.desk) {
-        CloseHandle(CreateThread(nullptr, 0, screen_thread, done, 0, nullptr));
-        WaitForSingleObject(done, INFINITE);
+        HANDLE thread = CreateThread(nullptr, 0, screen_thread, done, 0, nullptr);
+        if (thread) {
+            WaitForSingleObject(done, INFINITE);
+            CloseHandle(thread);
+        }
     }
     Job job = {std::move(action), done};
     // SendMessage で呼ばれている間は、WebView2 を呼べない。
-    PostMessageW(state.desk, WM_APP, 0, reinterpret_cast<LPARAM>(&job));
-    WaitForSingleObject(done, INFINITE);
+    bool sent = state.desk && PostMessageW(state.desk, WM_APP, 0, reinterpret_cast<LPARAM>(&job));
+    if (sent) WaitForSingleObject(done, INFINITE);
     CloseHandle(done);
+    return sent;
 }
 
+// 押されたボタン。出せなければ 0。
 int message_box(const std::string &text, UINT kind) {
     int answer = 0;
     on_screen([&] {
@@ -501,6 +509,8 @@ HRESULT pick_folder(const std::wstring &title, std::wstring &path) {
 
 }
 
+// どの関数も、画面のスレッドに仕事を渡せないときは nullptr を返す。LIG では Error になる。
+
 // ウィンドウを出す。1行目は題名、横、縦、横の下限、縦の下限。2行目からは部品。出せなければ理由を返す。
 EXPORT openwindow(const char *text) {
     std::string all = text;
@@ -508,14 +518,14 @@ EXPORT openwindow(const char *text) {
     std::vector<std::string> options = fields(all.substr(0, end));
     std::string units = end == std::string::npos ? "" : all.substr(end + 1);
     bool busy = false;
-    on_screen([&] { busy = state.window.frame != nullptr; });
+    if (!on_screen([&] { busy = state.window.frame != nullptr; })) return nullptr;
     if (busy) return reply("ウィンドウは、もう開いています。");
     {
         std::lock_guard<std::mutex> guard(state.lock);
         state.opening = Opening::waiting;
         state.events.clear();
     }
-    on_screen([&] { open_frame(options, units); });
+    if (!on_screen([&] { open_frame(options, units); })) return nullptr;
     std::unique_lock<std::mutex> guard(state.lock);
     state.changed.wait(guard, [] { return state.opening != Opening::waiting; });
     if (state.opening == Opening::done) return reply("");
@@ -526,15 +536,13 @@ EXPORT openwindow(const char *text) {
 }
 
 EXPORT closewindow(const char *) {
-    on_screen(close_frame);
-    return reply("");
+    return on_screen(close_frame) ? reply("") : nullptr;
 }
 
 // 部品の変更を画面に伝える。1行が1つの部品。
 EXPORT sendunits(const char *text) {
     std::wstring units = wide(text);
-    on_screen([&] { if (state.window.page) state.window.page->PostWebMessageAsString(units.c_str()); });
-    return reply("");
+    return on_screen([&] { if (state.window.page) state.window.page->PostWebMessageAsString(units.c_str()); }) ? reply("") : nullptr;
 }
 
 // 操作を1つ返す。なければ、起きるまで待つ。
@@ -547,19 +555,19 @@ EXPORT nextevent(const char *) {
 }
 
 EXPORT notify(const char *text) {
-    message_box(text, MB_OK);
-    return reply("");
+    return message_box(text, MB_OK) ? reply("") : nullptr;
 }
 
 EXPORT confirm(const char *text) {
-    return reply(message_box(text, MB_YESNO | MB_ICONQUESTION) == IDYES ? "yes" : "no");
+    int answer = message_box(text, MB_YESNO | MB_ICONQUESTION);
+    return answer ? reply(answer == IDYES ? "yes" : "no") : nullptr;
 }
 
 // 選ばれたフォルダ。やめたときは空。
 EXPORT askfolder(const char *text) {
     std::wstring path;
     HRESULT result = S_OK;
-    on_screen([&] { result = pick_folder(wide(text), path); });
+    if (!on_screen([&] { result = pick_folder(wide(text), path); })) return nullptr;
     if (FAILED(result) && result != HRESULT_FROM_WIN32(ERROR_CANCELLED))
         message_box("フォルダを選ぶ画面を出せません。\n" + describe(result), MB_OK | MB_ICONERROR);
     return reply(SUCCEEDED(result) ? utf8(path) : "");
