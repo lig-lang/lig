@@ -1,4 +1,5 @@
 mod builtins;
+mod dll;
 mod memory;
 mod names;
 mod step;
@@ -1347,7 +1348,7 @@ const BUILTINS: &[&str] = &[
     "round", "abs", "sqrt", "exit", "readlines", "exists", "contains", "find", "replace",
     "split", "join", "upper", "lower", "trim", "startswith", "endswith", "pad", "min",
     "max", "sum", "sort", "reverse", "random", "randint", "seed", "set", "append",
-    "exp", "log", "dot", "matvec",
+    "exp", "log", "dot", "matvec", "calldll",
     "lig_compiler_scalar", "lig_compiler_path", "lig_compiler_source",
 ];
 

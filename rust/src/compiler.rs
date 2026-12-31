@@ -14,6 +14,7 @@ const RUNTIME_SOURCES: &[(&str, &str)] = &[
     ("runtime/memory.rs", include_str!("runtime/memory.rs")),
     ("runtime/names.rs", include_str!("runtime/names.rs")),
     ("runtime/step.rs", include_str!("runtime/step.rs")),
+    ("runtime/dll.rs", include_str!("runtime/dll.rs")),
     ("runtime/terminal.rs", include_str!("runtime/terminal.rs")),
     ("runtime/builtins.rs", include_str!("runtime/builtins.rs")),
     ("runtime/builtins/ml.rs", include_str!("runtime/builtins/ml.rs")),

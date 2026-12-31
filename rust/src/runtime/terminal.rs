@@ -1,7 +1,7 @@
 //! Key input and console output modes.
 //!
 //! The standard library cannot read a key without waiting for Enter, so this file calls the
-//! operating system directly. It is the only part of the interpreter that uses `unsafe`.
+//! operating system directly. Only this file and dll.rs use `unsafe`.
 //! `compiler/runtime_terminal.h` has the same behavior for native executables.
 
 pub(super) use system::{enable_output, forget_repeats, readkey, restore_output};

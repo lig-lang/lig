@@ -31,4 +31,4 @@ jobs:
       - if: runner.os == 'Windows'
         shell: pwsh
         run: Add-Content $env:GITHUB_PATH "${{ steps.msys2.outputs.msys2-location }}\ucrt64\bin"
-      - run: python audit/dll.py rust/target/debug/lig --run,--compile
+      - run: python audit/dll.py rust/target/debug/lig
