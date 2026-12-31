@@ -1,6 +1,7 @@
 mod builtins;
 mod memory;
 mod names;
+mod step;
 mod terminal;
 
 use crate::syntax::{self, Class, Expr, Function, Kind, Ops, Program, Result, Stmt, Symbol, Token};
@@ -8,7 +9,7 @@ use memory::{Fields, Handle, Instance, Vector};
 use names::{Bindings, Names, Slots};
 use std::{
     cmp::Ordering,
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
@@ -155,12 +156,18 @@ struct Vm {
     classes_ready: HashSet<ClassId>,
     args: Vec<String>,
     call_depth: usize,
+    step: Option<step::Step>,
     rng: builtins::Random,
 }
 
-pub fn run(path: &Path, args: Vec<String>) -> Result<()> {
+/// Runs a program. `step` stops before its statements, from the given line if there is one.
+pub fn run(path: &Path, args: Vec<String>, step: Option<Option<usize>>) -> Result<()> {
     let path = path.to_path_buf();
-    run_on_stack(args, move |vm| vm.load(&path).map(|_| ()))
+    run_on_stack(args, move |vm| {
+        let entry = vm.load(&path)?;
+        if let Some(line) = step { vm.step = Some(step::Step::new(entry, &vm.modules[entry].program, line)?); }
+        Ok(())
+    })
 }
 
 pub(crate) fn compile_modules(
@@ -219,7 +226,9 @@ fn run_on_stack(
             let mut frame = Frame { module, local: None, receiver: None, constructor: false, iteration: Vec::new() };
             vm.block(&mut frame, &vm.modules[module].program.body.clone())?;
         }
-        vm.finalize()
+        vm.finalize()?;
+        if let Some(step) = &vm.step { step.finish(); }
+        Ok(())
     });
     terminal::restore_output();
     result
@@ -726,6 +735,7 @@ impl Vm {
 
     fn block(&mut self, frame: &mut Frame, body: &[Stmt]) -> Result<Flow> {
         for stmt in body {
+            if self.step.is_some() { self.pause(frame, stmt.line).map_err(|e| self.at(frame.module, stmt.line, e))?; }
             let flow = self.statement(frame, stmt).map_err(|e| self.at(frame.module, stmt.line, e))?;
             if !matches!(flow, Flow::Done) { return Ok(flow); }
         }
@@ -1228,6 +1238,7 @@ impl Vm {
         let constructor = receiver.as_ref().is_some_and(|(_, owner)| self.class(*owner).name == function.name);
         let mut frame = Frame { module, local: Some(locals), receiver, constructor, iteration: Vec::new() };
         self.call_depth += 1;
+        if let Some(step) = &mut self.step { step.enter(self.call_depth); }
         let result = self.block(&mut frame, &function.body);
         self.call_depth -= 1;
         match result? {
@@ -1280,6 +1291,7 @@ impl Vm {
         match (name, args.as_slice()) {
             ("print" | "put" | "warn", [value]) => {
                 let text = self.display(value);
+                if let Some(step) = &mut self.step { step.wrote(name == "put" && !text.is_empty() && !text.ends_with('\n')); }
                 if name == "warn" {
                     writeln!(io::stderr().lock(), "{text}").map_err(|e| e.to_string())?;
                 } else {
@@ -1320,6 +1332,7 @@ impl Vm {
             }
             ("exit", [Value::Int(status)]) => {
                 let status = u8::try_from(*status).map_err(|_| "exit status must be between 0 and 255")?;
+                if let Some(step) = &self.step { step.finish(); }
                 terminal::restore_output();
                 std::process::exit(status.into());
             }

@@ -36,6 +36,32 @@ print(readkey())
 MENU = """import "ui.lig"
 print("result " + tostr(menu("題名", & ["一", "二", "三"])))
 """
+STEP = """function add(num, num) as (a, b)
+    c = a + b
+    return c
+total = 0
+for i in [1 .. 2]
+    total += add(i, 10)
+put("half")
+print(total)
+"""
+# 同じ名前のループ変数、フィールド、ファイルの変数。new は値がまだないフィールド。
+STEP_NAMES = """object Box {
+    function Box()
+        item = 99
+    public:
+        num item
+        num new
+        function show()
+            for item in [1 .. 2]
+                print("used " + tostr(item))
+            print("field " + tostr(item))
+}
+item = 97
+new = 95
+box = & Box()
+box.show()
+"""
 
 
 class Terminal:
@@ -156,6 +182,53 @@ def menu(*presses, result):
     return check
 
 
+def step(terminal):
+    for data, *shown in [
+        (b"\r", "(line 4)"),
+        (b"\r", "total = 0", "(line 5)"),
+        (b"\x1b[C", "i = 1", "(line 6)"),
+        (b"\r", "a = 1", "b = 10", "(line 2)"),
+        (b"v", "c = 11", "(line 3)"),
+        (b"\r", "a = 1", "b = 10", "c = 11", "total = 0"),
+        # Enter では関数の中に入らない
+        (b"\r", "i = 2", "total = 11", "(line 6)"),
+        (b"\r", "total = 23", "(line 7)"),
+        (b"\r", "half\r\n", "(line 8)"),
+    ]:
+        for text in shown:
+            terminal.expect(text)
+        terminal.press(data)
+    terminal.expect("23")
+    terminal.finish(0)
+
+
+def step_from_line(terminal):
+    terminal.expect("(line 2)")
+    terminal.press(b"c")
+    terminal.expect("half23")
+    terminal.finish(0)
+    assert terminal.output.count(b"(line ") == 1, f"c の後にも止まった: {terminal.output!r}"
+
+
+def step_names(terminal):
+    terminal.expect("(line 9)")
+    terminal.press(b"v")
+    terminal.expect("item = 1\r\n")
+    terminal.press(b"\r")
+    terminal.expect("used 1")
+    terminal.expect("item = 2")
+    terminal.expect("(line 9)")
+    terminal.press(b"\r")
+    terminal.expect("used 2")
+    terminal.expect("item = 99")
+    terminal.expect("(line 10)")
+    terminal.press(b"c")
+    terminal.expect("field 99")
+    terminal.finish(0)
+    for wrong in [b"new = 95", b"item = 97"]:
+        assert wrong not in terminal.output, f"隠れている変数を表示した: {terminal.output!r}"
+
+
 DOWN, UP = b"\x1b[B", b"\x1b[A"
 CASES = [
     ("readkey が返すキー", KEYS, keys),
@@ -164,6 +237,12 @@ CASES = [
     ("Ctrl+D は飛ばす", KEYS, end_of_file),
     ("menu で決定", MENU, menu(DOWN, DOWN, UP, b"\r", result=1)),
     ("menu を Esc で取り消し", MENU, menu(DOWN, b"\x1b", result=-1)),
+]
+# 直接実行だけにある
+STEPS = [
+    ("--step", STEP, ["--step"], step),
+    ("--step 2", STEP, ["--step", "2"], step_from_line),
+    ("--step で同じ名前の変数", STEP_NAMES, ["--step", "9"], step_names),
 ]
 
 
@@ -176,6 +255,7 @@ def main():
         root = Path(directory)
         shutil.copyfile(ROOT / "stdlib/ui.lig", root / "ui.lig")
         programs = {}
+        runs = []
         for name, source, check in CASES:
             if source not in programs:
                 program = root / f"case{len(programs)}.lig"
@@ -188,21 +268,27 @@ def main():
                 ("--run", [lig, str(program), "--run"]),
                 ("--compile", [str(program.with_suffix(".exe"))]),
             ]:
-                terminal = Terminal(command, root)
+                runs.append((f"{name} ({label})", command, check))
+        for index, (name, source, options, check) in enumerate(STEPS):
+            program = root / f"step{index}.lig"
+            program.write_text(source, encoding="utf-8")
+            runs.append((name, [lig, str(program), *options], check))
+        for name, command, check in runs:
+            terminal = Terminal(command, root)
+            try:
+                check(terminal)
+                assert terminal.restored(), "端末の設定が元に戻っていない"
+                print(f"PASS {name}")
+            except AssertionError as error:
+                failed += 1
+                print(f"FAIL {name}: {error}")
                 try:
-                    check(terminal)
-                    assert terminal.restored(), "端末の設定が元に戻っていない"
-                    print(f"PASS {name} ({label})")
-                except AssertionError as error:
-                    failed += 1
-                    print(f"FAIL {name} ({label}): {error}")
-                    try:
-                        os.kill(terminal.pid, signal.SIGKILL)
-                        os.waitpid(terminal.pid, 0)
-                    except (ProcessLookupError, ChildProcessError):
-                        pass
-                finally:
-                    terminal.close()
+                    os.kill(terminal.pid, signal.SIGKILL)
+                    os.waitpid(terminal.pid, 0)
+                except (ProcessLookupError, ChildProcessError):
+                    pass
+            finally:
+                terminal.close()
     print(f"SUMMARY failed={failed}")
     sys.exit(1 if failed else 0)
 

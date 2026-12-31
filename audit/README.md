@@ -52,7 +52,7 @@ python3 audit/run.py rust/target/debug/lig audit/cases.json
 python3 audit/terminal.py rust/target/debug/lig
 ```
 
-[terminal.py](terminal.py) は Linux の疑似端末でキーを送り、直接実行、`--run`、`--compile` の結果と、終了後の端末の設定を確かめる。Windows では [windows/console.c](windows/console.c) が新しいコンソールを開いてキーを送る。使い方は CI の `windows-native` を参照。
+[terminal.py](terminal.py) は Linux の疑似端末でキーを送り、直接実行、`--run`、`--compile` の結果と、終了後の端末の設定を確かめる。`--step` の表示とキーもここで確かめる。Windows では [windows/console.c](windows/console.c) が新しいコンソールを開いてキーを送る。使い方は CI の `windows-native` を参照。
 
 ## CPython との速度比較
 
