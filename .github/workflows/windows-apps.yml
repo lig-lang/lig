@@ -36,7 +36,7 @@ jobs:
         run: |
           $env:PATH = "${{ steps.msys2.outputs.msys2-location }}\ucrt64\bin;$env:PATH"
           $lig = "$PWD\rust\target\release\lig.exe"
-          $expected = (Get-Content -Raw -Encoding UTF8 audit\cases.json | ConvertFrom-Json | Where-Object name -eq 'run program').out
+          $expected = ((Get-Content -Raw -Encoding UTF8 audit\cases.json | ConvertFrom-Json) | Where-Object name -eq 'run program').out
           [IO.File]::WriteAllText("$PWD\batch.cmd", '@exit 0')
           foreach ($flags in @(), @('--run')) {
               [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
