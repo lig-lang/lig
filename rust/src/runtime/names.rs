@@ -128,6 +128,11 @@ impl<T> Slots<T> {
         self.dense.get(slot)?.as_ref()
     }
 
+    pub(super) fn iter(&self) -> impl Iterator<Item = (usize, &T)> {
+        let dense = self.dense.iter().enumerate().filter_map(|(slot, value)| Some((slot, value.as_ref()?)));
+        dense.chain(self.sparse.iter().map(|(slot, value)| (*slot, value)))
+    }
+
     pub(super) fn set(&mut self, slot: usize, value: T) {
         if slot >= DENSE_LIMIT {
             self.sparse.insert(slot, value);
