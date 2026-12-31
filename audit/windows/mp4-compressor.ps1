@@ -79,8 +79,14 @@ $Videos = Join-Path $Work 'my videos'
 $null = New-Item -ItemType Directory $App, $Videos
 Copy-Item (Join-Path $PSScriptRoot '..\..\examples\mp4-compressor\*') $App
 if ($Mode -eq 'compiled') {
-    lig (Join-Path $App 'main.lig') --compile
+    # GCC のアセンブラは、システムの文字コードにない名前のフォルダを開けない。
+    $build = Join-Path $Work 'build'
+    $null = New-Item -ItemType Directory $build
+    Copy-Item (Join-Path $App '*.lig') $build
+    lig (Join-Path $build 'main.lig') --compile
     if ($LASTEXITCODE) { throw 'compile failed' }
+    Move-Item (Join-Path $build 'main.exe') $App
+    Remove-Item (Join-Path $App '*.lig')
 }
 ffmpeg -v error -f lavfi -i testsrc2=s=640x360:d=3 -f lavfi -i sine=d=3 -c:a aac (Join-Path $Videos "日本語 動画 [1]'&%.MP4")
 if ($LASTEXITCODE) { throw 'ffmpeg failed' }

@@ -5,7 +5,7 @@
 ## 使い方
 
 1. `ffmpeg.exe` と `ffprobe.exe` を PATH の通った場所か、このフォルダに置く。
-2. `lig main.lig --compile` で `main.exe` を作る。`lig.exe` が PATH にあれば、作らなくても動く。
+2. `lig main.lig --compile` で `main.exe` を作る。`lig.exe` が PATH にあれば、作らなくても動く。コンパイルに失敗するときは、英数字だけの名前のフォルダで試す。
 3. `start.cmd` をダブルクリックする。
 
 出力先は、最初に選んだ動画のフォルダに作る `compressed`。同じ名前のファイルがあればスキップする。元の動画は変更しない。変換後の長さが元より1秒を超えて短ければエラーにし、出力を残さない。
