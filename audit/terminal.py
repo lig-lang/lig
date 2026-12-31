@@ -45,6 +45,23 @@ for i in [1 .. 2]
 put("half")
 print(total)
 """
+# 同じ名前のループ変数、フィールド、ファイルの変数。new は値がまだないフィールド。
+STEP_NAMES = """object Box {
+    function Box()
+        item = 99
+    public:
+        num item
+        num new
+        function show()
+            for item in [1 .. 2]
+                print("used " + tostr(item))
+            print("field " + tostr(item))
+}
+item = 97
+new = 95
+box = & Box()
+box.show()
+"""
 
 
 class Terminal:
@@ -193,6 +210,25 @@ def step_from_line(terminal):
     assert terminal.output.count(b"(line ") == 1, f"c の後にも止まった: {terminal.output!r}"
 
 
+def step_names(terminal):
+    terminal.expect("(line 9)")
+    terminal.press(b"v")
+    terminal.expect("item = 1\r\n")
+    terminal.press(b"\r")
+    terminal.expect("used 1")
+    terminal.expect("item = 2")
+    terminal.expect("(line 9)")
+    terminal.press(b"\r")
+    terminal.expect("used 2")
+    terminal.expect("item = 99")
+    terminal.expect("(line 10)")
+    terminal.press(b"c")
+    terminal.expect("field 99")
+    terminal.finish(0)
+    for wrong in [b"new = 95", b"item = 97"]:
+        assert wrong not in terminal.output, f"隠れている変数を表示した: {terminal.output!r}"
+
+
 DOWN, UP = b"\x1b[B", b"\x1b[A"
 CASES = [
     ("readkey が返すキー", KEYS, keys),
@@ -204,8 +240,9 @@ CASES = [
 ]
 # 直接実行だけにある
 STEPS = [
-    ("--step", ["--step"], step),
-    ("--step 2", ["--step", "2"], step_from_line),
+    ("--step", STEP, ["--step"], step),
+    ("--step 2", STEP, ["--step", "2"], step_from_line),
+    ("--step で同じ名前の変数", STEP_NAMES, ["--step", "9"], step_names),
 ]
 
 
@@ -232,9 +269,10 @@ def main():
                 ("--compile", [str(program.with_suffix(".exe"))]),
             ]:
                 runs.append((f"{name} ({label})", command, check))
-        program = root / "step.lig"
-        program.write_text(STEP, encoding="utf-8")
-        runs += [(name, [lig, str(program), *options], check) for name, options, check in STEPS]
+        for index, (name, source, options, check) in enumerate(STEPS):
+            program = root / f"step{index}.lig"
+            program.write_text(source, encoding="utf-8")
+            runs.append((name, [lig, str(program), *options], check))
         for name, command, check in runs:
             terminal = Terminal(command, root)
             try:

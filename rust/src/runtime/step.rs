@@ -119,11 +119,14 @@ impl Vm {
     /// Lists the variables of the running call and those of its file that they do not hide.
     fn visible(&self, frame: &Frame) -> (Texts, Texts) {
         let named = |(slot, value): (usize, &Value)| (self.names.text(slot).to_owned(), self.inspect(value));
-        let mut local: Texts = frame.local.iter().flat_map(Slots::iter).map(named).collect();
-        // The innermost loop comes last and hides the others.
+        // A later one hides an earlier one of the same name, in the order of `lookup`.
+        let instance = frame.receiver.as_ref().map(|(instance, _)| instance);
+        let mut local: Texts = instance.into_iter().flat_map(|instance| self.field_texts(instance)).collect();
+        local.extend(frame.local.iter().flat_map(Slots::iter).map(named));
         local.extend(frame.iteration.iter().map(|(slot, value)| named((*slot, value))));
-        if let Some((instance, _)) = &frame.receiver { local.extend(self.field_texts(instance)); }
-        let file = self.modules[frame.module].globals.iter().map(named).filter(|(name, _)| !local.contains_key(name)).collect();
+        // A field hides a variable of the file even before it has a value.
+        let hidden = |name: &String| local.contains_key(name) || instance.is_some_and(|instance| instance.fields().contains_key(name));
+        let file = self.modules[frame.module].globals.iter().map(named).filter(|(name, _)| !hidden(name)).collect();
         (local, file)
     }
 
