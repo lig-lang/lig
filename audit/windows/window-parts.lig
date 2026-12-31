@@ -1,0 +1,43 @@
+// window.lig の細かい動き。video-explorer.ps1 が画面を操作して確かめる。
+import "window/window.lig"
+
+function finish()
+    writefile("result.txt", box.text)
+    first.remove()
+
+function work()
+    // refresh は、action の途中で画面を変える。
+    heading.text = "途中"
+    first.refresh()
+    result = first.confirm("続けますか？")
+    heading.text = tostr(result)
+    extra.remove()
+    ok.move(0.5, 0)
+    ok.action = finish
+
+object Mark from Unit {
+    function Mark(*Window, num, num, num, num) as (owner, x1, y1, x2, y2)
+        super.Unit(owner, x1, y1, x2, y2)
+}
+
+first = & Window("Parts")
+first.width = 100000
+heading = & Label(first, "<b>100%\t\\</b>\n2行目", 0, 0, 1, 0.3)
+extra = & Label(first, "extra", 0, 0.3, 1, 0.5)
+box = & Textbox(first, 0, 0.5, 1, 0.8)
+picture = & Mark(first, 0, 0, 0.1, 0.1)
+ok = & Button(first, "OK", 0, 0.8, 0.5, 1)
+ok.color = "#46587d"
+ok.action = work
+hidden = & Button(first, "hidden", 0, 0, 1, 1)
+hidden.visible = false
+first.open()
+
+// 閉じた後も続きを実行でき、別のウィンドウを開ける。
+appendfile("result.txt", "|after")
+second = & Window("Parts 2")
+function broken()
+    print([1][5])
+bad = & Button(second, "bad", 0, 0, 1, 1)
+bad.action = broken
+second.open()
