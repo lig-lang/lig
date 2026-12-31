@@ -24,7 +24,7 @@
 
 namespace {
 
-const COLORREF BACKGROUND = RGB(32, 32, 32);
+const BYTE BACKGROUND = 32;     // 赤、緑、青とも同じ明るさ。page.html に合わせる。
 
 struct Window {
     HWND frame = nullptr;
@@ -226,7 +226,7 @@ HRESULT prepare_page() {
     Window &window = state.window;
     ICoreWebView2Controller2 *colors = nullptr;
     if (SUCCEEDED(window.controller->QueryInterface(__uuidof(ICoreWebView2Controller2), reinterpret_cast<void **>(&colors)))) {
-        colors->put_DefaultBackgroundColor({255, GetRValue(BACKGROUND), GetGValue(BACKGROUND), GetBValue(BACKGROUND)});
+        colors->put_DefaultBackgroundColor({255, BACKGROUND, BACKGROUND, BACKGROUND});
         colors->Release();
     }
     ICoreWebView2Settings *settings = nullptr;
@@ -351,20 +351,20 @@ LRESULT CALLBACK frame_message(HWND frame, UINT message, WPARAM first, LPARAM se
 }
 
 void open_frame(const std::vector<std::string> &options, const std::string &units) {
-    static const ATOM kind = [] {
+    static const ATOM frame_kind = [] {
         WNDCLASSW kind = {};
         kind.lpfnWndProc = frame_message;
         kind.hInstance = GetModuleHandleW(nullptr);
         kind.hCursor = LoadCursorW(nullptr, IDC_ARROW);
         kind.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
-        kind.hbrBackground = CreateSolidBrush(BACKGROUND);
+        kind.hbrBackground = CreateSolidBrush(RGB(BACKGROUND, BACKGROUND, BACKGROUND));
         kind.lpszClassName = L"LigWindow";
         return RegisterClassW(&kind);
     }();
     Window &window = state.window;
     window.title = wide(options[0]);
     window.units = wide(units);
-    HWND frame = CreateWindowExW(0, MAKEINTATOM(kind), window.title.c_str(), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+    HWND frame = CreateWindowExW(0, MAKEINTATOM(frame_kind), window.title.c_str(), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
         CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
     if (!frame) { check(HRESULT_FROM_WIN32(GetLastError())); return; }
     window.frame = frame;
