@@ -260,9 +260,14 @@ function Receive-Children {
 }
 
 $form.Add_FormClosing({
-    if (-not $script:quitting -and $_.CloseReason -eq 'UserClosing') {
+    if ($script:quitting) { return }
+    if ($_.CloseReason -ne 'WindowsShutDown') {
+        # 閉じてよいかは LIG が決める。
         $_.Cancel = $true
         Send-Event @('close')
+    } else {
+        $script:quitting = $true
+        $context.ExitThread()
     }
 })
 

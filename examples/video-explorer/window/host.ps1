@@ -17,7 +17,7 @@ $form = New-Object System.Windows.Forms.Form
 $form.Text = 'LIG'
 $form.StartPosition = 'CenterScreen'
 $area = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
-$graphics = $form.CreateGraphics()
+$graphics = [System.Drawing.Graphics]::FromHwnd([IntPtr]::Zero)
 $scale = $graphics.DpiX / 96
 $graphics.Dispose()
 $form.ClientSize = New-Object System.Drawing.Size([int](1280 * $scale), [int](720 * $scale))
@@ -167,9 +167,14 @@ function Stop-WithError($problem) {
 }
 
 $form.Add_FormClosing({
-    if (-not $script:quitting -and $_.CloseReason -eq 'UserClosing') {
+    if ($script:quitting) { return }
+    if ($script:pageReady -and $_.CloseReason -ne 'WindowsShutDown') {
+        # 閉じてよいかは LIG が決める。
         $_.Cancel = $true
-        if ($script:pageReady) { Send-Line 'close' } else { $script:quitting = $true; $context.ExitThread() }
+        Send-Line 'close'
+    } else {
+        $script:quitting = $true
+        $context.ExitThread()
     }
 })
 
