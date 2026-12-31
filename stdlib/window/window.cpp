@@ -217,7 +217,8 @@ void receive_message(ICoreWebView2WebMessageReceivedEventArgs *arguments) {
     window.ready = true;
     window.page->PostWebMessageAsString(window.units.c_str());
     window.units.clear();
-    ShowWindow(window.frame, SW_SHOWNORMAL);
+    SetWindowLongPtrW(window.frame, GWL_EXSTYLE, GetWindowLongPtrW(window.frame, GWL_EXSTYLE) & ~WS_EX_LAYERED);
+    RedrawWindow(window.frame, nullptr, nullptr, RDW_ERASE | RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN);
     SetForegroundWindow(window.frame);
     finish_opening(Opening::done, "");
 }
@@ -364,7 +365,7 @@ void open_frame(const std::vector<std::string> &options, const std::string &unit
     Window &window = state.window;
     window.title = wide(options[0]);
     window.units = wide(units);
-    HWND frame = CreateWindowExW(0, MAKEINTATOM(frame_kind), window.title.c_str(), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+    HWND frame = CreateWindowExW(WS_EX_LAYERED, MAKEINTATOM(frame_kind), window.title.c_str(), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
         CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
     if (!frame) { check(HRESULT_FROM_WIN32(GetLastError())); return; }
     window.frame = frame;
@@ -376,6 +377,9 @@ void open_frame(const std::vector<std::string> &options, const std::string &unit
     SIZE size = outer_size(frame, std::stoi(options[1]), std::stoi(options[2]), area);
     SetWindowPos(frame, nullptr, (area.left + area.right - size.cx) / 2, (area.top + area.bottom - size.cy) / 2, size.cx, size.cy,
         SWP_NOZORDER | SWP_NOACTIVATE);
+    // 隠したウィンドウの中では、WebView2 が描画を始めない。部品がそろうまでは透明にして出す。
+    SetLayeredWindowAttributes(frame, 0, 0, LWA_ALPHA);
+    ShowWindow(frame, SW_SHOWNORMAL);
     start_page();
 }
 

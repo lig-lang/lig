@@ -39,11 +39,18 @@ function Open-Window([string]$title) {
             (New-Object System.Windows.Automation.PropertyCondition($ui::ClassNameProperty, 'LigWindow')))
         $ui::RootElement.FindFirst('Children', $condition)
     } 60
-    $page = Wait-For 'page' {
-        try {
-            (New-Object System.Net.WebClient).DownloadString('http://127.0.0.1:9333/json') | ConvertFrom-Json |
-                ForEach-Object { $_ } | Where-Object { $_.url -like '*page.html' }
-        } catch { }
+    $script:problem = ''
+    try {
+        $page = Wait-For 'page' {
+            try {
+                $script:problem = (New-Object System.Net.WebClient).DownloadString('http://127.0.0.1:9333/json')
+                $script:problem | ConvertFrom-Json | ForEach-Object { $_ } | Where-Object { $_.url -like '*page.html' }
+            } catch { $script:problem = "$_" }
+        }
+    } catch {
+        Write-Host $script:problem
+        Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" | ForEach-Object { Write-Host $_.CommandLine }
+        throw
     }
     $script:socket = New-Object System.Net.WebSockets.ClientWebSocket
     $script:socket.ConnectAsync([uri]$page.webSocketDebuggerUrl, $never).Wait()
