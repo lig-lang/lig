@@ -30,7 +30,7 @@ $utf8 = New-Object System.Text.UTF8Encoding($false)
 [IO.File]::WriteAllText((Join-Path $trip $memo), "前からのメモ", $utf8)
 
 # ページの中は、Chromium の開発者向けの口から見る。
-$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9333'
+$env:LIG_WINDOW_DEBUG_PORT = '9333'
 $never = [Threading.CancellationToken]::None
 function Open-Window([string]$title) {
     $window = Wait-For "window: $title" {

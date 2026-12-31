@@ -170,6 +170,35 @@ private:
     std::atomic<ULONG> count{1};
 };
 
+// 画面の確認でページの中を見るときだけ使う。WebView2 が用意する環境変数は、管理者として動かすと無視される。
+struct DebugOptions final : ICoreWebView2EnvironmentOptions {
+    explicit DebugOptions(const std::wstring &port) : arguments(L"--remote-debugging-port=" + port) {}
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void **result) override {
+        if (id != __uuidof(IUnknown) && id != __uuidof(ICoreWebView2EnvironmentOptions)) { *result = nullptr; return E_NOINTERFACE; }
+        *result = static_cast<ICoreWebView2EnvironmentOptions *>(this);
+        return S_OK;
+    }
+    // プログラムが終わるまで残す。
+    ULONG STDMETHODCALLTYPE AddRef() override { return 1; }
+    ULONG STDMETHODCALLTYPE Release() override { return 1; }
+    HRESULT STDMETHODCALLTYPE get_AdditionalBrowserArguments(LPWSTR *value) override { return SHStrDupW(arguments.c_str(), value); }
+    HRESULT STDMETHODCALLTYPE get_Language(LPWSTR *value) override { *value = nullptr; return S_OK; }
+    HRESULT STDMETHODCALLTYPE get_TargetCompatibleBrowserVersion(LPWSTR *value) override { return SHStrDupW(L"86.0.616.0", value); }
+    HRESULT STDMETHODCALLTYPE get_AllowSingleSignOnUsingOSPrimaryAccount(BOOL *allow) override { *allow = FALSE; return S_OK; }
+    HRESULT STDMETHODCALLTYPE put_AdditionalBrowserArguments(LPCWSTR) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE put_Language(LPCWSTR) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE put_TargetCompatibleBrowserVersion(LPCWSTR) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE put_AllowSingleSignOnUsingOSPrimaryAccount(BOOL) override { return E_NOTIMPL; }
+private:
+    std::wstring arguments;
+};
+
+DebugOptions *debug_options() {
+    wchar_t port[8];
+    DWORD size = GetEnvironmentVariableW(L"LIG_WINDOW_DEBUG_PORT", port, 8);
+    return size > 0 && size < 8 ? new DebugOptions(port) : nullptr;
+}
+
 // 渡した相手が持つので、こちらの分はすぐ手放す。
 template <class Handler, class Action, class Call>
 HRESULT with_handler(Action action, Call call) {
@@ -300,7 +329,7 @@ void start_page() {
             result = controller->get_CoreWebView2(&state.window.page);
             check(FAILED(result) ? result : prepare_page());
         }, [&](auto handler) { return environment->CreateCoreWebView2Controller(frame, handler); }));
-    }, [&](auto handler) { return CreateCoreWebView2EnvironmentWithOptions(nullptr, data.c_str(), nullptr, handler); }));
+    }, [&](auto handler) { return CreateCoreWebView2EnvironmentWithOptions(nullptr, data.c_str(), debug_options(), handler); }));
 }
 
 // ---- ウィンドウ ----
