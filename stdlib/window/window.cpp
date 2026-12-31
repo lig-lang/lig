@@ -402,13 +402,13 @@ void open_frame(const std::vector<std::string> &options, const std::string &unit
     window.least_height = std::stoi(options[4]);
     BOOL dark = TRUE;
     DwmSetWindowAttribute(frame, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof dark);
-    RECT area = work_area(frame);
-    SIZE size = outer_size(frame, std::stoi(options[1]), std::stoi(options[2]), area);
-    SetWindowPos(frame, nullptr, (area.left + area.right - size.cx) / 2, (area.top + area.bottom - size.cy) / 2, size.cx, size.cy,
-        SWP_NOZORDER | SWP_NOACTIVATE);
     // 隠したウィンドウの中では、WebView2 が描画を始めない。部品がそろうまでは透明にして出す。
     SetLayeredWindowAttributes(frame, 0, 0, LWA_ALPHA);
-    ShowWindow(frame, SW_SHOWNORMAL);
+    RECT area = work_area(frame);
+    SIZE size = outer_size(frame, std::stoi(options[1]), std::stoi(options[2]), area);
+    // ShowWindow だと、黒い画面を隠して起動したときに、このウィンドウも隠れる。
+    SetWindowPos(frame, nullptr, (area.left + area.right - size.cx) / 2, (area.top + area.bottom - size.cy) / 2, size.cx, size.cy,
+        SWP_NOZORDER | SWP_SHOWWINDOW);
     start_page();
 }
 
