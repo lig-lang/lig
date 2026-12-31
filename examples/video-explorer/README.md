@@ -61,6 +61,20 @@ app.open()
 | `askfolder(題名)` | フォルダを選ばせ、パスを返す。やめたときは `""`。 |
 | `remove()` | ウィンドウを閉じる。`open()` の次の行に進む。 |
 | `refresh()` | 画面は `action` が終わったときに変わる。長い処理の途中で、ここまでの変更を画面に出す。 |
+| `eachframe(関数)` | 毎フレーム（1秒に数十回）呼ぶ関数を登録する。関数は、前のフレームからの秒数を受け取る。 |
+| `stopframe(関数)` | `eachframe` の登録をやめる。 |
+| `later(関数)` | 1回だけ呼ぶ関数を順番待ちに加える。1フレームに1つずつ、加えた順に呼ぶ。 |
+
+`open()` は、ゲームのように「操作を受け取る、登録された関数を呼ぶ、画面を更新する」を繰り返す。1つの関数が終わるまで次へ進まないので、長い仕事は小さく分けて `later` で順に加えると、途中でも操作できる。
+
+```lig
+function fall(num) as (seconds)
+    ball.move(0, 0.5 * seconds)
+    if ball.down >= 1
+        app.stopframe(fall)
+
+app.eachframe(fall)
+```
 
 `listfolder(パス)` は、中にあるフォルダとファイルの名前を、`["ok": true, "folders": …, "files": …]` で返す。
 

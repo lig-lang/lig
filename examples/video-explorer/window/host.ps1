@@ -19,6 +19,8 @@ $form.BackColor = [System.Drawing.Color]::FromArgb(32, 32, 32)
 $quitting = $false
 $pageReady = $false
 $replied = $false
+$frameWanted = $false
+$clock = [System.Diagnostics.Stopwatch]::StartNew()
 
 function ConvertTo-Field([string]$text) {
     $text.Replace('%', '%25').Replace("`t", '%09').Replace("`r", '%0D').Replace("`n", '%0A')
@@ -144,6 +146,7 @@ function Invoke-Instruction([string]$line) {
                 Send-Reply 'fail', $_.Exception.Message
             }
         }
+        'frame' { $script:frameWanted = $true }
         'quit' {
             $script:quitting = $true
             $context.ExitThread()
@@ -171,6 +174,14 @@ function Receive-Lig {
         $script:ligLine = $lig.StandardOutput.ReadLineAsync()
         Invoke-Instruction $line
     }
+}
+
+function Send-Frame {
+    if (-not $script:frameWanted) { return }
+    $script:frameWanted = $false
+    $seconds = $clock.Elapsed.TotalSeconds
+    $clock.Restart()
+    Send-Line ("frame`t" + $seconds.ToString('0.000000', [cultureinfo]::InvariantCulture))
 }
 
 function Stop-WithError($problem) {
@@ -217,7 +228,7 @@ try {
 
     $timer = New-Object System.Windows.Forms.Timer
     $timer.Interval = 15
-    $timer.Add_Tick({ try { Receive-Lig } catch { Stop-WithError "$_`n$($_.ScriptStackTrace)" } })
+    $timer.Add_Tick({ try { Receive-Lig; Send-Frame } catch { Stop-WithError "$_`n$($_.ScriptStackTrace)" } })
 
     $web = New-Object Microsoft.Web.WebView2.WinForms.WebView2
     $web.Dock = 'Fill'

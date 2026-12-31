@@ -11,10 +11,30 @@ export object Window {
         alive = true
         syncs = & []
         receivers = & []
+        frames = & []
+        jobs = & []
+        waiting = false
     private:
         bool alive
         *vec syncs
         *vec receivers
+        *vec frames
+        *vec jobs
+        bool waiting
+        // 次のフレームを頼む。頼んでから届くまでは、重ねて頼まない。
+        function nextframe()
+            if alive and not waiting and count(frames) + count(jobs) > 0
+                waiting = true
+                send( & ["frame"])
+        function runframe(num) as (seconds)
+            waiting = false
+            // 1つずつ実行し、間に画面を更新して操作も受け取る。
+            if count(jobs) > 0
+                job = jobs[0]
+                jobs = & jobs[1 .. count(jobs) - 1]
+                job()
+            for frame in frames
+                frame(seconds)
     public:
         str title
         num width
@@ -31,6 +51,18 @@ export object Window {
         function drop(num) as (id)
             syncs[id] = nothing
             receivers[id] = ignore
+        // 毎フレーム呼ぶ関数を登録する。前のフレームからの秒数を渡す。
+        function eachframe(func) as (frame)
+            frames = & append(frames, frame)
+        function stopframe(func) as (frame)
+            rest = & []
+            for other in frames
+                if other != frame
+                    rest = & append(rest, other)
+            frames = rest
+        // 1回だけ呼ぶ関数を、順番待ちに加える。
+        function later(func) as (job)
+            jobs = & append(jobs, job)
         // 長い処理の途中で、ここまでの変更を画面に出す。
         function refresh()
             for sync in syncs
@@ -53,6 +85,7 @@ export object Window {
             refresh()
             send( & ["show", title, tostr(width), tostr(height), tostr(minwidth), tostr(minheight)])
             loop alive
+                nextframe()
                 event = nextevent()
                 if event[0] == "close"
                     closing()
@@ -60,6 +93,9 @@ export object Window {
                 elif event[0] == "unit"
                     receive = receivers[tonum(event[1])]
                     receive(event[2])
+                elif event[0] == "frame"
+                    // 止まっていた間の分まで、一度に進めない。
+                    runframe(min([tonum(event[1]), 0.1]))
                 refresh()
             send( & ["quit"])
 }

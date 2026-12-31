@@ -6,6 +6,7 @@ on:
       - examples/video-explorer/**
       - audit/windows/mp4-compressor.ps1
       - audit/windows/video-explorer.ps1
+      - audit/windows/window-frames.lig
       - audit/windows/ui.ps1
       - .github/workflows/windows-apps.yml
 permissions:

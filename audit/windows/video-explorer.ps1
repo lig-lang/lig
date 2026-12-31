@@ -100,3 +100,24 @@ $null = Closed $process
 Check ([IO.File]::ReadAllText((Join-Path $Videos $memo)) -eq '閉じる前のメモ') '閉じる前にメモを保存した'
 Start-Sleep 1
 Check (-not (Get-Process main, lig -ErrorAction SilentlyContinue)) '終了後にプロセスが残っていない'
+
+# 毎フレーム呼ぶ関数と、順番待ちの関数。LIG が app.remove で自分を閉じるところまで見る。
+$frames = Join-Path $Work 'frames'
+$null = New-Item -ItemType Directory $frames
+Copy-Item (Join-Path $PSScriptRoot 'window-frames.lig') (Join-Path $frames 'main.lig')
+Copy-Item (Join-Path $PSScriptRoot '..\..\examples\video-explorer\window') $frames -Recurse
+if ($Mode -eq 'compiled') {
+    lig (Join-Path $frames 'main.lig') --compile
+    if ($LASTEXITCODE) { throw 'compile failed' }
+}
+Copy-Item (Join-Path $App 'window\webview2') (Join-Path $frames 'window') -Recurse
+$process = Start-Process powershell.exe -PassThru -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-STA', '-WindowStyle', 'Hidden', '-File', "`"$frames\window\host.ps1`""
+Start-Sleep 2
+Save-Screen 'frames'
+$null = Closed $process
+$result = Get-Content (Join-Path $frames 'result.txt')
+Write-Host $result
+$order, $count, $time = $result.Split(' ')
+Check ($order -eq '3b21') '順番待ちの関数を、加えた順に1つずつ呼んだ'
+Check ([double]$time -ge 1.9 -and [double]$time -le 2.3) '決めた速さで動いた'
+Check ([int]$count / [double]$time -ge 20) '1秒に20回以上呼んだ'
