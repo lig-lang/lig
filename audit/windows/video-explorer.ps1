@@ -54,6 +54,8 @@ function Open-Window([string]$title) {
     }
     $script:socket = New-Object System.Net.WebSockets.ClientWebSocket
     $script:socket.ConnectAsync([uri]$page.webSocketDebuggerUrl, $never).Wait()
+    # ウィンドウは、部品がそろう前から透明で出ている。
+    $null = Wait-For 'units' { Js "document.querySelector('.unit') !== null" }
     $window
 }
 function Js([string]$code) {
