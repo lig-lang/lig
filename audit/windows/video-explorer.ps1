@@ -36,7 +36,20 @@ $window = Wait-For 'main window' {
     $ui::RootElement.FindFirst('Children', $condition)
 } 60
 $process = Get-Process -Id $window.Current.ProcessId
-$page = Wait-For 'page' { try { (Invoke-RestMethod http://127.0.0.1:9333/json) | Where-Object url -like '*page.html' } catch { } }
+$problem = ''
+try {
+    $page = Wait-For 'page' {
+        try {
+            $pages = (New-Object System.Net.WebClient).DownloadString('http://127.0.0.1:9333/json') | ConvertFrom-Json
+            $script:problem = $pages | ConvertTo-Json
+            $pages | Where-Object { $_.url -like '*page.html' }
+        } catch { $script:problem = "$_" }
+    }
+} catch {
+    Write-Host $problem
+    Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" | Select-Object -First 1 | ForEach-Object { Write-Host $_.CommandLine }
+    throw
+}
 $socket = New-Object System.Net.WebSockets.ClientWebSocket
 $never = [Threading.CancellationToken]::None
 $socket.ConnectAsync([uri]$page.webSocketDebuggerUrl, $never).Wait()
