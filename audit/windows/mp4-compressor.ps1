@@ -67,7 +67,9 @@ function Pick($window, [string[]]$paths) {
     # 0x0C は WM_SETTEXT。
     $null = [Native.User]::SendMessage([IntPtr]$edit.Current.NativeWindowHandle, 0x0C, [IntPtr]::Zero, $text)
     Save-Screen 'pick'
-    Click (Find $dialog 'AutomationId' '1')
+    # 一覧のファイルにも同じ番号が付くので、ボタンに絞る。
+    $buttons = New-Object System.Windows.Automation.PropertyCondition($ui::ClassNameProperty, 'Button')
+    Click ($dialog.FindAll('Descendants', $buttons) | Where-Object { $_.Current.AutomationId -eq '1' } | Select-Object -First 1)
     Wait-For 'selection' { (Texts $window) -contains "$($paths.Count) 本を選択しました" }
 }
 function Closed($process) { Wait-For 'app to close' { $process.HasExited } }
