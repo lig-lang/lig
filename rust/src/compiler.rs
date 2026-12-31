@@ -60,6 +60,12 @@ pub fn compile(source: &Path, output: &Path) -> Result<()> {
 
 #[cfg(all(any(target_os = "linux", target_os = "windows"), target_arch = "x86_64"))]
 pub fn compile_native(source: &Path, output: &Path) -> Result<()> {
+    compile_native_for(source, output, None)
+}
+
+/// `folder` is the folder where the program looks for DLLs, if it is not the folder of the executable.
+#[cfg(all(any(target_os = "linux", target_os = "windows"), target_arch = "x86_64"))]
+fn compile_native_for(source: &Path, output: &Path, folder: Option<&Path>) -> Result<()> {
     const SOURCES: &[(&str, &[u8])] = &[
         ("native.lig", include_bytes!("../../compiler/native.lig")),
         ("frontend.lig", include_bytes!("../../compiler/frontend.lig")),
@@ -69,6 +75,7 @@ pub fn compile_native(source: &Path, output: &Path) -> Result<()> {
         ("runtime_errors.h", include_bytes!("../../compiler/runtime_errors.h")),
         ("runtime_heap.h", include_bytes!("../../compiler/runtime_heap.h")),
         ("runtime_terminal.h", include_bytes!("../../compiler/runtime_terminal.h")),
+        ("runtime_dll.h", include_bytes!("../../compiler/runtime_dll.h")),
         ("runtime_width.h", include_bytes!("../../compiler/runtime_width.h")),
         ("runtime_unicode.h", include_bytes!("../../compiler/runtime_unicode.h")),
     ];
@@ -87,6 +94,10 @@ pub fn compile_native(source: &Path, output: &Path) -> Result<()> {
     for (name, bytes) in SOURCES {
         fs::write(scratch.0.join(name), bytes)
             .map_err(|err| format!("cannot write compiler source {name}: {err}"))?;
+    }
+    if let Some(folder) = folder {
+        fs::write(scratch.0.join("runtime_base.h"), base_header(folder)?)
+            .map_err(|err| format!("cannot write compiler source runtime_base.h: {err}"))?;
     }
 
     let assembly = scratch.0.join("program.s");
@@ -117,6 +128,7 @@ pub fn compile_native(source: &Path, output: &Path) -> Result<()> {
         .arg(scratch.0.join("runtime_support.c"))
         .arg("-o").arg(&executable)
         .arg("-lm")
+        .args(cfg!(target_os = "linux").then_some("-ldl"))
         .output().map_err(|err| format!("cannot run C compiler {cc:?}: {err}"))?;
     if !result.status.success() {
         return Err(format!("native link failed ({}):\n{}", result.status,
@@ -126,8 +138,26 @@ pub fn compile_native(source: &Path, output: &Path) -> Result<()> {
         .map_err(|err| format!("cannot create {}: {err}", output.display()))
 }
 
+#[cfg(all(any(target_os = "linux", target_os = "windows"), target_arch = "x86_64"))]
+fn base_header(folder: &Path) -> Result<String> {
+    let folder = folder.to_str().ok_or("the folder of the program is not valid UTF-8")?;
+    // The names of canonical Windows paths start with \\?\, which turns off "/" and "..".
+    let folder = match folder.strip_prefix(r"\\?\UNC\") {
+        Some(share) if cfg!(windows) => format!(r"\\{share}"),
+        _ if cfg!(windows) => folder.strip_prefix(r"\\?\").unwrap_or(folder).to_owned(),
+        _ => folder.to_owned(),
+    };
+    let octal: String = folder.bytes().map(|byte| format!("\\{byte:03o}")).collect();
+    Ok(format!("#define LIG_PROGRAM_FOLDER \"{octal}\"\n"))
+}
+
 #[cfg(not(all(any(target_os = "linux", target_os = "windows"), target_arch = "x86_64")))]
-pub fn compile_native(_source: &Path, _output: &Path) -> Result<()> {
+pub fn compile_native(source: &Path, output: &Path) -> Result<()> {
+    compile_native_for(source, output, None)
+}
+
+#[cfg(not(all(any(target_os = "linux", target_os = "windows"), target_arch = "x86_64")))]
+fn compile_native_for(_source: &Path, _output: &Path, _folder: Option<&Path>) -> Result<()> {
     Err("native compilation requires x86-64 Linux or Windows".into())
 }
 
@@ -136,7 +166,8 @@ pub fn compile_and_run(source: &Path, args: impl IntoIterator<Item = OsString>) 
     let scratch = BuildDirectory::create(&temp)
         .map_err(|err| format!("cannot create temporary directory in {}: {err}", temp.display()))?;
     let executable = scratch.0.join(format!("run{}", env::consts::EXE_SUFFIX));
-    compile_native(source, &executable)?;
+    let folder = fs::canonicalize(source).ok().and_then(|path| Some(path.parent()?.to_path_buf()));
+    compile_native_for(source, &executable, folder.as_deref())?;
     Command::new(&executable)
         .args(args)
         .status()

@@ -630,6 +630,32 @@ loop readkey() != "enter"
 
 `print` や `put` で `"\u{1b}[2J"` のような制御用の文字列を出すと、端末の画面を操作できる。Windows では、標準出力がコンソールのとき、プログラムの実行中だけこの機能を有効にし、終了時に元に戻す。有効にできない環境でも Error にはしない。
 
+### DLL を呼ぶ
+
+`calldll(DLL, 関数名, 文字列)` は、LIG 用に作った DLL の関数を呼び、終わるまで待って、返ってきた文字列を返す。引数は3つとも `str` で、省略できない。
+
+```lig
+answer = calldll("window.dll", "confirm", "保存しますか？")
+```
+
+本体が受け渡すのは文字列だけ。引数の型や返事の読み方は、LIG で書いたライブラリで決める。
+
+```lig
+// window/window.lig
+export function confirm(str) as (message)
+    return calldll("window.dll", "confirm", message) == "yes"
+```
+
+- DLL の相対パスは、`calldll` を呼ぶ文を書いたファイルの場所が基準。`import` と同じ。
+- コンパイルしたプログラムは、`main.lig` のあった場所を実行ファイルのある場所に置き換えて探す。`window/window.lig` が `window.dll` を呼ぶなら、`main.exe` の隣の `window/window.dll` を開く。
+- 指定した場所だけを見る。`PATH` やほかのフォルダは探さない。
+- DLL は最初に呼んだときに開き、プログラムが終わるまで閉じない。
+- DLL が開けない、関数がない、渡す文字列に `"\u{0}"` がある、返ってきた文字列が UTF-8 でないときは Error。
+- 仕事の失敗は、DLL が文字列で返し、ライブラリが扱う。
+- DLL から LIG の関数を呼ぶことはできない。
+
+DLL の中に不具合があると、Error にならずにプログラム全体が終わることがある。DLL は LIG と同じ権限で動くので、信頼できるものだけを使う。作り方は [LIG 用の DLL の作り方](dll.md) を参照。
+
 ## 9. ファイル分割
 
 ### importの書き方

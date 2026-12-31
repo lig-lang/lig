@@ -54,6 +54,16 @@ python3 audit/terminal.py rust/target/debug/lig
 
 [terminal.py](terminal.py) は Linux の疑似端末でキーを送り、直接実行、`--run`、`--compile` の結果と、終了後の端末の設定を確かめる。`--step` の表示とキーもここで確かめる。Windows では [windows/console.c](windows/console.c) が新しいコンソールを開いてキーを送る。使い方は CI の `windows-native` を参照。
 
+## DLL の呼び出し
+
+`calldll` には C コンパイラで作った DLL が要るので、別のプログラムで確かめる。Linux でも Windows でも動く。
+
+```sh
+python3 audit/dll.py rust/target/debug/lig
+```
+
+2つめの引数に `--run,--compile` のように書くと、確かめる動かし方を選べる。
+
 ## CPython との速度比較
 
 [bench/README.md](bench/README.md) を参照。
