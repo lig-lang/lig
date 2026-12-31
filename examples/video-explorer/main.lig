@@ -37,11 +37,11 @@ function savememo()
     if written["ok"]
         saved["memo"] = memo.text
     else
-        notify("メモを保存できません。\n" + written["reason"])
+        app.notify("メモを保存できません。\n" + written["reason"])
 
 // 今のフォルダを離れる前に呼ぶ。
 function keepmemo()
-    if memo.text != saved["memo"] and confirm("メモが保存されていません。保存しますか？")
+    if memo.text != saved["memo"] and app.confirm("メモが保存されていません。保存しますか？")
         savememo()
 
 function readmemo(str) as (folder)
@@ -55,14 +55,14 @@ function readmemo(str) as (folder)
         else
             // 読めないまま保存すると、元のメモが消える。
             memo.enabled = false
-            notify("メモを読めません。\n" + read["reason"])
+            app.notify("メモを読めません。\n" + read["reason"])
     saved["memo"] = memo.text
     savebutton.enabled = memo.enabled
 
 function openfolder(str) as (folder)
     found = listfolder(folder)
     if not found["ok"]
-        notify("フォルダを開けません。\n" + found["reason"])
+        app.notify("フォルダを開けません。\n" + found["reason"])
         return
     keepmemo()
     items = & []
@@ -79,7 +79,7 @@ function openfolder(str) as (folder)
     readmemo(folder)
 
 function pickfolder()
-    folder = askfolder("動画のフォルダを選ぶ")
+    folder = app.askfolder("動画のフォルダを選ぶ")
     if folder != ""
         openfolder(folder)
 
@@ -92,31 +92,32 @@ function choose()
     else
         player.file = within(place.text, files.selected)
 
-upbutton = & Button("上の階層に戻る", 0, 0, 0.13, 0.07)
-upbutton.action = goup
-upbutton.enabled = false
-
-pickbutton = & Button("フォルダを読み込む", 0.13, 0, 0.29, 0.07)
-pickbutton.action = pickfolder
-
-place = & Label("フォルダを読み込んでください", 0.29, 0, 1, 0.07)
-
-files = & List(0, 0.07, 0.5, 1)
-files.action = choose
-
-player = & VPlayer(0.5, 0.07, 1, 0.64)
-
-heading = & Label("このフォルダーのメモ", 0.5, 0.64, 1, 0.7)
-
-memo = & Textbox(0.5, 0.7, 1, 0.93)
-memo.enabled = false
-
-savebutton = & Button("メモを保存", 0.5, 0.93, 0.61, 1)
-savebutton.action = savememo
-savebutton.enabled = false
-
 app = & Window("Video Explorer")
 app.minwidth = 960
 app.minheight = 560
 app.closing = keepmemo
+
+upbutton = & Button(app, "上の階層に戻る", 0, 0, 0.13, 0.07)
+upbutton.action = goup
+upbutton.enabled = false
+
+pickbutton = & Button(app, "フォルダを読み込む", 0.13, 0, 0.29, 0.07)
+pickbutton.action = pickfolder
+
+place = & Label(app, "フォルダを読み込んでください", 0.29, 0, 1, 0.07)
+
+files = & List(app, 0, 0.07, 0.5, 1)
+files.action = choose
+
+player = & VPlayer(app, 0.5, 0.07, 1, 0.64)
+
+heading = & Label(app, "このフォルダーのメモ", 0.5, 0.64, 1, 0.7)
+
+memo = & Textbox(app, 0.5, 0.7, 1, 0.93)
+memo.enabled = false
+
+savebutton = & Button(app, "メモを保存", 0.5, 0.93, 0.61, 1)
+savebutton.action = savememo
+savebutton.enabled = false
+
 app.open()

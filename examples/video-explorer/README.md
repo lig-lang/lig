@@ -12,7 +12,7 @@
 
 ## window.lig の書き方
 
-部品のインスタンスを作ると、画面に出る。中の変数を書き換えると、画面も変わる。
+先にウィンドウを作る。部品は、出したいウィンドウを最初に渡して作ると、そこに出る。中の変数を書き換えると、画面も変わる。
 
 ```lig
 import "window/window.lig"
@@ -20,13 +20,14 @@ import "window/window.lig"
 function greet()
     answer.text = "こんにちは、" + name.text
 
-name = & Textbox(0, 0, 1, 0.5)
-answer = & Label("名前を入れてください", 0.3, 0.5, 1, 1)
+app = & Window("あいさつ")
 
-hello = & Button("あいさつする", 0, 0.5, 0.3, 1)
+name = & Textbox(app, 0, 0, 1, 0.5)
+answer = & Label(app, "名前を入れてください", 0.3, 0.5, 1, 1)
+
+hello = & Button(app, "あいさつする", 0, 0.5, 0.3, 1)
 hello.action = greet
 
-app = & Window("あいさつ")
 app.open()
 ```
 
@@ -43,23 +44,24 @@ app.open()
 
 | 部品 | 独自の変数 |
 | --- | --- |
-| `Label(文, 左, 上, 右, 下)` | `text` |
-| `Button(文, 左, 上, 右, 下)` | `text`、`color`（`"#46587d"` など。`""` なら標準の色）、`enabled`、`action`（押されたときに呼ぶ関数） |
-| `List(左, 上, 右, 下)` | `items`（文字列の並び）、`selected`（選んだ文字列）、`action`（選ばれたときに呼ぶ関数） |
-| `Textbox(左, 上, 右, 下)` | `text`（人が入力した内容も入る）、`enabled` |
-| `VPlayer(左, 上, 右, 下)` | `file`（動画のパス） |
+| `Label(ウィンドウ, 文, 左, 上, 右, 下)` | `text` |
+| `Button(ウィンドウ, 文, 左, 上, 右, 下)` | `text`、`color`（`"#46587d"` など。`""` なら標準の色）、`enabled`、`action`（押されたときに呼ぶ関数） |
+| `List(ウィンドウ, 左, 上, 右, 下)` | `items`（文字列の並び）、`selected`（選んだ文字列）、`action`（選ばれたときに呼ぶ関数） |
+| `Textbox(ウィンドウ, 左, 上, 右, 下)` | `text`（人が入力した内容も入る）、`enabled` |
+| `VPlayer(ウィンドウ, 左, 上, 右, 下)` | `file`（動画のパス） |
 
 `Button` を継承して `press()` を上書きすると、押されたときの動きを変えられる。`super.press()` が `action` を呼ぶ。
 
 ウィンドウは `Window(題名)`。`open()` は閉じるまで戻らないので、最後に書く。大きさは `width`、`height`、縮められる限界は `minwidth`、`minheight` に画素数で入れる。`closing` に入れた関数は、閉じる前に呼ばれる。
 
-| 関数 | 動作 |
+| ウィンドウのメソッド | 動作 |
 | --- | --- |
 | `notify(文)` | 知らせを出し、閉じるまで待つ。 |
 | `confirm(文)` | はい・いいえを聞き、`true` か `false` を返す。 |
 | `askfolder(題名)` | フォルダを選ばせ、パスを返す。やめたときは `""`。 |
-| `listfolder(パス)` | 中にあるフォルダとファイルの名前を、`["ok": true, "folders": …, "files": …]` で返す。 |
 | `refresh()` | 画面は `action` が終わったときに変わる。長い処理の途中で、ここまでの変更を画面に出す。 |
+
+`listfolder(パス)` は、中にあるフォルダとファイルの名前を、`["ok": true, "folders": …, "files": …]` で返す。
 
 ## 仕組み
 
