@@ -30,13 +30,8 @@ export function nextevent()
     waiting = queue["events"]
     if count(waiting) == 0
         return receive()
-    first = waiting[0]
-    rest = & []
-    for i in [0 .. count(waiting) - 1]
-        if i > 0
-            rest = & append(rest, waiting[i])
-    queue["events"] = rest
-    return first
+    queue["events"] = & waiting[1 .. count(waiting) - 1]
+    return waiting[0]
 
 // 答えを待つ指示。待つ間に届いた出来事は後で nextevent が返す。
 function ask(*vec) as (fields)

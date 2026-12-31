@@ -1,5 +1,6 @@
 ﻿# MP4 一括圧縮ツールを、Windows の実際の画面を操作して確かめる。
-param([string]$App, [string]$Videos, [string]$Shots)
+# Work には、まだないフォルダを渡す。
+param([ValidateSet('direct', 'compiled')][string]$Mode, [string]$Work, [string]$Shots)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms, System.Drawing
 $ui = [System.Windows.Automation.AutomationElement]
@@ -68,6 +69,20 @@ function Pick($window, [string[]]$paths) {
     Wait-For 'selection' { (Texts $window) -contains "$($paths.Count) 本を選択しました" }
 }
 function Closed($process) { Wait-For 'app to close' { $process.HasExited } }
+
+$App = Join-Path $Work 'アプリ'
+$Videos = Join-Path $Work 'my videos'
+$null = New-Item -ItemType Directory $App, $Videos
+Copy-Item (Join-Path $PSScriptRoot '..\..\examples\mp4-compressor\*') $App
+if ($Mode -eq 'compiled') {
+    lig (Join-Path $App 'main.lig') --compile
+    if ($LASTEXITCODE) { throw 'compile failed' }
+}
+ffmpeg -v error -f lavfi -i testsrc2=s=640x360:d=3 -f lavfi -i sine=d=3 -c:a aac (Join-Path $Videos "日本語 動画 [1]'&%.MP4")
+if ($LASTEXITCODE) { throw 'ffmpeg failed' }
+ffmpeg -v error -f lavfi -i testsrc2=s=1920x1080:d=120 -preset ultrafast (Join-Path $Videos 'long.mp4')
+if ($LASTEXITCODE) { throw 'ffmpeg failed' }
+Set-Content (Join-Path $Videos 'broken.mp4') x
 
 $before = Get-ChildItem $Videos -File | Get-FileHash
 $output = Join-Path $Videos 'compressed'
