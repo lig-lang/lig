@@ -1,0 +1,7 @@
+function diff(num, num) as (x, y)
+    return x - y
+
+operator (func) * (*vec) as (f, v)
+    return f(v ...)
+
+print(diff * & [7, 2])
