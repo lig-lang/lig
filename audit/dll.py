@@ -1,4 +1,4 @@
-"""Check calldll in direct execution, --run and --compile with a DLL that a C compiler builds."""
+"""Check calldll in direct execution, --run, --compile and "lig compile" with a DLL that a C compiler builds."""
 import concurrent.futures
 import os
 import pathlib
@@ -8,7 +8,7 @@ import sys
 import tempfile
 
 lig = pathlib.Path(sys.argv[1]).resolve()
-modes = sys.argv[2].split(",") if len(sys.argv) > 2 else ["direct", "--run", "--compile"]
+modes = sys.argv[2].split(",") if len(sys.argv) > 2 else ["direct", "--run", "--compile", "compile"]
 windows = os.name == "nt"
 DLL = "sample.dll" if windows else "sample.so"
 compiler = os.environ.get("CC") or ("gcc" if windows else "cc")
@@ -29,12 +29,15 @@ print(echo("改行\\r\\n\\tと \\"記号\\" %") == "改行\\r\\n\\tと \\"記号
 print(count(echo("あ" * 100000)))
 print(calldll("部品/@", "echo", "") == "")
 print(call("部品/@", "echo", "値"))
+print(beside())
 '''
 SHARED = '''
 export function shared()
     return tonum(calldll("../アプリ/部品/@", "count", ""))
+export function beside()
+    return calldll("@", "echo", "隣")
 '''
-OUT = 'こんにちは、太郎\n[1, 2, 3]\ntrue\n100000\ntrue\n値\n'
+OUT = 'こんにちは、太郎\n[1, 2, 3]\ntrue\n100000\ntrue\n値\n隣\n'
 
 FAILURES = {
     'calldll("no.dll", "echo", "")': "cannot open no.dll: file not found",
@@ -58,6 +61,7 @@ def check(mode, source, status, out, error):
         for folder in (app / "部品", root / "共有", away):
             folder.mkdir(parents=True)
         shutil.copy(built, app / "部品" / DLL)
+        shutil.copy(built, root / "共有" / DLL)
         shutil.copy(built, away / DLL)
         for path, text in ((app / "main.lig", source), (app / "部品/window.lig", LIBRARY), (root / "共有/shared.lig", SHARED)):
             path.write_text(text.replace("@", DLL), encoding="utf-8", newline="")
@@ -65,16 +69,18 @@ def check(mode, source, status, out, error):
         command = [lig, main]
         if mode == "--run":
             command = [lig, main, "--run"]
-        if mode == "--compile":
+        if mode in ("--compile", "compile"):
             # The GCC assembler on Windows cannot open every path, so the program moves after compilation.
             build = root / "build/app"
             shutil.copytree(app, build)
             shutil.copytree(root / "共有", root / "build/共有")
-            result = subprocess.run([lig, build / "main.lig", "--compile"], capture_output=True, timeout=60)
+            options = [build / "main.lig", "--compile"] if mode == "--compile" else ["compile", build / "main.lig", "-o", build / "main.exe"]
+            result = subprocess.run([lig, *options], capture_output=True, timeout=180)
             if result.returncode:
                 return f"compile failed: {result.stderr.decode()}"
             command = [app / "main.exe"]
             shutil.move(build / "main.exe", command[0])
+            shutil.rmtree(root / "build")
             main.unlink()
             (app / "部品/window.lig").unlink()
         result = subprocess.run(command, cwd=away, capture_output=True, timeout=60)
@@ -88,7 +94,9 @@ with tempfile.TemporaryDirectory() as folder:
     built = pathlib.Path(folder) / DLL
     subprocess.run([compiler, "-shared", "-fPIC", pathlib.Path(__file__).with_name("dll-sample.c"), "-o", built], check=True)
     cases = [(mode, MAIN, 0, OUT, "") for mode in modes]
-    cases += [(mode, text, 1, "", error) for mode in modes for text, error in FAILURES.items()]
+    cases += [(mode, text, 1, "", error) for mode in modes if mode != "compile" for text, error in FAILURES.items()]
+    # "lig compile" builds the runtime of direct execution again, so one failure is enough.
+    cases += [("compile", text, 1, "", error) for text, error in list(FAILURES.items())[:1] if "compile" in modes]
     with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
         problems = list(pool.map(lambda case: check(*case), cases))
 sys.stdout.reconfigure(encoding="utf-8")

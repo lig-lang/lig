@@ -13,7 +13,7 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs,
     io::{self, Write},
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     rc::Rc,
 };
 
@@ -183,15 +183,19 @@ pub(crate) fn compile_modules(
         vm.prepare()?;
         let root = vm.modules[entry].path.parent().unwrap_or(Path::new(".")).to_path_buf();
         let modules: Vec<_> = vm.modules.into_iter().map(|module| {
-            let path = match module.path.strip_prefix(&root) {
-                Ok(relative) => relative.to_path_buf(),
-                Err(_) => module.path.file_name().map(PathBuf::from)
-                    .unwrap_or_else(|| PathBuf::from("<import>")),
-            };
-            CompiledModule { path, source: module.source, dependencies: module.dependencies, program: module.program }
+            CompiledModule { path: relative_path(&module.path, &root), source: module.source, dependencies: module.dependencies, program: module.program }
         }).collect();
         Ok(render(&modules))
     })
+}
+
+/// The way from `folder` to `path`. calldll in a compiled program starts there to find its DLL.
+fn relative_path(path: &Path, folder: &Path) -> PathBuf {
+    let same = path.components().zip(folder.components()).take_while(|(a, b)| a == b).count();
+    // Another drive of Windows has no relative path.
+    if same == 0 { return path.to_path_buf(); }
+    folder.components().skip(same).map(|_| Component::ParentDir)
+        .chain(path.components().skip(same)).collect()
 }
 
 #[allow(dead_code)]
@@ -428,7 +432,9 @@ impl Vm {
     fn at(&self, module: ModuleId, line: usize, error: String) -> String {
         if has_source_context(&error) { return error; }
         let module = &self.modules[module];
-        diagnostic(&module.path, &module.source, line, &error, None)
+        // A compiled program names a file outside the folder of its main file without the folder.
+        let path = if module.path.starts_with("..") { module.path.file_name().map_or(&*module.path, Path::new) } else { &module.path };
+        diagnostic(path, &module.source, line, &error, None)
     }
 
     fn check_variable_name(&self, module: ModuleId, name: &str) -> Result<()> {
