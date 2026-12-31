@@ -1094,10 +1094,6 @@ impl Vm {
                 }
                 return Ok(Value::string(value));
             }
-            ("*", Value::Call(_), Value::Vec(vector)) => {
-                let entries = vector.entries().clone();
-                return self.call(frame, left, entries);
-            }
             _ => {}
         }
         self.custom(frame, name, slot, vec![left, right])

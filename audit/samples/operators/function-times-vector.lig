@@ -1,0 +1,6 @@
+function diff(num, num) as (x, y)
+    return x - y
+
+v = & [7, 2]
+print(diff(v ...))
+print(diff * v)

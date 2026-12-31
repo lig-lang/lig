@@ -564,6 +564,18 @@
     "diagnostic": "expected an expression, found \"=\""
   },
   {
+    "name": "function times vector is not a call",
+    "source": "operators/function-times-vector.lig",
+    "status": 1,
+    "out": "5\n",
+    "errorPattern": "\"\\*\" does not accept func and \\*vec"
+  },
+  {
+    "name": "user-defined function times vector",
+    "source": "operators/user-function-times-vector.lig",
+    "out": "5\n"
+  },
+  {
     "name": "fullwidth-indent cannot silently end an indented block",
     "source": "control-flow/fullwidth-indent.lig",
     "status": 1,
