@@ -16,6 +16,7 @@ source_file=$2
 output=$3
 target=()
 link_flags=()
+libraries=(-ldl)
 linked=program
 default_cc=cc
 case "$(uname -s)" in
@@ -25,6 +26,7 @@ case "$(uname -s)" in
         output=$(cygpath -au -- "$output")
         target=(windows)
         link_flags=(-municode -mno-red-zone -Wl,--no-insert-timestamp)
+        libraries=()
         default_cc=gcc
         linked=program.exe
         ;;
@@ -43,5 +45,5 @@ else
 fi
 cc=${CC:-$default_cc}
 "$cc" -c "$work/program.s" -o "$work/program.o"
-"$cc" "${link_flags[@]}" "$work/program.o" "$compiler_dir/runtime_support.c" -o "$work/$linked" -lm
+"$cc" "${link_flags[@]}" "$work/program.o" "$compiler_dir/runtime_support.c" -o "$work/$linked" -lm "${libraries[@]}"
 ln -T -- "$work/$linked" "$output"

@@ -1,0 +1,53 @@
+name: Apps
+on:
+  push:
+    branches: [claude/trusting-lovelace-miz3o4]
+    paths: [apps/**, .github/workflows/apps.yml]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Build the DLLs
+        shell: powershell
+        run: stdlib\app\build.ps1
+      - run: cargo build --release --manifest-path rust/Cargo.toml
+      - uses: msys2/setup-msys2@v2
+        id: msys2
+        with:
+          msystem: UCRT64
+          install: mingw-w64-ucrt-x86_64-gcc
+      - run: choco install ffmpeg -y --no-progress
+      - name: Drive the windows with the interpreter and the compiled program
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $null = New-Item -ItemType Directory out
+          Copy-Item rust\target\release\lig.exe "$env:RUNNER_TEMP\lig.exe"
+          $env:PATH = "$env:RUNNER_TEMP;${{ steps.msys2.outputs.msys2-location }}\ucrt64\bin;$env:PATH"
+          foreach ($app in 'mp4-compressor', 'video-explorer') {
+              foreach ($mode in 'direct', 'compiled') {
+                  Write-Host "== $app $mode"
+                  powershell -NoProfile -ExecutionPolicy Bypass -STA -File "apps\$app.ps1" -Mode $mode -Work "$env:RUNNER_TEMP\$app-$mode" -Shots "$PWD\shots\$app-$mode"
+                  if ($LASTEXITCODE) { throw "$app $mode failed" }
+              }
+              Copy-Item "apps\$app" "out\$app" -Recurse
+              Copy-Item stdlib\app "out\$app" -Recurse
+              Remove-Item "out\$app\app\*" -Include *.cpp, *.h, *.ps1, README.md
+              Copy-Item "$env:RUNNER_TEMP\$app-compiled\* #1\main.exe" "out\$app"
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apps
+          path: out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: shots
+          if-no-files-found: ignore

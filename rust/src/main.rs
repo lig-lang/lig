@@ -4,7 +4,7 @@ mod syntax;
 
 use std::{env, ffi::OsString, path::Path, process::{self, ExitStatus}};
 
-const USAGE: &str = "Usage: lig program.lig [--] [arguments…]\n       lig program.lig --compile\n       lig program.lig --run [--] [arguments…]\n       lig --version";
+const USAGE: &str = "Usage: lig program.lig [--] [arguments…]\n       lig program.lig --step [line] [--] [arguments…]\n       lig program.lig --compile\n       lig program.lig --run [--] [arguments…]\n       lig --version";
 
 fn main() {
     match run() {
@@ -57,11 +57,19 @@ fn run() -> syntax::Result<i32> {
             }
             compiler::compile_and_run(source, args).map(exit_code)
         }
-        _ => {
+        option => {
+            let step = option == Some("--step");
+            let mut line = None;
+            if step {
+                args.next();
+                line = args.peek().and_then(|arg| arg.to_str()?.parse().ok());
+                if line.is_some() { args.next(); }
+            }
             if args.peek().is_some_and(|arg| arg == "--") {
                 args.next();
             }
-            runtime::run(source, args.map(|arg| arg.to_string_lossy().into_owned()).collect())?;
+            let args = args.map(|arg| arg.to_string_lossy().into_owned()).collect();
+            runtime::run(source, args, step.then_some(line))?;
             Ok(0)
         }
     }

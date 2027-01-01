@@ -1,6 +1,8 @@
 mod builtins;
+mod dll;
 mod memory;
 mod names;
+mod step;
 mod terminal;
 
 use crate::syntax::{self, Class, Expr, Function, Kind, Ops, Program, Result, Stmt, Symbol, Token};
@@ -8,10 +10,10 @@ use memory::{Fields, Handle, Instance, Vector};
 use names::{Bindings, Names, Slots};
 use std::{
     cmp::Ordering,
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs,
     io::{self, Write},
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     rc::Rc,
 };
 
@@ -155,12 +157,18 @@ struct Vm {
     classes_ready: HashSet<ClassId>,
     args: Vec<String>,
     call_depth: usize,
+    step: Option<step::Step>,
     rng: builtins::Random,
 }
 
-pub fn run(path: &Path, args: Vec<String>) -> Result<()> {
+/// Runs a program. `step` stops before its statements, from the given line if there is one.
+pub fn run(path: &Path, args: Vec<String>, step: Option<Option<usize>>) -> Result<()> {
     let path = path.to_path_buf();
-    run_on_stack(args, move |vm| vm.load(&path).map(|_| ()))
+    run_on_stack(args, move |vm| {
+        let entry = vm.load(&path)?;
+        if let Some(line) = step { vm.step = Some(step::Step::new(entry, &vm.modules[entry].program, line)?); }
+        Ok(())
+    })
 }
 
 pub(crate) fn compile_modules(
@@ -175,15 +183,19 @@ pub(crate) fn compile_modules(
         vm.prepare()?;
         let root = vm.modules[entry].path.parent().unwrap_or(Path::new(".")).to_path_buf();
         let modules: Vec<_> = vm.modules.into_iter().map(|module| {
-            let path = match module.path.strip_prefix(&root) {
-                Ok(relative) => relative.to_path_buf(),
-                Err(_) => module.path.file_name().map(PathBuf::from)
-                    .unwrap_or_else(|| PathBuf::from("<import>")),
-            };
-            CompiledModule { path, source: module.source, dependencies: module.dependencies, program: module.program }
+            CompiledModule { path: relative_path(&module.path, &root), source: module.source, dependencies: module.dependencies, program: module.program }
         }).collect();
         Ok(render(&modules))
     })
+}
+
+/// The way from `folder` to `path`. calldll in a compiled program starts there to find its DLL.
+fn relative_path(path: &Path, folder: &Path) -> PathBuf {
+    let same = path.components().zip(folder.components()).take_while(|(a, b)| a == b).count();
+    // Another drive of Windows has no relative path.
+    if same == 0 { return path.to_path_buf(); }
+    folder.components().skip(same).map(|_| Component::ParentDir)
+        .chain(path.components().skip(same)).collect()
 }
 
 #[allow(dead_code)]
@@ -219,7 +231,9 @@ fn run_on_stack(
             let mut frame = Frame { module, local: None, receiver: None, constructor: false, iteration: Vec::new() };
             vm.block(&mut frame, &vm.modules[module].program.body.clone())?;
         }
-        vm.finalize()
+        vm.finalize()?;
+        if let Some(step) = &vm.step { step.finish(); }
+        Ok(())
     });
     terminal::restore_output();
     result
@@ -418,7 +432,9 @@ impl Vm {
     fn at(&self, module: ModuleId, line: usize, error: String) -> String {
         if has_source_context(&error) { return error; }
         let module = &self.modules[module];
-        diagnostic(&module.path, &module.source, line, &error, None)
+        // A compiled program names a file outside the folder of its main file without the folder.
+        let path = if module.path.starts_with("..") { module.path.file_name().map_or(&*module.path, Path::new) } else { &module.path };
+        diagnostic(path, &module.source, line, &error, None)
     }
 
     fn check_variable_name(&self, module: ModuleId, name: &str) -> Result<()> {
@@ -726,6 +742,7 @@ impl Vm {
 
     fn block(&mut self, frame: &mut Frame, body: &[Stmt]) -> Result<Flow> {
         for stmt in body {
+            if self.step.is_some() { self.pause(frame, stmt.line).map_err(|e| self.at(frame.module, stmt.line, e))?; }
             let flow = self.statement(frame, stmt).map_err(|e| self.at(frame.module, stmt.line, e))?;
             if !matches!(flow, Flow::Done) { return Ok(flow); }
         }
@@ -1083,10 +1100,6 @@ impl Vm {
                 }
                 return Ok(Value::string(value));
             }
-            ("*", Value::Call(_), Value::Vec(vector)) => {
-                let entries = vector.entries().clone();
-                return self.call(frame, left, entries);
-            }
             _ => {}
         }
         self.custom(frame, name, slot, vec![left, right])
@@ -1228,6 +1241,7 @@ impl Vm {
         let constructor = receiver.as_ref().is_some_and(|(_, owner)| self.class(*owner).name == function.name);
         let mut frame = Frame { module, local: Some(locals), receiver, constructor, iteration: Vec::new() };
         self.call_depth += 1;
+        if let Some(step) = &mut self.step { step.enter(self.call_depth); }
         let result = self.block(&mut frame, &function.body);
         self.call_depth -= 1;
         match result? {
@@ -1280,6 +1294,7 @@ impl Vm {
         match (name, args.as_slice()) {
             ("print" | "put" | "warn", [value]) => {
                 let text = self.display(value);
+                if let Some(step) = &mut self.step { step.wrote(name == "put" && !text.is_empty() && !text.ends_with('\n')); }
                 if name == "warn" {
                     writeln!(io::stderr().lock(), "{text}").map_err(|e| e.to_string())?;
                 } else {
@@ -1320,6 +1335,7 @@ impl Vm {
             }
             ("exit", [Value::Int(status)]) => {
                 let status = u8::try_from(*status).map_err(|_| "exit status must be between 0 and 255")?;
+                if let Some(step) = &self.step { step.finish(); }
                 terminal::restore_output();
                 std::process::exit(status.into());
             }
@@ -1334,7 +1350,7 @@ const BUILTINS: &[&str] = &[
     "round", "abs", "sqrt", "exit", "readlines", "exists", "contains", "find", "replace",
     "split", "join", "upper", "lower", "trim", "startswith", "endswith", "pad", "min",
     "max", "sum", "sort", "reverse", "random", "randint", "seed", "set", "append",
-    "exp", "log", "dot", "matvec", "runprogram",
+    "exp", "log", "dot", "matvec", "calldll",
     "lig_compiler_scalar", "lig_compiler_path", "lig_compiler_source",
 ];
 

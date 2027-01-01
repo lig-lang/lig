@@ -2,8 +2,8 @@ import "frontend.lig"
 import "modules.lig"
 
 // These tables are initialized once per compiler invocation.
-builtin_groups = & [ & ["args", "input", "readkey", "random"], & ["print", "put", "warn", "count", "exit", "floor", "tostr", "cantostr", "readfile", "readlines", "exists", "tonum", "cantonum", "veccopy", "veckeys", "objcopy", "ceil", "round", "abs", "sqrt", "sort", "min", "max", "upper", "lower", "trim", "sum", "reverse", "seed", "exp", "log", "lig_compiler_scalar", "lig_compiler_path", "lig_compiler_source"], & ["pad", "append", "contains", "haskey", "find", "startswith", "endswith", "writefile", "appendfile", "split", "join", "randint", "dot", "matvec", "runprogram"], & ["replace", "set"]]
-builtin_handlers = & ["print", "put", "warn", "tostr", "cantostr", "pad", "sort", "min", "max", "input", "readkey", "random", "seed", "randint", "upper", "lower", "trim", "reverse", "find", "replace", "set", "veckeys", "haskey", "sum", "exp", "log", "dot", "matvec", "runprogram", "lig_compiler_scalar", "lig_compiler_path", "lig_compiler_source"]
+builtin_groups = & [ & ["args", "input", "readkey", "random"], & ["print", "put", "warn", "count", "exit", "floor", "tostr", "cantostr", "readfile", "readlines", "exists", "tonum", "cantonum", "veccopy", "veckeys", "objcopy", "ceil", "round", "abs", "sqrt", "sort", "min", "max", "upper", "lower", "trim", "sum", "reverse", "seed", "exp", "log", "lig_compiler_scalar", "lig_compiler_path", "lig_compiler_source"], & ["pad", "append", "contains", "haskey", "find", "startswith", "endswith", "writefile", "appendfile", "split", "join", "randint", "dot", "matvec"], & ["replace", "set", "calldll"]]
+builtin_handlers = & ["print", "put", "warn", "tostr", "cantostr", "pad", "sort", "min", "max", "input", "readkey", "random", "seed", "randint", "upper", "lower", "trim", "reverse", "find", "replace", "set", "veckeys", "haskey", "sum", "exp", "log", "dot", "matvec", "calldll", "lig_compiler_scalar", "lig_compiler_path", "lig_compiler_source"]
 builtin_lookup = & [ " " + join(builtin_groups[0], " ") + " ", " " + join(builtin_groups[1], " ") + " ", " " + join(builtin_groups[2], " ") + " ", " " + join(builtin_groups[3], " ") + " " ]
 reserved_types = & ["num", "bool", "str", "vec", "obj", "func"]
 
@@ -803,16 +803,39 @@ function diagnostic_path(str, str) as (path, entry_directory)
     parts = & split(path, "/")
     return parts[count(parts) - 1]
 
+// The way from the folder of the entry module to the folder of path, with "/" at the end.
+function relative_folder(str, *vec) as (path, entry)
+    parts = & split(path, "/")
+    same = 0
+    loop same < count(parts) - 1 and same < count(entry) - 1 and parts[same] == entry[same]
+        same += 1
+    // Another drive or another shared folder of Windows has no relative path.
+    root = 1
+    if startswith(path, "//?/UNC/")
+        root = 6
+    elif startswith(path, "//?/")
+        root = 4
+    folder = ""
+    if same < root
+        same = 0
+    else
+        folder = "../" * (count(entry) - 1 - same)
+    for part in parts[same .. count(parts) - 2]
+        folder += part + "/"
+    return folder
+
 function compile_program(*vec, str, bool) as (modules, destination, windows)
     globals = & []
     functions = & []
     diagnostic_paths = & []
+    folders = & []
     // The entry module is loaded after its dependencies.
     entry_parts = & split(modules[count(modules) - 1][0], "/")
     entry_directory = join(entry_parts[0 .. count(entry_parts) - 2], "/") + "/"
     for module in modules
         diagnostic_source(module[0], module[5])
         diagnostic_paths = & append(diagnostic_paths, escape_source(diagnostic_path(module[0], entry_directory)))
+        folders = & append(folders, escape_source(relative_folder(module[0], entry_parts)))
         globals = & append(globals, bindings(module[1], & [], false))
         functions = & append(functions, functions_in(module[1]))
     state = & [globals, functions, 0, & [], modules, & [], & [], 0, 0]
@@ -873,7 +896,7 @@ function compile_program(*vec, str, bool) as (modules, destination, windows)
         module = modules[location[0]]
         line = location[1]
         raw = module[6][line - 1]
-        code = "    .quad " + constant_text(state, diagnostic_paths[location[0]]) + ", " + tostr(line) + ", " + constant_text(state, escape_source(raw)) + "\n"
+        code = "    .quad " + constant_text(state, diagnostic_paths[location[0]]) + ", " + tostr(line) + ", " + constant_text(state, escape_source(raw)) + ", " + constant_text(state, folders[location[0]]) + "\n"
         checkio( & appendfile(destination, code))
     if windows
         checkio( & appendfile(destination, ".section .rdata,\"dr\"\n"))

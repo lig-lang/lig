@@ -1,5 +1,4 @@
 mod ml;
-mod process;
 mod width;
 
 pub(super) fn character_width(c: char) -> usize { width::width(c) }
@@ -185,7 +184,8 @@ impl Vm {
             ("randint", [Value::Int(a), Value::Int(b)]) if a <= b => {
                 Ok(Value::Int(self.rng.integer(*a, *b)))
             }
-            ("runprogram", [Value::Str(program), Value::Vec(arguments)]) => self.run_program(program, &arguments.entries()),
+            ("calldll", [Value::Str(path), Value::Str(name), Value::Str(text)]) =>
+                super::dll::call(&self.modules[frame.module].path, path, name, text).map(Value::string),
             ("exp" | "log" | "dot" | "matvec", values) => self.ml_builtin(name, values),
             _ => self.basic_builtin(name, values),
         }

@@ -1,4 +1,5 @@
 /rust/target/
 /vscode/node_modules/
 /vscode/*.vsix
-/examples/video-explorer/window/webview2/
+/stdlib/app/*.dll
+/stdlib/app/WebView2-LICENSE.txt

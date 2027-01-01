@@ -1,0 +1,81 @@
+// ほかのプログラムを動かすライブラリ。隣の program.dll に任せる。
+import "fields.lig"
+
+// 動いている間も、LIG は続きを実行できる。
+export object Program {
+    function Program(str, *vec) as (file, values)
+        path = file
+        arguments = values
+        running = false
+        code = 0
+        error = ""
+        output = ignore
+        action = nothing
+        id = ""
+    private:
+        str id
+        // 届いていた出力と終了を受け取る。patience は待つミリ秒で、空なら何か起きるまで待つ。
+        function take(str) as (patience)
+            if not running
+                return false
+            text = calldll("program.dll", "readprogram", line( & [id, patience]))
+            if text == ""
+                return false
+            for event in parse(text)
+                rest = ""
+                if count(event) > 1
+                    rest = event[1 .. count(event) - 1]
+                // o は標準出力、e は標準エラー、x は終了。
+                if event[0] == "o"
+                    output(rest)
+                elif event[0] == "e"
+                    if trim(rest) != ""
+                        error = trim(rest)
+                else
+                    running = false
+                    code = tonum(rest)
+                    action()
+            return true
+    public:
+        str path
+        *vec arguments
+        bool running
+        // 終了コードと、標準エラーに最後に出た、空でない行。
+        num code
+        str error
+        // 1行出すたびに呼ぶ関数。その行を渡す。
+        func output
+        // 終わったときに呼ぶ関数。
+        func action
+        function start()
+            if running
+                return & ["ok": false, "reason": "もう動いています。"]
+            started = result(calldll("program.dll", "startprogram", line( & [path, arguments...])))
+            if started["ok"]
+                id = started["value"]
+                running = true
+                code = 0
+                error = ""
+            return started
+        // 中から起動したものも含めて止める。止まると action が呼ばれる。
+        function stop()
+            if running
+                calldll("program.dll", "stopprogram", id)
+        // 起きたことがあれば output や action を呼び、true を返す。待たない。
+        function update()
+            return take("0")
+        // 終わるまで待つ。
+        function wait()
+            loop running
+                take("")
+}
+
+// "ffmpeg" のような名前から、プログラムのパスを求める。app フォルダの隣、PATH の順に探す。
+export function findprogram(str) as (name)
+    return result(calldll("program.dll", "findprogram", line( & [name])))
+
+function nothing()
+    return
+
+function ignore(str) as (value)
+    return

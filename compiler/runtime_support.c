@@ -22,10 +22,9 @@
 #include <windows.h>
 #define LIG_ABI __attribute__((sysv_abi))
 #else
-#include <fcntl.h>
+#include <dlfcn.h>
 #include <poll.h>
 #include <signal.h>
-#include <sys/wait.h>
 #include <termios.h>
 #include <unistd.h>
 #define LIG_ABI
@@ -143,6 +142,7 @@ typedef struct {
     const Text *path;
     uint64_t line;
     const Text *source;
+    const Text *folder; /* of the source file, from the folder of the main program */
 } SourceLocation;
 
 // The generated code numbers its source locations from 1. 0 stands for no location.
@@ -2610,7 +2610,7 @@ LIG_ABI Value lig_native_options_lig_compiler_source(const Vector *args, size_t 
 }
 
 #include "runtime_terminal.h"
-#include "runtime_process.h"
+#include "runtime_dll.h"
 
 LIG_ABI Value lig_native_options_readkey(const Vector *args, size_t positional, const Class *caller) {
     (void)caller;

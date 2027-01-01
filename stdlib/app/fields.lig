@@ -1,0 +1,29 @@
+// DLL とやり取りする文字列。項目をタブで区切り、項目の中のタブや改行は %09 のように書く。
+
+function encode(str) as (value)
+    value = replace(replace(value, "%", "%25"), "\t", "%09")
+    return replace(replace(value, "\r", "%0D"), "\n", "%0A")
+
+function decode(str) as (value)
+    value = replace(replace(value, "%09", "\t"), "%0A", "\n")
+    return replace(replace(value, "%0D", "\r"), "%25", "%")
+
+// 項目をタブで区切って、1行にする。
+export function line(*vec) as (fields)
+    encoded = & []
+    for field in fields
+        encoded = & append(encoded, encode(field))
+    return join(encoded, "\t")
+
+export function parse(str) as (text)
+    fields = & split(text, "\t")
+    for i in [0 .. count(fields) - 1]
+        fields[i] = decode(fields[i])
+    return fields
+
+// 失敗することがある仕事の返事。
+export function result(str) as (text)
+    got = parse(text)
+    if got[0] != "ok"
+        return & ["ok": false, "reason": got[1]]
+    return & ["ok": true, "value": got[1]]

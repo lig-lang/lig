@@ -1,0 +1,353 @@
+import "app/window.lig"
+import "app/program.lig"
+import "app/files.lig"
+
+// 関数から外の変数は書き換えられないので、変わる値はベクトルに置く。
+state = & [
+    "files": & [], "folder": "",
+    "running": false, "cancel": false, "quit": false,
+    "at": 0, "length": 0, "newlength": 0,
+    "done": 0, "failed": 0, "skipped": 0
+]
+
+// パス
+
+function separator(str) as (path)
+    if contains(path, "\\")
+        return "\\"
+    return "/"
+
+function filename(str) as (path)
+    parts = & split(path, separator(path))
+    return parts[count(parts) - 1]
+
+function parent(str) as (path)
+    size = count(path) - count(filename(path)) - 1
+    // C:\ や / の直下では、区切りを残さないと別の場所を指す。
+    if size <= 0 or path[size - 1] == ":"
+        return path[0 .. size]
+    return path[0 .. size - 1]
+
+function within(str, str) as (folder, name)
+    if endswith(folder, separator(folder))
+        return folder + name
+    return folder + separator(folder) + name
+
+function source()
+    return state["files"][state["at"]]
+
+function target()
+    return within(state["folder"], filename(source()))
+
+// 変換が終わるまでの一時ファイル。
+function partial()
+    path = target()
+    return path[0 .. count(path) - 5] + ".part.mp4"
+
+// 一時ファイルは消すことがあるので、選ばれた元動画と重なるなら使わない。
+function partialisvideo()
+    for path in state["files"]
+        if lower(path) == lower(partial())
+            return true
+    return false
+
+// 表示
+
+function sizetext(num) as (bytes)
+    if bytes >= 1073741824
+        return tostr(bytes / 1073741824, "digits": 2) + " GB"
+    if bytes >= 1048576
+        return tostr(bytes / 1048576, "digits": 1) + " MB"
+    return tostr(ceil(bytes / 1024)) + " KB"
+
+function pathsize(str) as (path)
+    size = filesize(path)
+    if size["ok"]
+        return sizetext(size["value"])
+    return "不明"
+
+function mark(str) as (text)
+    table.rows[state["at"]][2] = text
+
+function showprogress(num) as (part)
+    part = max([0, min([1, part])])
+    total.value = (state["at"] + part) / count(state["files"])
+
+function setbuttons()
+    idle = not state["running"]
+    pickbutton.enabled = idle
+    quality.enabled = idle
+    speed.enabled = idle
+    startbutton.enabled = idle and count(state["files"]) > 0
+    cancelbutton.enabled = not idle and not state["cancel"]
+    openbutton.enabled = state["folder"] != ""
+
+// 選択
+
+function pick()
+    chosen = app.askfiles("MP4を複数選択", & ["mp4"])
+    if count(chosen) == 0
+        return
+    files = & []
+    rows = & []
+    for path in chosen
+        if endswith(lower(path), ".mp4")
+            files = & append(files, path)
+            rows = & append(rows, & [filename(path), pathsize(path), "待機中"])
+    state["files"] = files
+    table.rows = rows
+    total.value = 0
+    if count(files) > 0
+        state["folder"] = within(parent(files[0]), "compressed")
+        place.text = "出力先: " + state["folder"]
+    status.text = tostr(count(files)) + " 本を選択しました"
+    setbuttons()
+
+// 出力先で同じ名前になる動画。
+function repeated()
+    names = & []
+    seen = & [" ": true]
+    for path in state["files"]
+        name = lower(filename(path))
+        if haskey(seen, name)
+            names = & append(names, filename(path))
+        seen[name] = true
+    return names
+
+// 圧縮。probe（元の長さ）→ encoder（変換）→ verifier（変換後の長さ）を1本ずつ進める。
+
+function begin()
+    ffmpeg = findprogram("ffmpeg")
+    if not ffmpeg["ok"]
+        app.notify("FFmpeg が見つかりません。\nPATH の通った場所か、このアプリと同じフォルダに ffmpeg.exe を置いてください。")
+        return
+    encoder.path = ffmpeg["value"]
+    // なくても圧縮はできる。
+    ffprobe = findprogram("ffprobe")
+    probe.path = ""
+    if ffprobe["ok"]
+        probe.path = ffprobe["value"]
+    verifier.path = probe.path
+    names = repeated()
+    if count(names) > 0 and not app.confirm("同じ名前の動画があります。\n\n" + join(names, "\n") + "\n\n2本目以降はスキップします。続けますか？")
+        return
+    made = makefolder(state["folder"])
+    if not made["ok"]
+        app.notify("出力フォルダを作れません。\n" + made["reason"])
+        return
+    state["running"] = true
+    state["cancel"] = false
+    state["done"] = 0
+    state["failed"] = 0
+    state["skipped"] = 0
+    state["at"] = 0
+    for row in table.rows
+        row[2] = "待機中"
+    setbuttons()
+    current()
+
+// 今の動画を始める。始めるものがなくなったら終える。
+function current()
+    loop state["at"] < count(state["files"]) and not state["cancel"]
+        if prepare()
+            return
+        state["at"] = state["at"] + 1
+    finish()
+
+function advance()
+    state["at"] = state["at"] + 1
+    current()
+
+// プログラムが動き始めたら true を返す。
+function prepare()
+    showprogress(0)
+    state["length"] = 0
+    state["newlength"] = 0
+    if exists(target())
+        state["skipped"] = state["skipped"] + 1
+        mark("スキップ")
+        return false
+    if partialisvideo()
+        fail("一時ファイルと同じ名前の動画が選ばれています")
+        return false
+    mark("変換中")
+    status.text = tostr(state["at"] + 1) + " / " + tostr(count(state["files"])) + "  " + filename(source())
+    return measure(probe, source()) or encode()
+
+function measure(*Program, str) as (program, path)
+    if program.path == ""
+        return false
+    program.arguments = & [
+        "-v", "error", "-show_entries", "format=duration",
+        "-of", "default=noprint_wrappers=1:nokey=1", path
+    ]
+    started = program.start()
+    return started["ok"]
+
+function encode()
+    encoder.arguments = & [
+        "-hide_banner", "-nostdin", "-y", "-i", source(),
+        "-map", "0:v:0", "-map", "0:a?",
+        "-c:v", "libx264", "-preset", speed.selected, "-crf", quality.selected, "-pix_fmt", "yuv420p",
+        "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart",
+        "-progress", "pipe:1", "-nostats", partial()
+    ]
+    started = encoder.start()
+    if not started["ok"]
+        fail(started["reason"])
+    return started["ok"]
+
+function readlength(str) as (line)
+    if cantonum(trim(line))
+        state["length"] = tonum(trim(line))
+
+function readnewlength(str) as (line)
+    if cantonum(trim(line))
+        state["newlength"] = tonum(trim(line))
+
+function readprogress(str) as (line)
+    time = replace(line, "out_time_us=", "")
+    if startswith(line, "out_time_us=") and cantonum(time) and state["length"] > 0
+        showprogress(tonum(time) / 1000000 / state["length"])
+
+function probed()
+    if state["cancel"]
+        finish()
+    elif not encode()
+        advance()
+
+function encoded()
+    if state["cancel"]
+        discard()
+        finish()
+        return
+    if encoder.code != 0
+        fail(encoder.error)
+    elif state["length"] > 0 and measure(verifier, partial())
+        return
+    else
+        publish()
+    advance()
+
+function verified()
+    if state["cancel"]
+        discard()
+        finish()
+        return
+    if state["newlength"] < state["length"] - 1
+        fail("変換後の動画が短くなっています（" + tostr(state["length"], "digits": 1) + " 秒 → " + tostr(state["newlength"], "digits": 1) + " 秒）")
+    else
+        publish()
+    advance()
+
+// 一時ファイルを、正式な名前にする。
+function publish()
+    moved = movefile(partial(), target())
+    if not moved["ok"]
+        fail(moved["reason"])
+        return
+    state["done"] = state["done"] + 1
+    mark("完了  " + pathsize(target()))
+
+function discard()
+    if exists(partial())
+        removed = removefile(partial())
+        if not removed["ok"]
+            app.notify("一時ファイルを削除できません。\n" + partial() + "\n" + removed["reason"])
+
+function fail(str) as (reason)
+    state["failed"] = state["failed"] + 1
+    mark("エラー  " + reason)
+    if not partialisvideo()
+        discard()
+
+function finish()
+    state["running"] = false
+    if state["quit"]
+        app.remove()
+        return
+    summary = "成功 " + tostr(state["done"]) + " 件、エラー " + tostr(state["failed"]) + " 件"
+    if state["skipped"] > 0
+        summary += "、スキップ " + tostr(state["skipped"]) + " 件"
+    if state["cancel"]
+        for i in [state["at"] .. count(state["files"]) - 1]
+            table.rows[i][2] = "キャンセル"
+        summary = "キャンセルしました（" + summary + "）"
+    else
+        total.value = 1
+    state["cancel"] = false
+    status.text = summary
+    setbuttons()
+    app.notify(summary)
+
+// 止まると、動いていたプログラムの action が片付ける。
+function stop()
+    state["cancel"] = true
+    status.text = "停止しています"
+    setbuttons()
+    probe.stop()
+    encoder.stop()
+    verifier.stop()
+
+function openoutput()
+    made = makefolder(state["folder"])
+    if made["ok"]
+        made = showfolder(state["folder"])
+    if not made["ok"]
+        app.notify("出力フォルダを開けません。\n" + made["reason"])
+
+// 変換中は、片付けが終わってから finish が閉じる。
+function leave()
+    if state["running"]
+        app.stay()
+        if app.confirm("変換中です。中止して終了しますか？")
+            state["quit"] = true
+            stop()
+
+app = & Window("MP4一括圧縮ツール")
+app.width = 760
+app.height = 570
+app.minwidth = 700
+app.minheight = 440
+app.closing = leave
+
+pickbutton = & Button(app, "MP4を複数選択", 0, 0, 0.22, 0.09)
+pickbutton.action = pick
+place = & Label(app, "出力先: 未選択", 0.23, 0, 1, 0.09)
+
+qualitylabel = & Label(app, "圧縮品質（CRF・小さいほど高画質）", 0, 0.09, 0.36, 0.18)
+quality = & Choice(app, & ["18", "20", "21", "22", "23", "24", "25", "26", "28"], 0.36, 0.09, 0.48, 0.18)
+quality.selected = "28"
+speedlabel = & Label(app, "圧縮速度", 0.54, 0.09, 0.65, 0.18)
+speed = & Choice(app, & ["veryfast", "faster", "fast", "medium", "slow"], 0.65, 0.09, 0.83, 0.18)
+speed.selected = "medium"
+
+table = & Table(app, & ["ファイル名", "圧縮前", "状態 / 圧縮後"], 0, 0.18, 1, 0.77)
+table.widths = & [0.45, 0.17, 0.38]
+
+status = & Label(app, "MP4を選択してください", 0, 0.77, 1, 0.84)
+total = & Bar(app, 0, 0.84, 1, 0.89)
+
+startbutton = & Button(app, "一括圧縮を開始", 0, 0.91, 0.25, 1)
+startbutton.color = "#46587d"
+startbutton.action = begin
+cancelbutton = & Button(app, "キャンセル", 0.25, 0.91, 0.42, 1)
+cancelbutton.action = stop
+openbutton = & Button(app, "出力フォルダを開く", 0.75, 0.91, 1, 1)
+openbutton.action = openoutput
+
+probe = & Program("", & [])
+probe.output = readlength
+probe.action = probed
+app.watch(probe.update)
+encoder = & Program("", & [])
+encoder.output = readprogress
+encoder.action = encoded
+app.watch(encoder.update)
+verifier = & Program("", & [])
+verifier.output = readnewlength
+verifier.action = verified
+app.watch(verifier.update)
+
+setbuttons()
+app.open()
