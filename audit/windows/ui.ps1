@@ -1,5 +1,7 @@
 ﻿# Windows の画面を操作する、確認用の共通部分。呼ぶ側で $Shots を決める。
 $ErrorActionPreference = 'Stop'
+# 確かめる app フォルダ。
+if (-not $Library) { $Library = Join-Path $PSScriptRoot '..\..\stdlib\app' }
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms, System.Drawing
 $ui = [System.Windows.Automation.AutomationElement]
 $null = New-Item -ItemType Directory -Force $Shots
@@ -127,8 +129,7 @@ function Check-Video([int]$seek, [string]$what) {
 function Install-App([string]$from, [string]$to, [string]$mode) {
     $null = New-Item -ItemType Directory $to
     Copy-Item (Join-Path $from '*') $to
-    $library = Join-Path $PSScriptRoot '..\..\stdlib\app'
-    Copy-Item $library $to -Recurse
+    Copy-Item $Library (Join-Path $to 'app') -Recurse
     if ($mode -ne 'compiled') { return }
     # GCC のアセンブラは、システムの文字コードにない名前のフォルダを開けない。
     $build = "$Work\build-" + [guid]::NewGuid().ToString('N')
