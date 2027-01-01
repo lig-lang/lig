@@ -1,6 +1,6 @@
 ﻿# app ライブラリを、Windows の実際の画面を操作して確かめる。先に stdlib\app\build.ps1 で DLL を作っておく。
-# Work には、まだないフォルダを渡す。
-param([ValidateSet('direct', 'compiled')][string]$Mode, [string]$Work, [string]$Shots)
+# Work には、まだないフォルダを渡す。Library に配布用の app フォルダを渡すと、それを確かめる。
+param([ValidateSet('direct', 'compiled')][string]$Mode, [string]$Work, [string]$Shots, [string]$Library)
 . (Join-Path $PSScriptRoot 'ui.ps1')
 $null = New-Item -ItemType Directory $Work
 $errors = Join-Path $Work 'errors.txt'

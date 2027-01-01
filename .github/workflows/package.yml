@@ -7,6 +7,7 @@ on:
     paths:
       - .github/workflows/package.yml
       - packaging/**
+      - stdlib/app/**
       - compiler/**
       - rust/**
       - LICENSE
@@ -163,3 +164,53 @@ jobs:
           name: lig-windows-x86_64-installer
           path: dist/lig-*-windows-x86_64-setup.exe
           if-no-files-found: error
+
+  windows-app-library:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Build the DLLs
+        shell: powershell
+        run: stdlib\app\build.ps1
+      - run: cargo build --release --manifest-path rust/Cargo.toml
+      - run: choco install ffmpeg -y --no-progress
+      - name: Make the zip
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((rust\target\release\lig.exe --version) -notmatch '^lig ([0-9]+\.[0-9]+\.[0-9]+(-dev)?)$') { throw 'Unexpected LIG version' }
+          packaging\windows\app.ps1 -Version $Matches[1]
+      - name: Drive the windows with the library in the zip
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Copy-Item rust\target\release\lig.exe "$env:RUNNER_TEMP\lig.exe"
+          $env:PATH = "$env:RUNNER_TEMP;$env:PATH"
+          Expand-Archive (Get-ChildItem dist\lig-app-*.zip).FullName "$env:RUNNER_TEMP\zip"
+          (Get-ChildItem "$env:RUNNER_TEMP\zip" -Recurse -File).FullName
+          powershell -NoProfile -ExecutionPolicy Bypass -STA -File audit\windows\app.ps1 -Mode direct -Work "$env:RUNNER_TEMP\direct" -Shots "$PWD\shots" -Library "$env:RUNNER_TEMP\zip\app"
+          if ($LASTEXITCODE) { throw 'The library in the zip failed.' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lig-windows-x86_64-app-library
+          path: dist/lig-app-*.zip
+          if-no-files-found: error
+
+  # Only the zip is attached here. The release is made by hand before this runs, because that creates the tag.
+  attach-app-library:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: windows-app-library
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: lig-windows-x86_64-app-library
+      - name: Attach the zip to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" lig-app-*.zip --repo "$GITHUB_REPOSITORY"

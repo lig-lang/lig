@@ -1,6 +1,8 @@
 # app ライブラリ
 
-LIG で Windows のアプリを作るためのライブラリ。LIG v0.10 で加わった `calldll` を使う。
+LIG で Windows のアプリを作るためのライブラリ。LIG v0.10 以降で使える。
+
+**試用版。** 関数の名前や動きは、今後のリリースで変わることがある。
 
 | ライブラリ | できること |
 | --- | --- |
@@ -8,7 +10,14 @@ LIG で Windows のアプリを作るためのライブラリ。LIG v0.10 で加
 | `app/program.lig` | ほかのプログラムを動かし、出力を受け取る。 |
 | `app/files.lig` | フォルダの一覧と作成、ファイルの大きさ、移動、削除。 |
 
-3つは互いに独立していて、要るものだけを import する。`app` フォルダをアプリのフォルダに置く。
+3つは互いに独立していて、要るものだけを import する。
+
+## 用意する
+
+1. [リリース](https://github.com/lig-lang/lig/releases)から `lig-app-…-windows-x86_64.zip` をダウンロードして展開する。
+2. 中の `app` フォルダを、アプリのフォルダに置く。アプリごとに置くので、LIG を更新しても、作ったアプリの動きは変わらない。
+
+DLL には署名がないので、Windows が警告を出したり、止めたりすることがある。
 
 ## ウィンドウを出す
 
@@ -131,15 +140,17 @@ if found["ok"]
 
 | ファイル | 役割 |
 | --- | --- |
-| [window.lig](window.lig)、[window.cpp](window.cpp) | 部品とウィンドウ。変わった部品だけを DLL に伝え、届いた操作に合わせて `action` を呼ぶ。 |
+| [window.lig](window.lig)、[window.cpp](https://github.com/lig-lang/lig/blob/main/stdlib/app/window.cpp) | 部品とウィンドウ。変わった部品だけを DLL に伝え、届いた操作に合わせて `action` を呼ぶ。 |
 | [page.html](page.html) | 部品の表示。色や形はここで変えられる。 |
-| [program.lig](program.lig)、[program.cpp](program.cpp) | ほかのプログラム。 |
-| [files.lig](files.lig)、[files.cpp](files.cpp) | ファイルとフォルダ。 |
-| [fields.lig](fields.lig)、[common.h](common.h) | DLL とやり取りする文字列の形。 |
+| [program.lig](program.lig)、[program.cpp](https://github.com/lig-lang/lig/blob/main/stdlib/app/program.cpp) | ほかのプログラム。 |
+| [files.lig](files.lig)、[files.cpp](https://github.com/lig-lang/lig/blob/main/stdlib/app/files.cpp) | ファイルとフォルダ。 |
+| [fields.lig](fields.lig)、[common.h](https://github.com/lig-lang/lig/blob/main/stdlib/app/common.h) | DLL とやり取りする文字列の形。 |
 
 `.cpp` から、同じ名前の DLL ができる。DLL どうしはつながっておらず、LIG がそれぞれを呼ぶ。
 
 アプリを動かすには、使うライブラリの `.lig` と `.dll`、それに `fields.lig` が要る。`window.lig` を使うなら `page.html` も要る。`window.dll` には Microsoft の WebView2 の部品が入っているので、配るときは `WebView2-LICENSE.txt` も一緒に入れる。`lig main.lig --compile` で作った `main.exe` なら、`.lig` は要らない。
+
+自分で作ったアプリも、フォルダごと zip にすれば、LIG を入れていない人に渡せる。
 
 DLL はリポジトリに入れていない。Visual Studio の「C++ によるデスクトップ開発」がある Windows なら、次のコマンドで作れる。
 
@@ -147,4 +158,4 @@ DLL はリポジトリに入れていない。Visual Studio の「C++ による�
 powershell -ExecutionPolicy Bypass -File stdlib\app\build.ps1
 ```
 
-[audit/windows/app.ps1](../../audit/windows/app.ps1) が、直接実行とコンパイル後の両方を Windows の画面で確かめる。
+[audit/windows/app.ps1](https://github.com/lig-lang/lig/blob/main/audit/windows/app.ps1) が、直接実行とコンパイル後の両方を Windows の画面で確かめる。
