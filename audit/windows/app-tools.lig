@@ -1,5 +1,5 @@
 // app ライブラリのダイアログ、表、ほかのプログラム、ファイル。app.ps1 が画面を操作して確かめる。
-// 起動時の引数は、確認用のフォルダ。
+// 起動時の引数は、確認用のフォルダと、別のドライブのフォルダ。
 import "app/window.lig"
 import "app/program.lig"
 import "app/files.lig"
@@ -26,6 +26,13 @@ check("makefolder file", not works(makefolder(deep + "\\a.txt")))
 writefile(deep + "\\b.txt", "b")
 check("movefile existing", not works(movefile(deep + "\\a.txt", deep + "\\b.txt")) and exists(deep + "\\a.txt"))
 check("movefile", works(movefile(deep + "\\a.txt", deep + "\\c.txt")) and not exists(deep + "\\a.txt") and exists(deep + "\\c.txt"))
+// locked.txt は app.ps1 が開いているので、読めるが消せない。readonly.txt は読み取り専用。
+far = args()[1] + "\\"
+check("movefile drive", works(movefile(deep + "\\c.txt", far + "c.txt")) and not exists(deep + "\\c.txt") and readfile(far + "c.txt") == "12345")
+check("movefile drive existing", not works(movefile(deep + "\\b.txt", far + "c.txt")) and exists(deep + "\\b.txt") and readfile(far + "c.txt") == "12345")
+check("movefile drive locked", not works(movefile(place + "locked.txt", far + "locked.txt")) and exists(place + "locked.txt") and not exists(far + "locked.txt"))
+check("movefile drive readonly", works(movefile(place + "readonly.txt", far + "readonly.txt")) and not exists(place + "readonly.txt") and exists(far + "readonly.txt"))
+check("movefile drive back", works(movefile(far + "c.txt", deep + "\\c.txt")) and not exists(far + "c.txt"))
 check("removefile", works(removefile(deep + "\\c.txt")) and not exists(deep + "\\c.txt"))
 check("removefile missing", not works(removefile(deep + "\\c.txt")))
 check("showfolder file", not works(showfolder(deep + "\\b.txt")))
@@ -56,6 +63,36 @@ missing = & Program(place + "none.exe", & [])
 check("start missing", not works(missing.start()) and not missing.running)
 echo.stop()
 check("stop ended", not echo.update())
+
+// 出力と終了がまとめて届いたとき、出力を受け取る関数の中から操作する。
+cmd = findprogram("cmd")
+seen = & ["text": "", "ends": 0]
+burst = & Program(cmd["value"], & ["/d", "/c", "echo 1&echo 2&echo 3"])
+pause = & Program(cmd["value"], & ["/d", "/c", "ping -n 4 127.0.0.1"])
+function ended()
+    seen["ends"] = seen["ends"] + 1
+burst.action = ended
+function stophere(str) as (text)
+    seen["text"] = seen["text"] + text
+    burst.stop()
+function waithere(str) as (text)
+    seen["text"] = seen["text"] + text
+    burst.wait()
+function updatehere(str) as (text)
+    seen["text"] = seen["text"] + text
+    burst.update()
+function together(str, func) as (name, heard)
+    seen["text"] = ""
+    seen["ends"] = 0
+    burst.output = heard
+    burst.start()
+    pause.start()
+    pause.wait()
+    // 1回の update で、終わりまで届く。
+    check(name, burst.update() and seen["text"] == "123" and seen["ends"] == 1 and not burst.running and burst.code == 0)
+together("stop in output", stophere)
+together("wait in output", waithere)
+together("update in output", updatehere)
 
 // ---- 画面 ----
 
@@ -104,7 +141,6 @@ choice.action = chosen
 
 // 中から別のプログラムを起動する、終わらないプログラム。
 slow = & Program("", & ["/d", "/c", "ping -n 600 127.0.0.1 & ping -n 600 127.0.0.1"])
-cmd = findprogram("cmd")
 slow.path = cmd["value"]
 function heard(str) as (text)
     if startswith(text, "Reply") or contains(text, "TTL=")
