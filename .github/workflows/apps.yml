@@ -2,7 +2,7 @@ name: Apps
 on:
   push:
     branches: [claude/trusting-lovelace-miz3o4]
-    paths: [apps/**, .github/workflows/apps.yml]
+    paths: [apps/**, stdlib/app/**, audit/windows/ui.ps1, .github/workflows/apps.yml]
 permissions:
   contents: read
 jobs:
