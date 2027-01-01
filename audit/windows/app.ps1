@@ -1,5 +1,5 @@
 ﻿# app ライブラリを、Windows の実際の画面を操作して確かめる。先に stdlib\app\build.ps1 で DLL を作っておく。
-# Work には、まだないフォルダを渡す。
+# Work には、まだないフォルダを渡す。ドライブをまたぐ移動も確かめるので、TEMP とは別のドライブに置く。
 param([ValidateSet('direct', 'compiled')][string]$Mode, [string]$Work, [string]$Shots)
 . (Join-Path $PSScriptRoot 'ui.ps1')
 $null = New-Item -ItemType Directory $Work
@@ -23,11 +23,21 @@ if ($LASTEXITCODE) { throw 'ffmpeg failed' }
 foreach ($name in 'b10.mp4', 'b2.mp4') { Copy-Item -LiteralPath (Join-Path $media $video) (Join-Path $media $name) }
 Copy-Item (Join-Path $PSScriptRoot 'echo.lig') $tools
 Set-Content (Join-Path $tools 'beside.exe') x
-$process = Start-App $tools $Mode $errors @($tools)
+$far = Join-Path ([IO.Path]::GetTempPath()) "lig-app-far-$PID"
+if ([IO.Path]::GetPathRoot($far) -eq [IO.Path]::GetPathRoot($tools)) { throw 'Work and TEMP must be on different drives.' }
+$null = New-Item -ItemType Directory $far
+Set-Content (Join-Path $tools 'locked.txt') x
+Set-Content (Join-Path $tools 'readonly.txt') x
+Set-ItemProperty (Join-Path $tools 'readonly.txt') IsReadOnly $true
+# 読めるが、消せないようにする。
+$locked = [IO.File]::Open((Join-Path $tools 'locked.txt'), 'Open', 'Read', 'Read')
+$process = Start-App $tools $Mode $errors @($tools, $far)
 $window = Open-Window 'Tools'
+$locked.Dispose()
+Remove-Item $far -Recurse -Force
 $written = Get-Content (Join-Path $tools 'tools.txt') -Encoding UTF8
 Write-Host ($written -join ', ')
-Check ($written.Count -eq 18 -and -not ($written -match '^NG')) 'ファイルを扱い、ウィンドウを出さずにプログラムを動かした'
+Check ($written.Count -eq 26 -and -not ($written -match '^NG')) 'ファイルを扱い、ウィンドウを出さずにプログラムを動かした'
 Press 'folder'
 Choose-Path $media '1152'
 $null = Wait-For 'list' { Items }

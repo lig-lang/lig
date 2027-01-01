@@ -12,16 +12,26 @@ export object Program {
         output = ignore
         action = nothing
         id = ""
+        events = & []
+        at = 0
     private:
         str id
+        // 受け取った出来事と、次に扱う位置。output の中で update や wait を呼んでも、続きから順に扱う。
+        *vec events
+        num at
         // 届いていた出力と終了を受け取る。patience は待つミリ秒で、空なら何か起きるまで待つ。
         function take(str) as (patience)
             if not running
                 return false
-            text = calldll("program.dll", "readprogram", line( & [id, patience]))
-            if text == ""
-                return false
-            for event in parse(text)
+            if at == count(events)
+                text = calldll("program.dll", "readprogram", line( & [id, patience]))
+                if text == ""
+                    return false
+                events = parse(text)
+                at = 0
+            loop at < count(events)
+                event = events[at]
+                at = at + 1
                 rest = ""
                 if count(event) > 1
                     rest = event[1 .. count(event) - 1]

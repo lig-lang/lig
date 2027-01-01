@@ -93,6 +93,8 @@ def check(mode, source, status, out, error):
 def check_far(mode):
     """A compiled program does not show the folder of a file that was on another drive, as the two are on Windows CI."""
     with tempfile.TemporaryDirectory() as near, tempfile.TemporaryDirectory(dir=pathlib.Path.cwd()) as far:
+        if windows and os.environ.get("CI") and pathlib.Path(near).resolve().drive == pathlib.Path(far).resolve().drive:
+            return "this check needs two drives"
         far, main = pathlib.Path(far).resolve() / "far.lig", pathlib.Path(near) / "main.lig"
         far.write_text("export function broken()\n    return [1][5]\n", encoding="utf-8")
         main.write_text(f'import "{far.as_posix()}"\nbroken()\n', encoding="utf-8")
