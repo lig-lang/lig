@@ -1,5 +1,5 @@
 // WebView2 でウィンドウを作るライブラリ。画面のことは、隣の window.dll に任せる。
-// 渡す文字列は、項目をタブで区切る。
+import "fields.lig"
 
 export object Window {
     function Window(str) as (value)
@@ -13,20 +13,22 @@ export object Window {
         opened = false
         syncs = & []
         receivers = & []
+        watchers = & []
         unsent = ""
     private:
         bool alive
         bool opened
         *vec syncs
         *vec receivers
+        *vec watchers
         str unsent
         function update()
             for sync in syncs
                 sync()
         function handle(*vec) as (event)
             if event[0] == "close"
+                alive = false
                 closing()
-                remove()
             elif event[0] == "unit"
                 receive = receivers[tonum(event[1])]
                 receive(event[2])
@@ -38,7 +40,7 @@ export object Window {
         num height
         num minwidth
         num minheight
-        // 閉じる前に呼ぶ関数。
+        // 閉じる前に呼ぶ関数。中で stay を呼ぶと、閉じるのをやめる。
         func closing
         // Unit が自分を登録する。返す番号は、画面とのやり取りで使う。後から登録したものほど手前に出る。
         function add(func, func) as (sync, receive)
@@ -48,6 +50,9 @@ export object Window {
         function drop(num) as (id)
             syncs[id] = nothing
             receivers[id] = ignore
+        // 開いている間、くり返し呼ぶ関数を登録する。何かが起きたときは true を返す。
+        function watch(func) as (watcher)
+            watchers = & append(watchers, watcher)
         // 画面への指示をためる。
         function tell(*vec) as (fields)
             if unsent != ""
@@ -71,10 +76,24 @@ export object Window {
         // 選ばれたフォルダ。やめたときは ""。
         function askfolder(str) as (message)
             refresh()
-            return calldll("window.dll", "askfolder", message)
+            chosen = parse(calldll("window.dll", "askfolder", message))
+            return chosen[0]
+        // 選ばれたファイルの並び。拡張子は "mp4" のように書き、空の並びならすべてのファイルを出す。やめたときは空。
+        function askfiles(str, *vec) as (message, endings)
+            refresh()
+            patterns = & []
+            for ending in endings
+                patterns = & append(patterns, "*." + ending)
+            chosen = calldll("window.dll", "askfiles", line( & [message, join(patterns, ";")]))
+            if chosen == ""
+                return & []
+            return parse(chosen)
         // ウィンドウを閉じる。open のループは、今の action が終わると止まる。
         function remove()
             alive = false
+        // closing の中で呼ぶと、閉じるのをやめる。
+        function stay()
+            alive = true
         // 画面を出し、remove が呼ばれるまで操作を待つ。
         function open()
             update()
@@ -85,8 +104,20 @@ export object Window {
             unsent = ""
             opened = true
             loop alive
-                handle(parse(calldll("window.dll", "nextevent", "")))
-                refresh()
+                // 見張るものがなければ、操作されるまで待つ。
+                patience = ""
+                if count(watchers) > 0
+                    patience = "20"
+                changed = false
+                event = calldll("window.dll", "nextevent", patience)
+                if event != ""
+                    handle(parse(event))
+                    changed = true
+                for watcher in watchers
+                    if watcher()
+                        changed = true
+                if changed
+                    refresh()
             opened = false
             calldll("window.dll", "closewindow", "")
 }
@@ -244,6 +275,79 @@ export object VPlayer from Unit {
             return & [file]
 }
 
+// 1つを選ぶ欄。
+export object Choice from Unit {
+    function Choice(*Window, *vec, num, num, num, num) as (owner, values, x1, y1, x2, y2)
+        super.Unit(owner, x1, y1, x2, y2)
+        items = values
+        selected = ""
+        enabled = true
+        action = nothing
+    public:
+        *vec items
+        str selected
+        bool enabled
+        func action
+        // 選ばれたとき。
+        function choose(str) as (value)
+            selected = value
+            settle()
+            action()
+        @override
+        function kind()
+            return "choice"
+        @override
+        function details()
+            return & [selected, tostr(enabled), items...]
+        @override
+        function receive(str) as (value)
+            choose(value)
+}
+
+// 見出しの付いた表。
+export object Table from Unit {
+    function Table(*Window, *vec, num, num, num, num) as (owner, names, x1, y1, x2, y2)
+        super.Unit(owner, x1, y1, x2, y2)
+        titles = names
+        widths = & []
+        rows = & []
+    public:
+        *vec titles
+        // 列の幅の割合。空なら同じ幅にする。
+        *vec widths
+        // 1行が、見出しと同じ数の文字列の並び。
+        *vec rows
+        @override
+        function kind()
+            return "table"
+        @override
+        function details()
+            shares = & []
+            for width in widths
+                shares = & append(shares, tostr(width))
+            fields = & [join(shares, " "), tostr(count(titles)), titles...]
+            for row in rows
+                for cell in row
+                    fields = & append(fields, cell)
+            return fields
+}
+
+// どこまで進んだかを表す棒。
+export object Bar from Unit {
+    function Bar(*Window, num, num, num, num) as (owner, x1, y1, x2, y2)
+        super.Unit(owner, x1, y1, x2, y2)
+        value = 0
+    public:
+        // 0 から 1。
+        num value
+        @override
+        function kind()
+            return "bar"
+        @override
+        function details()
+            return & [tostr(value)]
+}
+
 function nothing()
     return
 
@@ -253,36 +357,8 @@ function ignore(str) as (value)
 function wholenumber(num) as (value)
     return tostr(round(value))
 
-function encode(str) as (value)
-    value = replace(replace(value, "%", "%25"), "\t", "%09")
-    return replace(replace(value, "\r", "%0D"), "\n", "%0A")
-
-function decode(str) as (value)
-    value = replace(replace(value, "%09", "\t"), "%0A", "\n")
-    return replace(replace(value, "%0D", "\r"), "%25", "%")
-
-function line(*vec) as (fields)
-    encoded = & []
-    for field in fields
-        encoded = & append(encoded, encode(field))
-    return join(encoded, "\t")
-
-function parse(str) as (text)
-    fields = & split(text, "\t")
-    for i in [0 .. count(fields) - 1]
-        fields[i] = decode(fields[i])
-    return fields
-
 // 画面が使えなくなったときは、理由を出して終わる。
 function stop(str) as (reason)
     warn(reason)
     calldll("window.dll", "notify", reason)
     exit(1)
-
-// フォルダの中にあるフォルダとファイルの名前。
-export function listfolder(str) as (path)
-    got = parse(calldll("window.dll", "listfolder", path))
-    if got[0] != "ok"
-        return & ["ok": false, "reason": got[1]]
-    size = tonum(got[1])
-    return & ["ok": true, "folders": & got[2 .. 1 + size], "files": & got[2 + size .. count(got) - 1]]

@@ -1,0 +1,5 @@
+// 受け取った引数を1つずつ出す。app-tools.lig が起動する。
+for text in args()
+    print("<" + text + ">")
+warn("最後のエラー\n\n")
+exit(3)

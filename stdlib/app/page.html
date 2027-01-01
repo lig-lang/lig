@@ -21,6 +21,15 @@ button:disabled { color: #777; }
 .list button:nth-child(even) { background: #2c2c2c; }
 .list button:hover { background: #353535; }
 .list button[aria-current] { background: #46587d; }
+select { font: inherit; color: inherit; background: #2d2d2d; border: 1px solid #3b3b3b; border-radius: 4px; padding: 0 6px; }
+select:disabled { color: #777; }
+.table { overflow: auto; background: #272727; border-radius: 4px; }
+.table table { width: 100%; table-layout: fixed; border-collapse: collapse; }
+.table th { position: sticky; top: 0; background: #333; font-weight: normal; text-align: left; }
+.table th, .table td { padding: 6px 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.table tbody tr:nth-child(even) { background: #2c2c2c; }
+.bar { background: #2d2d2d; border-radius: 4px; overflow: hidden; }
+.bar div { height: 100%; background: #5b8ad0; }
 textarea { font: inherit; color: inherit; resize: none; background: #2b2b2b; border: 1px solid #3b3b3b; border-radius: 4px; padding: 8px; }
 textarea:disabled { background: #242424; }
 video { background: #000; object-fit: contain; }
@@ -81,6 +90,54 @@ const kinds = {
         return [element, (text, enabled) => {
             if (element.value !== text) element.value = text;
             element.disabled = enabled !== "true";
+        }];
+    },
+    choice(id) {
+        const element = document.createElement("select");
+        element.onchange = () => send("unit", id, element.value);
+        let shown = null;
+        return [element, (selected, enabled, ...items) => {
+            if (shown === null || items.join("\t") !== shown.join("\t")) {
+                shown = items;
+                element.replaceChildren(...items.map(item => new Option(item, item)));
+            }
+            // items にない文字列なら、何も選ばれていない表示になる。
+            element.value = selected;
+            element.disabled = enabled !== "true";
+        }];
+    },
+    table() {
+        const element = document.createElement("div");
+        const table = element.appendChild(document.createElement("table"));
+        const line = (kind, cells) => {
+            const row = document.createElement("tr");
+            for (const text of cells) {
+                const cell = row.appendChild(document.createElement(kind));
+                // 欄に収まらない文は、マウスを重ねると読める。
+                cell.textContent = cell.title = text;
+            }
+            return row;
+        };
+        return [element, (widths, size, ...cells) => {
+            size = Number(size);
+            const head = document.createElement("thead");
+            head.append(line("th", cells.slice(0, size)));
+            const shares = widths === "" ? [] : widths.split(" ").map(Number);
+            const total = shares.reduce((a, b) => a + b, 0);
+            shares.forEach((share, i) => { if (i < size) head.rows[0].cells[i].style.width = share / total * 100 + "%"; });
+            const body = document.createElement("tbody");
+            for (let i = size; size > 0 && i < cells.length; i += size) body.append(line("td", cells.slice(i, i + size)));
+            table.replaceChildren(head, body);
+        }];
+    },
+    bar() {
+        const element = document.createElement("div");
+        const filled = element.appendChild(document.createElement("div"));
+        element.role = "progressbar";
+        return [element, value => {
+            const part = Math.min(1, Math.max(0, Number(value))) * 100;
+            filled.style.width = part + "%";
+            element.ariaValueNow = Math.round(part);
         }];
     },
     vplayer() {

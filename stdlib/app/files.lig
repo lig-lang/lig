@@ -1,0 +1,33 @@
+// ファイルとフォルダを扱うライブラリ。隣の files.dll に任せる。
+// 結果は ["ok": true, "value": …] か ["ok": false, "reason": …]。
+import "fields.lig"
+
+// フォルダの中にあるフォルダとファイルの名前。
+export function listfolder(str) as (path)
+    got = parse(calldll("files.dll", "listfolder", path))
+    if got[0] != "ok"
+        return & ["ok": false, "reason": got[1]]
+    size = tonum(got[1])
+    return & ["ok": true, "folders": & got[2 .. 1 + size], "files": & got[2 + size .. count(got) - 1]]
+
+// 途中のフォルダも作る。もうあるときも成功とする。
+export function makefolder(str) as (path)
+    return result(calldll("files.dll", "makefolder", line( & [path])))
+
+// フォルダをエクスプローラーで開く。
+export function showfolder(str) as (path)
+    return result(calldll("files.dll", "showfolder", line( & [path])))
+
+// バイト数。
+export function filesize(str) as (path)
+    size = result(calldll("files.dll", "filesize", line( & [path])))
+    if size["ok"]
+        return & ["ok": true, "value": tonum(size["value"])]
+    return size
+
+// 移動先に同じ名前のファイルがあれば、上書きせずに失敗する。
+export function movefile(str, str) as (source, destination)
+    return result(calldll("files.dll", "movefile", line( & [source, destination])))
+
+export function removefile(str) as (path)
+    return result(calldll("files.dll", "removefile", line( & [path])))

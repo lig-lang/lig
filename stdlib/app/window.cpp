@@ -1,26 +1,16 @@
 // window.lig から calldll で呼ばれ、WebView2 のウィンドウとダイアログを出す DLL。
 // 画面のことは専用のスレッドで行う。LIG が計算している間も、ウィンドウは固まらない。
-// 受け渡す文字列は、項目をタブで区切り、項目の中のタブや改行は %09 のように書く。
-#ifndef UNICODE
-#define UNICODE
-#endif
-#define NOMINMAX
-#define _WIN32_WINNT 0x0A00
-#include <windows.h>
+#include "common.h"
 #include <dwmapi.h>
 #include <shlobj.h>
 #include <shlwapi.h>
-#include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <deque>
 #include <functional>
 #include <mutex>
-#include <string>
-#include <vector>
 #include "WebView2.h"
-
-#define EXPORT extern "C" __declspec(dllexport) const char *
 
 namespace {
 
@@ -47,80 +37,9 @@ struct State {
     std::string reason;
     Window window;          // 画面のスレッドだけが使う。
     HWND desk = nullptr;    // 画面のスレッドへ仕事を渡す、見えないウィンドウ。
-    std::string answer;     // LIG に返した文字列。次に呼ばれるまで残す。
 };
 // プログラムが終わるとき、画面のスレッドは先に止められている。後始末が動かないように、解放しない。
 State &state = *new State;
-
-// ---- 文字列 ----
-
-std::wstring wide(const std::string &text) {
-    int size = MultiByteToWideChar(CP_UTF8, 0, text.data(), int(text.size()), nullptr, 0);
-    std::wstring result(size, L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, text.data(), int(text.size()), result.data(), size);
-    return result;
-}
-
-std::string utf8(const std::wstring &text) {
-    int size = WideCharToMultiByte(CP_UTF8, 0, text.data(), int(text.size()), nullptr, 0, nullptr, nullptr);
-    std::string result(size, '\0');
-    WideCharToMultiByte(CP_UTF8, 0, text.data(), int(text.size()), result.data(), size, nullptr, nullptr);
-    return result;
-}
-
-std::string encode(const std::string &text) {
-    std::string result;
-    for (char c : text) {
-        if (c == '%') result += "%25";
-        else if (c == '\t') result += "%09";
-        else if (c == '\r') result += "%0D";
-        else if (c == '\n') result += "%0A";
-        else result += c;
-    }
-    return result;
-}
-
-std::string decode(const std::string &text) {
-    std::string result;
-    for (size_t i = 0; i < text.size(); ++i) {
-        std::string code = text.substr(i, text[i] == '%' ? 3 : 1);
-        if (code == "%25") result += '%';
-        else if (code == "%09") result += '\t';
-        else if (code == "%0D") result += '\r';
-        else if (code == "%0A") result += '\n';
-        else { result += text[i]; continue; }
-        i += 2;
-    }
-    return result;
-}
-
-std::vector<std::string> fields(const std::string &line) {
-    std::vector<std::string> result;
-    size_t start = 0;
-    while (true) {
-        size_t end = line.find('\t', start);
-        result.push_back(decode(line.substr(start, end - start)));
-        if (end == std::string::npos) return result;
-        start = end + 1;
-    }
-}
-
-std::string describe(HRESULT code) {
-    wchar_t *text = nullptr;
-    DWORD size = FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
-        nullptr, DWORD(code), 0, reinterpret_cast<wchar_t *>(&text), 0, nullptr);
-    std::wstring result(text ? text : L"", size);
-    LocalFree(text);
-    while (!result.empty() && result.back() <= L' ') result.pop_back();
-    char number[16];
-    wsprintfA(number, "0x%08lX", static_cast<unsigned long>(code));
-    return result.empty() ? number : utf8(result) + " (" + number + ")";
-}
-
-const char *reply(std::string text) {
-    state.answer = std::move(text);
-    return state.answer.c_str();
-}
 
 // ---- LIG への知らせ ----
 
@@ -209,12 +128,7 @@ HRESULT with_handler(Action action, Call call) {
 }
 
 std::wstring page_address() {
-    HMODULE self = nullptr;
-    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-        reinterpret_cast<const wchar_t *>(&page_address), &self);
-    std::wstring path(32768, L'\0');
-    path.resize(GetModuleFileNameW(self, path.data(), DWORD(path.size())));
-    path = path.substr(0, path.find_last_of(L'\\') + 1) + L"page.html";
+    std::wstring path = own_folder() + L"page.html";
     std::wstring result = path.compare(0, 2, L"\\\\") == 0 ? L"file:" : L"file:///";
     for (unsigned char c : utf8(path)) {
         if (c == '\\') result += L'/';
@@ -487,24 +401,51 @@ int message_box(const std::string &text, UINT kind) {
     return answer;
 }
 
-HRESULT pick_folder(const std::wstring &title, std::wstring &path) {
+// patterns は "*.mp4;*.m4v" のような形。複数のファイルを選ばせる。nullptr なら、フォルダを1つ選ばせる。
+HRESULT pick(const std::wstring &title, const std::wstring *patterns, std::vector<std::wstring> &paths) {
     IFileOpenDialog *dialog = nullptr;
     HRESULT result = CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, __uuidof(IFileOpenDialog), reinterpret_cast<void **>(&dialog));
     if (FAILED(result)) return result;
     FILEOPENDIALOGOPTIONS options = 0;
     dialog->GetOptions(&options);
-    dialog->SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
+    dialog->SetOptions(options | FOS_FORCEFILESYSTEM | (patterns ? FOS_ALLOWMULTISELECT | FOS_FILEMUSTEXIST : FOS_PICKFOLDERS));
     dialog->SetTitle(title.c_str());
+    if (patterns && !patterns->empty()) {
+        COMDLG_FILTERSPEC filter = {patterns->c_str(), patterns->c_str()};
+        dialog->SetFileTypes(1, &filter);
+    }
     result = dialog->Show(state.window.ready ? state.window.frame : nullptr);
-    IShellItem *item = nullptr;
-    if (SUCCEEDED(result)) result = dialog->GetResult(&item);
-    wchar_t *name = nullptr;
-    if (SUCCEEDED(result)) result = item->GetDisplayName(SIGDN_FILESYSPATH, &name);
-    if (name) path = name;
-    CoTaskMemFree(name);
-    if (item) item->Release();
+    IShellItemArray *items = nullptr;
+    if (SUCCEEDED(result)) result = dialog->GetResults(&items);
+    DWORD size = 0;
+    if (SUCCEEDED(result)) result = items->GetCount(&size);
+    for (DWORD i = 0; SUCCEEDED(result) && i < size; ++i) {
+        IShellItem *item = nullptr;
+        wchar_t *name = nullptr;
+        result = items->GetItemAt(i, &item);
+        if (SUCCEEDED(result)) result = item->GetDisplayName(SIGDN_FILESYSPATH, &name);
+        if (name) paths.push_back(name);
+        CoTaskMemFree(name);
+        if (item) item->Release();
+    }
+    if (items) items->Release();
     dialog->Release();
     return result;
+}
+
+// 選ばれたものをタブで区切って返す。やめたときは空。
+const char *ask_paths(const std::string &title, const std::wstring *patterns) {
+    std::vector<std::wstring> paths;
+    HRESULT result = S_OK;
+    if (!on_screen([&] { result = pick(wide(title), patterns, paths); })) return nullptr;
+    if (FAILED(result)) {
+        if (result != HRESULT_FROM_WIN32(ERROR_CANCELLED) && !message_box("選ぶ画面を出せません。\n" + describe(result), MB_OK | MB_ICONERROR))
+            return nullptr;
+        return reply("");
+    }
+    std::string all;
+    for (const std::wstring &path : paths) all += (all.empty() ? "" : "\t") + encode(utf8(path));
+    return reply(all);
 }
 
 }
@@ -545,10 +486,12 @@ EXPORT sendunits(const char *text) {
     return on_screen([&] { if (state.window.page) state.window.page->PostWebMessageAsString(units.c_str()); }) ? reply("") : nullptr;
 }
 
-// 操作を1つ返す。なければ、起きるまで待つ。
-EXPORT nextevent(const char *) {
+// 操作を1つ返す。なければ、起きるまで待つ。ミリ秒を渡すと、その間だけ待ち、何もなければ空を返す。
+EXPORT nextevent(const char *text) {
     std::unique_lock<std::mutex> guard(state.lock);
-    state.changed.wait(guard, [] { return !state.events.empty(); });
+    auto happened = [] { return !state.events.empty(); };
+    if (*text == '\0') state.changed.wait(guard, happened);
+    else if (!state.changed.wait_for(guard, std::chrono::milliseconds(std::stoi(text)), happened)) return reply("");
     std::string event = std::move(state.events.front());
     state.events.pop_front();
     return reply(event);
@@ -564,42 +507,11 @@ EXPORT confirm(const char *text) {
 }
 
 // 選ばれたフォルダ。やめたときは空。
-EXPORT askfolder(const char *text) {
-    std::wstring path;
-    HRESULT result = S_OK;
-    if (!on_screen([&] { result = pick_folder(wide(text), path); })) return nullptr;
-    if (FAILED(result) && result != HRESULT_FROM_WIN32(ERROR_CANCELLED))
-        message_box("フォルダを選ぶ画面を出せません。\n" + describe(result), MB_OK | MB_ICONERROR);
-    return reply(SUCCEEDED(result) ? utf8(path) : "");
-}
+EXPORT askfolder(const char *text) { return ask_paths(text, nullptr); }
 
-// 成功すると ok、フォルダの数、フォルダの名前…、ファイルの名前…。失敗すると fail、理由。隠しファイルは含めない。
-EXPORT listfolder(const char *text) {
-    std::wstring given = wide(text);
-    std::wstring path(32768, L'\0');
-    path.resize(std::min<size_t>(GetFullPathNameW(given.c_str(), DWORD(path.size()), path.data(), nullptr), path.size()));
-    // 長いパスは、この印がないと開けない。
-    if (path.size() > 240 && path.compare(0, 4, L"\\\\?\\") != 0)
-        path = path.compare(0, 2, L"\\\\") == 0 ? L"\\\\?\\UNC" + path.substr(1) : L"\\\\?\\" + path;
-    if (!path.empty() && path.back() != L'\\') path += L'\\';
-    WIN32_FIND_DATAW entry;
-    HANDLE search = FindFirstFileW((path + L"*").c_str(), &entry);
-    std::vector<std::wstring> names[2];
-    DWORD error = search == INVALID_HANDLE_VALUE ? GetLastError() : 0;
-    while (!error) {
-        std::wstring name = entry.cFileName;
-        if (name != L"." && name != L".." && !(entry.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN))
-            names[entry.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY ? 0 : 1].push_back(name);
-        if (!FindNextFileW(search, &entry)) error = GetLastError();
-    }
-    if (search != INVALID_HANDLE_VALUE) FindClose(search);
-    // 空のドライブの直下では、1つも見つからない。
-    if (error != ERROR_NO_MORE_FILES && error != ERROR_FILE_NOT_FOUND) return reply("fail\t" + encode(describe(HRESULT_FROM_WIN32(error))));
-    std::string result = "ok\t" + std::to_string(names[0].size());
-    for (auto &group : names) {
-        // 「動画2」を「動画10」より前に並べる。
-        std::sort(group.begin(), group.end(), [](const std::wstring &a, const std::wstring &b) { return StrCmpLogicalW(a.c_str(), b.c_str()) < 0; });
-        for (const std::wstring &name : group) result += '\t' + encode(utf8(name));
-    }
-    return reply(result);
+// 題名、"*.mp4;*.m4v" のような形。選ばれたファイルをタブで区切って返す。やめたときは空。
+EXPORT askfiles(const char *text) {
+    std::vector<std::string> given = fields(text);
+    std::wstring patterns = wide(given[1]);
+    return ask_paths(given[0], &patterns);
 }

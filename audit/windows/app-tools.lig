@@ -1,0 +1,170 @@
+// app ライブラリのダイアログ、表、ほかのプログラム、ファイル。app.ps1 が画面を操作して確かめる。
+// 起動時の引数は、確認用のフォルダと、別のドライブのフォルダ。
+import "app/window.lig"
+import "app/program.lig"
+import "app/files.lig"
+
+place = args()[0] + "\\"
+
+function check(str, bool) as (name, good)
+    if not good
+        name = "NG " + name
+    appendfile(place + "tools.txt", name + "\n")
+
+function works(*vec) as (answer)
+    return answer["ok"]
+
+// ---- ファイル ----
+
+function content(str) as (path)
+    got = & readfile(path)
+    return got["value"]
+
+deep = place + "作る\\100% [1]\\中"
+check("makefolder", works(makefolder(deep)) and works(makefolder(deep)))
+writefile(deep + "\\a.txt", "12345")
+size = filesize(deep + "\\a.txt")
+check("filesize", size["ok"] and size["value"] == 5)
+check("filesize folder", not works(filesize(deep)))
+check("makefolder file", not works(makefolder(deep + "\\a.txt")))
+writefile(deep + "\\b.txt", "b")
+check("movefile existing", not works(movefile(deep + "\\a.txt", deep + "\\b.txt")) and exists(deep + "\\a.txt"))
+check("movefile", works(movefile(deep + "\\a.txt", deep + "\\c.txt")) and not exists(deep + "\\a.txt") and exists(deep + "\\c.txt"))
+// locked.txt は app.ps1 が開いているので、読めるが消せない。readonly.txt は読み取り専用。
+far = args()[1] + "\\"
+check("movefile drive", works(movefile(deep + "\\c.txt", far + "c.txt")) and not exists(deep + "\\c.txt") and content(far + "c.txt") == "12345")
+check("movefile drive existing", not works(movefile(deep + "\\b.txt", far + "c.txt")) and exists(deep + "\\b.txt") and content(far + "c.txt") == "12345")
+check("movefile drive locked", not works(movefile(place + "locked.txt", far + "locked.txt")) and exists(place + "locked.txt") and not exists(far + "locked.txt"))
+check("movefile drive readonly", works(movefile(place + "readonly.txt", far + "readonly.txt")) and not exists(place + "readonly.txt") and exists(far + "readonly.txt"))
+check("movefile drive back", works(movefile(far + "c.txt", deep + "\\c.txt")) and not exists(far + "c.txt"))
+check("removefile", works(removefile(deep + "\\c.txt")) and not exists(deep + "\\c.txt"))
+check("removefile missing", not works(removefile(deep + "\\c.txt")))
+check("showfolder file", not works(showfolder(deep + "\\b.txt")))
+check("listfolder missing", not works(listfolder(place + "none")))
+
+// ---- ウィンドウのないところで動かすプログラム ----
+
+kept = & ["lines": & []]
+function keep(str) as (text)
+    kept["lines"] = & append(kept["lines"], text)
+
+lig = findprogram("lig")
+check("findprogram", lig["ok"])
+check("findprogram missing", not works(findprogram("no-such-program")))
+near = findprogram("beside")
+check("findprogram beside", near["ok"] and near["value"] == place + "beside.exe")
+strange = & ["", "a b", "x\"y", "c:\\d e\\", "\\\\\"", "日本語 100%", "a\tb", "&|<>^", "*"]
+echo = & Program(lig["value"], & [place + "echo.lig", strange...])
+echo.output = keep
+check("start", works(echo.start()) and not works(echo.start()) and echo.running)
+echo.wait()
+expected = & []
+for text in strange
+    expected = & append(expected, "<" + text + ">")
+check("arguments", join(kept["lines"], "|") == join(expected, "|"))
+check("code and error", echo.code == 3 and echo.error == "最後のエラー" and not echo.running)
+missing = & Program(place + "none.exe", & [])
+check("start missing", not works(missing.start()) and not missing.running)
+echo.stop()
+check("stop ended", not echo.update())
+
+// 出力と終了がまとめて届いたとき、出力を受け取る関数の中から操作する。
+cmd = findprogram("cmd")
+seen = & ["text": "", "ends": 0]
+burst = & Program(cmd["value"], & ["/d", "/c", "echo 1&echo 2&echo 3"])
+pause = & Program(cmd["value"], & ["/d", "/c", "ping -n 4 127.0.0.1"])
+function ended()
+    seen["ends"] = seen["ends"] + 1
+burst.action = ended
+function stophere(str) as (text)
+    seen["text"] = seen["text"] + text
+    burst.stop()
+function waithere(str) as (text)
+    seen["text"] = seen["text"] + text
+    burst.wait()
+function updatehere(str) as (text)
+    seen["text"] = seen["text"] + text
+    burst.update()
+function together(str, func) as (name, inside)
+    seen["text"] = ""
+    seen["ends"] = 0
+    burst.output = inside
+    burst.start()
+    pause.start()
+    pause.wait()
+    // 1回の update で、終わりまで届く。
+    check(name, burst.update() and seen["text"] == "123" and seen["ends"] == 1 and not burst.running and burst.code == 0)
+together("stop in output", stophere)
+together("wait in output", waithere)
+together("update in output", updatehere)
+
+// ---- 画面 ----
+
+app = & Window("Tools")
+app.minwidth = 700
+
+place1 = & Label(app, "", 0, 0, 1, 0.1)
+files = & List(app, 0, 0.1, 0.3, 0.8)
+player = & VPlayer(app, 0.3, 0.1, 0.7, 0.5)
+choice = & Choice(app, & ["小", "中 100%", "大"], 0.7, 0.1, 1, 0.2)
+choice.selected = "中 100%"
+table = & Table(app, & ["名前", "状態"], 0.3, 0.5, 1, 0.8)
+table.widths = & [3, 1]
+table.rows = & [& ["<b>1</b>", "待機中"], & ["2", ""]]
+bar = & Bar(app, 0.7, 0.2, 1, 0.3)
+
+function choose()
+    player.file = place1.text + "\\" + files.selected
+files.action = choose
+
+function pickfolder()
+    folder = app.askfolder("フォルダを選ぶ")
+    if folder == ""
+        return
+    place1.text = folder
+    found = listfolder(folder)
+    names = & []
+    for name in found["folders"]
+        names = & append(names, "/" + name)
+    for name in found["files"]
+        names = & append(names, name)
+    files.items = names
+folderbutton = & Button(app, "folder", 0, 0.8, 0.2, 0.9)
+folderbutton.action = pickfolder
+
+function pickfiles()
+    files.items = app.askfiles("ファイルを選ぶ", & ["mp4", "txt"])
+filesbutton = & Button(app, "files", 0.2, 0.8, 0.4, 0.9)
+filesbutton.action = pickfiles
+
+function chosen()
+    table.rows[1][1] = choice.selected
+    bar.value = 0.25
+    choice.enabled = false
+choice.action = chosen
+
+// 中から別のプログラムを起動する、終わらないプログラム。
+slow = & Program("", & ["/d", "/c", "ping -n 600 127.0.0.1 & ping -n 600 127.0.0.1"])
+slow.path = cmd["value"]
+function heard(str) as (text)
+    if startswith(text, "Reply") or contains(text, "TTL=")
+        place1.text = "動いている"
+slow.output = heard
+function stopped()
+    place1.text = "止まった"
+slow.action = stopped
+app.watch(slow.update)
+function startslow()
+    slow.start()
+slowbutton = & Button(app, "start", 0.4, 0.8, 0.6, 0.9)
+slowbutton.action = startslow
+stopbutton = & Button(app, "stop", 0.6, 0.8, 0.8, 0.9)
+stopbutton.action = slow.stop
+
+function leave()
+    if not app.confirm("閉じますか？")
+        app.stay()
+app.closing = leave
+app.open()
+// slow は動いたまま終わる。
+appendfile(place + "tools.txt", "end\n")

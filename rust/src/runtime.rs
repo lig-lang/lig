@@ -431,9 +431,12 @@ impl Vm {
 
     fn at(&self, module: ModuleId, line: usize, error: String) -> String {
         if has_source_context(&error) { return error; }
-        let module = &self.modules[module];
         // A compiled program names a file outside the folder of its main file without the folder.
-        let path = if module.path.starts_with("..") { module.path.file_name().map_or(&*module.path, Path::new) } else { &module.path };
+        // Its main file has no folder, and a file on another drive has the full path.
+        let compiled = self.modules.iter().any(|module| module.path.is_relative());
+        let module = &self.modules[module];
+        let outside = module.path.starts_with("..") || compiled && module.path.is_absolute();
+        let path = if outside { module.path.file_name().map_or(&*module.path, Path::new) } else { &module.path };
         diagnostic(path, &module.source, line, &error, None)
     }
 

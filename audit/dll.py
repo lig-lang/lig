@@ -90,6 +90,25 @@ def check(mode, source, status, out, error):
             return f"observed: {observed}"
 
 
+def check_far(mode):
+    """A compiled program does not show the folder of a file that was on another drive, as the two are on Windows CI."""
+    with tempfile.TemporaryDirectory() as near, tempfile.TemporaryDirectory(dir=pathlib.Path.cwd()) as far:
+        if windows and os.environ.get("CI") and pathlib.Path(near).resolve().drive == pathlib.Path(far).resolve().drive:
+            return "this check needs two drives"
+        far, main = pathlib.Path(far).resolve() / "far.lig", pathlib.Path(near) / "main.lig"
+        far.write_text("export function broken()\n    return [1][5]\n", encoding="utf-8")
+        main.write_text(f'import "{far.as_posix()}"\nbroken()\n', encoding="utf-8")
+        program = main.with_name("main.exe")
+        options = [main, "--compile"] if mode == "--compile" else ["compile", main, "-o", program]
+        result = subprocess.run([lig, *options], capture_output=True, timeout=180)
+        if result.returncode:
+            return f"compile failed: {result.stderr.decode()}"
+        result = subprocess.run([program], capture_output=True, timeout=60)
+        error = result.stderr.decode()
+        if result.returncode != 1 or "(far.lig)" not in error:
+            return f"observed: {result.returncode}, {error}"
+
+
 with tempfile.TemporaryDirectory() as folder:
     built = pathlib.Path(folder) / DLL
     subprocess.run([compiler, "-shared", "-fPIC", pathlib.Path(__file__).with_name("dll-sample.c"), "-o", built], check=True)
@@ -98,7 +117,10 @@ with tempfile.TemporaryDirectory() as folder:
     # "lig compile" builds the runtime of direct execution again, so one failure is enough.
     cases += [("compile", text, 1, "", error) for text, error in list(FAILURES.items())[:1] if "compile" in modes]
     with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
+        far = [(mode, pool.submit(check_far, mode)) for mode in modes if mode in ("--compile", "compile")]
         problems = list(pool.map(lambda case: check(*case), cases))
+        cases += [(mode, "a file on another drive") for mode, _ in far]
+        problems += [job.result() for _, job in far]
 sys.stdout.reconfigure(encoding="utf-8")
 for case, problem in zip(cases, problems):
     print("FAIL" if problem else "PASS", case[0], case[1].splitlines()[0], problem or "")

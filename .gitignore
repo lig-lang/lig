@@ -1,5 +1,5 @@
 /rust/target/
 /vscode/node_modules/
 /vscode/*.vsix
-/stdlib/window/window.dll
-/stdlib/window/WebView2-LICENSE.txt
+/stdlib/app/*.dll
+/stdlib/app/WebView2-LICENSE.txt

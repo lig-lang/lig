@@ -1,4 +1,4 @@
-# window.dll を作る。Visual Studio の「C++ によるデスクトップ開発」が要る。
+﻿# window.dll、program.dll、files.dll を作る。Visual Studio の「C++ によるデスクトップ開発」が要る。
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $version = '1.0.4443.33'
@@ -20,13 +20,16 @@ try {
     [IO.File]::WriteAllText($build, @"
 @call "$vs\VC\Auxiliary\Build\vcvars64.bat" >nul || exit /b 1
 @cd /d "$work" || exit /b 1
-@cl /nologo /utf-8 /std:c++17 /O2 /MT /EHsc /W4 /WX /LD /external:W0 /external:I "$native\include" window.cpp /Fe:window.dll ^
-  /link /guard:cf "$native\x64\WebView2LoaderStatic.lib" user32.lib gdi32.lib ole32.lib shell32.lib shlwapi.lib dwmapi.lib advapi32.lib version.lib
+@set CL=/nologo /utf-8 /std:c++17 /O2 /MT /EHsc /W4 /WX /LD
+@cl /external:W0 /external:I "$native\include" window.cpp /link /guard:cf "$native\x64\WebView2LoaderStatic.lib" ^
+  user32.lib gdi32.lib ole32.lib shell32.lib shlwapi.lib dwmapi.lib advapi32.lib version.lib || exit /b 1
+@cl program.cpp /link /guard:cf user32.lib || exit /b 1
+@cl files.cpp /link /guard:cf user32.lib ole32.lib shell32.lib shlwapi.lib || exit /b 1
 "@, [Text.Encoding]::Default)
-    Copy-Item (Join-Path $PSScriptRoot 'window.cpp') $work
+    Copy-Item (Join-Path $PSScriptRoot '*.cpp'), (Join-Path $PSScriptRoot '*.h') $work
     cmd /c $build
     if ($LASTEXITCODE) { throw 'The compiler failed.' }
-    Copy-Item (Join-Path $work 'window.dll') $PSScriptRoot
-    # WebView2 の部品が中に入るので、使用条件を一緒に配る。
+    Copy-Item (Join-Path $work '*.dll') $PSScriptRoot
+    # window.dll には WebView2 の部品が入るので、使用条件を一緒に配る。
     Copy-Item (Join-Path $work 'sdk\LICENSE.txt') (Join-Path $PSScriptRoot 'WebView2-LICENSE.txt')
 } finally { Remove-Item $work -Recurse -Force }

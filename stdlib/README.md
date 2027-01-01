@@ -73,6 +73,6 @@ if choice == 0
 
 ## ウィンドウアプリ
 
-`window` フォルダに、Windows のウィンドウアプリを作るライブラリがある。使い方は [window ライブラリ](window/README.md) を参照。
+`app` フォルダに、Windows のウィンドウアプリを作るライブラリがある。ほかのプログラムの起動やファイルの操作もできる。使い方は [app ライブラリ](app/README.md) を参照。
 
 学習手順を使った例は [アヤメの３クラス分類](../examples/iris/README.md) にある。
