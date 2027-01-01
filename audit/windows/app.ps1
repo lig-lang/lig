@@ -4,6 +4,8 @@ param([ValidateSet('direct', 'compiled')][string]$Mode, [string]$Work, [string]$
 . (Join-Path $PSScriptRoot 'ui.ps1')
 $null = New-Item -ItemType Directory $Work
 $errors = Join-Path $Work 'errors.txt'
+# 途中で失敗したら、プログラムが出した Error も見せる。
+trap { if (Test-Path $errors) { Get-Content $errors -Encoding UTF8 | Write-Host }; break }
 function Prepare([string]$program, [string]$name) {
     $source = Join-Path $Work "source-$program"
     $null = New-Item -ItemType Directory $source
