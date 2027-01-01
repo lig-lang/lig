@@ -16,6 +16,10 @@ function works(*vec) as (answer)
 
 // ---- ファイル ----
 
+function content(str) as (path)
+    got = & readfile(path)
+    return got["value"]
+
 deep = place + "作る\\100% [1]\\中"
 check("makefolder", works(makefolder(deep)) and works(makefolder(deep)))
 writefile(deep + "\\a.txt", "12345")
@@ -28,8 +32,8 @@ check("movefile existing", not works(movefile(deep + "\\a.txt", deep + "\\b.txt"
 check("movefile", works(movefile(deep + "\\a.txt", deep + "\\c.txt")) and not exists(deep + "\\a.txt") and exists(deep + "\\c.txt"))
 // locked.txt は app.ps1 が開いているので、読めるが消せない。readonly.txt は読み取り専用。
 far = args()[1] + "\\"
-check("movefile drive", works(movefile(deep + "\\c.txt", far + "c.txt")) and not exists(deep + "\\c.txt") and readfile(far + "c.txt") == "12345")
-check("movefile drive existing", not works(movefile(deep + "\\b.txt", far + "c.txt")) and exists(deep + "\\b.txt") and readfile(far + "c.txt") == "12345")
+check("movefile drive", works(movefile(deep + "\\c.txt", far + "c.txt")) and not exists(deep + "\\c.txt") and content(far + "c.txt") == "12345")
+check("movefile drive existing", not works(movefile(deep + "\\b.txt", far + "c.txt")) and exists(deep + "\\b.txt") and content(far + "c.txt") == "12345")
 check("movefile drive locked", not works(movefile(place + "locked.txt", far + "locked.txt")) and exists(place + "locked.txt") and not exists(far + "locked.txt"))
 check("movefile drive readonly", works(movefile(place + "readonly.txt", far + "readonly.txt")) and not exists(place + "readonly.txt") and exists(far + "readonly.txt"))
 check("movefile drive back", works(movefile(far + "c.txt", deep + "\\c.txt")) and not exists(far + "c.txt"))
@@ -81,10 +85,10 @@ function waithere(str) as (text)
 function updatehere(str) as (text)
     seen["text"] = seen["text"] + text
     burst.update()
-function together(str, func) as (name, heard)
+function together(str, func) as (name, inside)
     seen["text"] = ""
     seen["ends"] = 0
-    burst.output = heard
+    burst.output = inside
     burst.start()
     pause.start()
     pause.wait()
