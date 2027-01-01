@@ -30,6 +30,22 @@ DWORD make_folder(const std::wstring &path) {
     return CreateDirectoryW(path.c_str(), nullptr) ? 0 : GetLastError();
 }
 
+// 別のドライブへは、写してから元を消す。MoveFileEx に任せると、元を消せなくても成功になる。
+DWORD move_to_other_drive(const std::wstring &from, const std::wstring &to) {
+    DWORD kind = GetFileAttributesW(from.c_str());
+    if (kind == INVALID_FILE_ATTRIBUTES || !CopyFileW(from.c_str(), to.c_str(), TRUE)) return GetLastError();
+    // 読み取り専用のままでは消せない。
+    if (kind & FILE_ATTRIBUTE_READONLY) SetFileAttributesW(from.c_str(), kind & ~DWORD(FILE_ATTRIBUTE_READONLY));
+    if (DeleteFileW(from.c_str())) return 0;
+    DWORD error = GetLastError();
+    if (kind & FILE_ATTRIBUTE_READONLY) {
+        SetFileAttributesW(from.c_str(), kind);
+        SetFileAttributesW(to.c_str(), FILE_ATTRIBUTE_NORMAL);
+    }
+    DeleteFileW(to.c_str());
+    return error;
+}
+
 }
 
 // 値は、フォルダの数、フォルダの名前…、ファイルの名前…。隠しファイルは含めない。
@@ -81,10 +97,13 @@ EXPORT filesize(const char *text) {
     return reply_ok(std::to_string((static_cast<unsigned long long>(data.nFileSizeHigh) << 32) | data.nFileSizeLow));
 }
 
-// 移動先にファイルがあれば失敗する。
+// 移動先にファイルがあれば失敗する。失敗したとき、元のファイルは残る。
 EXPORT movefile(const char *text) {
     std::vector<std::string> given = fields(text);
-    return MoveFileExW(full_path(given[0]).c_str(), full_path(given[1]).c_str(), MOVEFILE_COPY_ALLOWED) ? reply_ok() : reply_fail(GetLastError());
+    std::wstring from = full_path(given[0]), to = full_path(given[1]);
+    DWORD error = MoveFileExW(from.c_str(), to.c_str(), 0) ? 0 : GetLastError();
+    if (error == ERROR_NOT_SAME_DEVICE) error = move_to_other_drive(from, to);
+    return error ? reply_fail(error) : reply_ok();
 }
 
 EXPORT removefile(const char *text) {

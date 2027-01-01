@@ -197,11 +197,12 @@ EXPORT readprogram(const char *text) {
     return reply(result);
 }
 
-// 中から起動したものも含めて止める。終わりは readprogram から届く。
+// 中から起動したものも含めて止める。終わりは readprogram から届く。もう終わっていれば、何もしない。
 EXPORT stopprogram(const char *text) {
     auto found = programs.find(text);
-    if (found == programs.end()) return nullptr;
-    found->second->stopped = true;
-    TerminateJobObject(found->second->job, 1);
+    if (found != programs.end()) {
+        found->second->stopped = true;
+        TerminateJobObject(found->second->job, 1);
+    }
     return reply("");
 }
