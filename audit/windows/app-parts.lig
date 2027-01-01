@@ -1,5 +1,5 @@
-// window.lig の細かい動き。video-explorer.ps1 が画面を操作して確かめる。
-import "window/window.lig"
+// app ライブラリの部品の細かい動き。app.ps1 が画面を操作して確かめる。
+import "app/window.lig"
 
 function finish()
     writefile("result.txt", box.text)
